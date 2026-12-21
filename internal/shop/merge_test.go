@@ -1,0 +1,99 @@
+package shop
+
+import (
+	"encoding/json"
+	"testing"
+
+	"github.com/rossetv/wolt-mcp/internal/wolt"
+)
+
+func eur(a int64) wolt.Money { return wolt.Money{Amount: a, Currency: "EUR"} }
+
+var catalogue = map[string]wolt.Item{
+	"milk":  {ID: "milk", Name: "Milk", Price: eur(149), InStock: true, MaxQuantity: 10},
+	"bread": {ID: "bread", Name: "Bread", Price: eur(275), InStock: true},
+	"juice": {ID: "juice", Name: "Juice", Price: eur(249), InStock: false},
+	"bowl":  {ID: "bowl", Name: "Bowl", Price: eur(790), InStock: true, NeedsOptions: true},
+	"apple": {ID: "apple", Name: "Apples", Price: eur(329), InStock: true, ByWeight: true, GramsPerStep: 100, PricePerKg: &wolt.Money{Amount: 329, Currency: "EUR"}},
+}
+
+func results(o []Outcome) map[string]Result {
+	m := map[string]Result{}
+	for _, x := range o {
+		m[x.ItemID] = x.Result
+	}
+	return m
+}
+
+func TestMergeLeavesUnnamedLinesExactlyAsTheyWere(t *testing.T) {
+	cur := []wolt.BasketItem{{ID: "bread", Name: "Rye", Count: 2, Price: 999, Options: json.RawMessage(`[{"x":1}]`),
+		Substitution: &wolt.SubstitutionSettings{Allowed: true}, Weighted: &wolt.WeightedInfo{Count: 1, PurchasedGrams: 5}}}
+	lines, _ := Merge(cur, catalogue, []Line{{ItemID: "milk", Quantity: 1}})
+	if len(lines) != 2 {
+		t.Fatalf("lines = %d", len(lines))
+	}
+	want := cur[0].WriteLine()
+	got := lines[0]
+	if got.ID != want.ID || got.Name != "Rye" || got.Count != 2 || got.Price != 999 ||
+		string(got.Options) != `[{"x":1}]` || got.Substitution != want.Substitution || got.Weighted != want.Weighted {
+		t.Fatalf("untouched line changed: %+v", got)
+	}
+}
+
+func TestMergeAddsUpdatesAndRemoves(t *testing.T) {
+	cur := []wolt.BasketItem{
+		{ID: "milk", Name: "Milk", Count: 1, Price: 149, Substitution: &wolt.SubstitutionSettings{Allowed: true}},
+		{ID: "bread", Name: "Bread", Count: 1, Price: 275},
+	}
+	lines, out := Merge(cur, catalogue, []Line{
+		{ItemID: "milk", Quantity: 3}, {ItemID: "bread", Quantity: 0}, {ItemID: "apple", Grams: 700},
+	})
+	r := results(out)
+	if r["milk"] != Updated || r["bread"] != Removed || r["apple"] != Added {
+		t.Fatalf("outcomes = %v", r)
+	}
+	if len(lines) != 2 || lines[0].ID != "milk" || lines[0].Count != 3 || lines[0].Price != 447 || lines[0].Substitution == nil {
+		t.Fatalf("lines = %+v", lines)
+	}
+}
+
+func TestMergeWeightedLineIsCountOneWithPriceForTheWeight(t *testing.T) {
+	lines, _ := Merge(nil, catalogue, []Line{{ItemID: "apple", Grams: 700}})
+	l := lines[0]
+	if l.Count != 1 || l.Price != wolt.WeightedPrice(329, 700) || l.Weighted == nil || l.Weighted.Count != 1 || l.Weighted.PurchasedGrams != 700 {
+		t.Fatalf("line = %+v", l)
+	}
+	if l.Price != 230 {
+		t.Fatalf("price = %d, want 230", l.Price)
+	}
+}
+
+func TestMergeCapsAtTheMaximumQuantity(t *testing.T) {
+	lines, out := Merge(nil, catalogue, []Line{{ItemID: "milk", Quantity: 50}})
+	if out[0].Result != Capped || lines[0].Count != 10 || lines[0].Price != 1490 {
+		t.Fatalf("%v %+v", out, lines)
+	}
+}
+
+func TestMergeBadLinesDoNotStopTheOthers(t *testing.T) {
+	cur := []wolt.BasketItem{{ID: "juice", Name: "Juice", Count: 1, Price: 249}}
+	lines, out := Merge(cur, catalogue, []Line{
+		{ItemID: "juice", Quantity: 2}, {ItemID: "ghost", Quantity: 1}, {ItemID: "bowl", Quantity: 1},
+		{ItemID: "milk", Quantity: -1}, {ItemID: "bread", Quantity: 1},
+	})
+	r := results(out)
+	if r["juice"] != Unavailable || r["ghost"] != NotFound || r["bowl"] != NeedsOptions || r["milk"] != Invalid || r["bread"] != Added {
+		t.Fatalf("outcomes = %v", r)
+	}
+	if len(lines) != 2 || lines[0].Count != 1 || lines[1].ID != "bread" {
+		t.Fatalf("lines = %+v", lines)
+	}
+}
+
+func TestMergeRemovesALineWoltNoLongerSells(t *testing.T) {
+	cur := []wolt.BasketItem{{ID: "gone", Name: "Gone", Count: 1, Price: 100}}
+	lines, out := Merge(cur, catalogue, []Line{{ItemID: "gone"}})
+	if out[0].Result != Removed || len(lines) != 0 {
+		t.Fatalf("%v %+v", out, lines)
+	}
+}

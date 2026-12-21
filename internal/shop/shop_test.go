@@ -1,0 +1,184 @@
+package shop
+
+import (
+	"context"
+	"net/http/httptest"
+	"sync"
+	"testing"
+	"time"
+
+	"github.com/rossetv/wolt-mcp/internal/devwolt"
+	"github.com/rossetv/wolt-mcp/internal/wolt"
+)
+
+const (
+	northside = "8103c4446a50ecfeeda48265"
+	milkID    = "8d3adf81d8bd50a1bfaf646f"
+	ryeID     = "5e7d0e5b5d71701d3c17a4ee"
+	appleID   = "975728d07beab410c9a8a69b"
+	juiceID   = "38c97565b7f874e87725a726"
+	saladID   = "8d1a791cf21e2e59e70053d3"
+)
+
+var venue = Venue{ID: northside, Slug: "northside-market", Currency: "EUR"}
+
+type env struct {
+	fake *devwolt.Server
+	c    *wolt.Client
+	tok  string
+}
+
+func newEnv(t *testing.T) env {
+	t.Helper()
+	fake := devwolt.New(devwolt.Options{})
+	ts := httptest.NewServer(fake)
+	t.Cleanup(ts.Close)
+	var opts []wolt.Option
+	for _, h := range []wolt.Host{wolt.HostRestaurant, wolt.HostConsumer, wolt.HostAuth, wolt.HostPayment} {
+		opts = append(opts, wolt.WithBaseURL(h, ts.URL))
+	}
+	opts = append(opts, wolt.WithLimiter(wolt.NewLimiter(1000, 1000, time.Now)))
+	c := wolt.New(opts...)
+	tk, err := c.Refresh(context.Background(), devwolt.DevRefreshToken)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return env{fake, c, tk.Access}
+}
+
+func (e env) basket(t *testing.T) wolt.Basket {
+	t.Helper()
+	bs, err := e.c.Baskets(context.Background(), e.tok)
+	if err != nil {
+		t.Fatal(err)
+	}
+	b, _ := FindBasket(bs, northside)
+	return b
+}
+
+func TestUpdateKeepsUntouchedLinesAndReportsOutcomes(t *testing.T) {
+	e := newEnv(t)
+	ctx := context.Background()
+	if _, _, err := Update(ctx, e.c, e.tok, "a", venue, []Line{{ItemID: milkID, Quantity: 2}, {ItemID: ryeID, Quantity: 1}}); err != nil {
+		t.Fatal(err)
+	}
+	b, out, err := Update(ctx, e.c, e.tok, "a", venue, []Line{
+		{ItemID: appleID, Grams: 700}, {ItemID: juiceID, Quantity: 1}, {ItemID: saladID, Quantity: 1},
+		{ItemID: milkID, Quantity: 99}, {ItemID: "ffffffffffffffffffffffff", Quantity: 1}, {ItemID: "bad", Quantity: 1},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	r := results(out)
+	if r[appleID] != Added || r[juiceID] != Unavailable || r[saladID] != NeedsOptions || r[milkID] != Capped ||
+		r["ffffffffffffffffffffffff"] != NotFound || r["bad"] != NotFound {
+		t.Fatalf("outcomes = %v", r)
+	}
+	got := map[string]wolt.BasketItem{}
+	for _, l := range b.Items {
+		got[l.ID] = l
+	}
+	if len(got) != 3 || got[ryeID].Count != 1 || got[ryeID].Price != 275 || got[milkID].Count != 10 {
+		t.Fatalf("basket = %+v", b.Items)
+	}
+	if a := got[appleID]; a.Count != 1 || a.Price != 230 || a.Weighted == nil || a.Weighted.PurchasedGrams != 700 {
+		t.Fatalf("apple line = %+v", a)
+	}
+}
+
+func TestUpdateRemovingTheLastLineEmptiesTheBasket(t *testing.T) {
+	e := newEnv(t)
+	ctx := context.Background()
+	if _, _, err := Update(ctx, e.c, e.tok, "a", venue, []Line{{ItemID: milkID, Quantity: 1}}); err != nil {
+		t.Fatal(err)
+	}
+	b, out, err := Update(ctx, e.c, e.tok, "a", venue, []Line{{ItemID: milkID}})
+	if err != nil || out[0].Result != Removed || len(b.Items) != 0 || b.VenueID != northside {
+		t.Fatalf("%v %v %+v", err, out, b)
+	}
+}
+
+func TestConcurrentUpdatesToOneBasketKeepBothChanges(t *testing.T) {
+	e := newEnv(t)
+	ids := []string{milkID, ryeID, appleID}
+	var wg sync.WaitGroup
+	for _, id := range ids {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			l := Line{ItemID: id, Quantity: 1}
+			if id == appleID {
+				l = Line{ItemID: id, Grams: 300}
+			}
+			if _, _, err := Update(context.Background(), e.c, e.tok, "a", venue, []Line{l}); err != nil {
+				t.Error(err)
+			}
+		}()
+	}
+	wg.Wait()
+	if n := len(e.basket(t).Items); n != len(ids) {
+		t.Fatalf("basket has %d lines, want %d", n, len(ids))
+	}
+}
+
+func TestLockTableForgetsIdleLocks(t *testing.T) {
+	Lock("x", "s1")()
+	Lock("y", "s2")()
+	locksMu.Lock()
+	defer locksMu.Unlock()
+	if len(locks) != 0 {
+		t.Fatalf("%d locks kept", len(locks))
+	}
+}
+
+var home = wolt.Address{ID: "927c76a4ada7c8ed0fa75d89", Lat: 60.1699, Lon: 24.9384}
+
+func TestQuoteGivesWoltsRowsAndTheGapToTheMinimumOrder(t *testing.T) {
+	e := newEnv(t)
+	ctx := context.Background()
+	if _, _, err := Update(ctx, e.c, e.tok, "a", venue, []Line{{ItemID: milkID, Quantity: 2}}); err != nil {
+		t.Fatal(err)
+	}
+	bill, err := Quote(ctx, e.c, e.tok, e.basket(t), home)
+	if err != nil || !bill.Priced {
+		t.Fatalf("%v %+v", err, bill)
+	}
+	labels := map[string]bool{}
+	for _, r := range bill.Checkout.Rows {
+		labels[r.Label] = true
+	}
+	if !labels["Small order fee"] || !labels["Total"] || len(bill.Checkout.Toasts) == 0 {
+		t.Fatalf("rows = %+v", bill.Checkout)
+	}
+	if !bill.MinKnown || bill.Subtotal.Amount != 298 || bill.Short.Amount != 1000-298 || bill.Short.Currency != "EUR" {
+		t.Fatalf("minimum: %+v", bill)
+	}
+}
+
+func TestQuoteMetMinimumHasNoGap(t *testing.T) {
+	e := newEnv(t)
+	ctx := context.Background()
+	if _, _, err := Update(ctx, e.c, e.tok, "a", venue, []Line{{ItemID: milkID, Quantity: 8}}); err != nil {
+		t.Fatal(err)
+	}
+	bill, err := Quote(ctx, e.c, e.tok, e.basket(t), home)
+	if err != nil || bill.Short.Amount != 0 || !bill.MinKnown {
+		t.Fatalf("%v %+v", err, bill)
+	}
+}
+
+func TestQuoteWithoutABillKeepsTheBasket(t *testing.T) {
+	e := newEnv(t)
+	ctx := context.Background()
+	if _, _, err := Update(ctx, e.c, e.tok, "a", venue, []Line{{ItemID: milkID, Quantity: 1}}); err != nil {
+		t.Fatal(err)
+	}
+	e.fake.FailNext("/order-xp/web/v2/pages/checkout", 400)
+	bill, err := Quote(ctx, e.c, e.tok, e.basket(t), home)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if bill.Priced || len(bill.Basket.Items) != 1 || bill.Subtotal.Amount != 149 || !bill.MinKnown {
+		t.Fatalf("%+v", bill)
+	}
+}
