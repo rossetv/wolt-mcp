@@ -173,8 +173,8 @@ collector works harder before the container limit is reached.
 - Pictures are shrunk one at a time for the whole server, from sources of at most 4 megapixels and 2 MB.
 - Wolt answers are read up to 8 MB, and connections to Wolt and its image servers keep at most 2 idle each.
 
-Measured with `docker stats` on the dev build in the same limits: the image is 23.9 MB on disk; idle, the
-container uses about 10 MiB and 0% CPU; a scripted shopping session peaked at about 13.5 MiB and 2.6% CPU.
+Measured with `docker stats` on the dev build in the same limits: the image is 23.9 MB on disk; idle: the
+production image used about 10 MiB; a session on the dev build peaked at about 13.5 MiB and 2.6% CPU.
 
 ## Work on it
 
