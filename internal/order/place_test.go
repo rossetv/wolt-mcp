@@ -3,8 +3,11 @@ package order
 import (
 	"bytes"
 	"context"
+	"encoding/json"
 	"errors"
 	"net/http/httptest"
+	"os"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -269,9 +272,7 @@ func TestATimedOutOrderLocksTheStoreUntilTheHistoryShowsItOrTimePasses(t *testin
 	}
 
 	// The order shows in the history: the attempt is settled and the person can order again.
-	// The fake's history total leaves out the bag fee, so the attempt is given that total.
 	id := w.fake.AddOrder(northside, map[string]int{milk: 8}, devwolt.StatusReceived, noon.Add(time.Minute))
-	_ = w.acc.Update("", func(r *accounts.Record) error { r.Attempts[0].Total.Amount -= 10; return nil })
 	w.now = noon.Add(5 * time.Minute)
 	res, err = w.place(q2)
 	if err != nil || res.Status != StatusPlaced {
@@ -375,5 +376,90 @@ func TestRestrictedItemsAreListedAndTravelWithTheOrder(t *testing.T) {
 	}
 	if got := w.fake.Purchases(); len(got) != 1 || !bytes.Contains(got[0], []byte("age_verification")) {
 		t.Fatalf("purchase body lacks the restriction: %q", got)
+	}
+}
+
+func TestAnOrderFoundInHistoryIsReturnedAndNothingNewIsSent(t *testing.T) {
+	w := newWorld(t)
+	w.fake.SetPurchaseMode(devwolt.PurchaseTimeout)
+	q := w.milkOrder(t)
+	if res, err := w.place(q); err != nil || res.Status != StatusUnknown {
+		t.Fatalf("first: %+v, %v", res, err)
+	}
+	w.fake.SetPurchaseMode(devwolt.PurchaseOK)
+	id := w.fake.AddOrder(northside, map[string]int{milk: 8}, devwolt.StatusReceived, noon.Add(time.Minute))
+	q2 := w.prepare(t, northside)
+	w.now = noon.Add(5 * time.Minute)
+
+	res, err := w.place(q2)
+	if err != nil || res.Status != StatusPlaced || res.OrderID != id || res.Tracking == "" || len(res.Notes) == 0 ||
+		!strings.Contains(res.Notes[0], "already placed") {
+		t.Fatalf("result = %+v, %v", res, err)
+	}
+	if n := len(w.fake.Purchases()); n != 1 {
+		t.Fatalf("%d purchases, want the one that timed out", n)
+	}
+	if w.basketLeft(t, northside) {
+		t.Fatal("the basket is still there beside an order that exists")
+	}
+	if again, err := w.place(q2); err != nil || again.OrderID != id || len(w.fake.Purchases()) != 1 {
+		t.Fatalf("second use of the code: %+v, %v", again, err)
+	}
+}
+
+func TestThePurchaseCarriesTheBillAndTheItemFieldsWoltGave(t *testing.T) {
+	w := newWorld(t)
+	q := w.milkOrder(t)
+	if _, err := w.place(q); err != nil {
+		t.Fatal(err)
+	}
+	var body struct {
+		Items         []json.RawMessage `json:"items"`
+		DeliveryPrice int64             `json:"delivery_price"`
+		PreEstimate   string            `json:"client_pre_estimate"`
+		Links         struct {
+			ReturnURL string `json:"return_url"`
+		} `json:"payment_links"`
+		Shadow struct {
+			DeliveryPrice int64 `json:"delivery_price"`
+		} `json:"price_shadowing"`
+	}
+	if err := json.Unmarshal(w.fake.Purchases()[0], &body); err != nil {
+		t.Fatal(err)
+	}
+	var bill struct {
+		DeliveryPrice int64 `json:"delivery_price"`
+	}
+	_ = json.Unmarshal(q.Bill.Checkout.PurchaseValidation, &bill)
+	if bill.DeliveryPrice == 0 || body.DeliveryPrice != bill.DeliveryPrice || body.Shadow.DeliveryPrice != bill.DeliveryPrice {
+		t.Fatalf("delivery price %d, the bill says %d", body.DeliveryPrice, bill.DeliveryPrice)
+	}
+	if body.PreEstimate == "" || !strings.HasPrefix(body.Links.ReturnURL, "https://wolt.com/en/") ||
+		!strings.HasSuffix(body.Links.ReturnURL, "/venue/northside-market/checkout") {
+		t.Fatalf("estimate %q, return url %q", body.PreEstimate, body.Links.ReturnURL)
+	}
+
+	want, err := os.ReadFile("../wolt/testdata/purchase_request.json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var golden struct {
+		Items json.RawMessage `json:"items"`
+	}
+	_ = json.Unmarshal(want, &golden)
+	got, _ := json.Marshal(map[string]any{"items": body.Items})
+	wantItems, _ := json.Marshal(map[string]any{"items": golden.Items})
+	if diff, err := wolt.ShapeDiff(got, wantItems); err != nil || len(diff) > 0 {
+		t.Fatalf("items differ from the web app's: %v, %v", diff, err)
+	}
+	var item map[string]any
+	_ = json.Unmarshal(body.Items[0], &item)
+	for _, k := range []string{"checksum", "vat_category_code", "vat_percentage_decimal", "baseprice", "original_price", "vat_percentage"} {
+		if v, _ := item[k]; v == nil || v == "" || v == float64(0) {
+			t.Fatalf("item has no %s: %v", k, item)
+		}
+	}
+	if tags, _ := item["product_hierarchy_tags"].([]any); len(tags) == 0 {
+		t.Fatalf("item has no hierarchy tags: %v", item)
 	}
 }

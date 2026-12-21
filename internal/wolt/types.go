@@ -53,6 +53,12 @@ type Item struct {
 	CategoryIDs     []string        `json:"-"`
 	AlcoholPermille int             `json:"-"`
 	Restrictions    json.RawMessage `json:"-"`
+	// What the order carries for the line, as the item answer gives it.
+	ProductTags          []string `json:"-"`
+	Checksum             string   `json:"-"`
+	VATCategoryCode      string   `json:"-"`
+	VATPercentage        int      `json:"-"`
+	VATPercentageDecimal string   `json:"-"`
 }
 
 // Substitution is a replacement Wolt offers for a line that is out of stock.

@@ -187,7 +187,7 @@ func (p *Preparer) build(ctx context.Context, tok, account string, v shop.Venue,
 		Account: account, StoreID: v.ID, Bill: bill, Total: co.Total,
 		Card: card, CardLabel: card.Label(), Address: addr, AddressName: addr.Name,
 		Expected: expected, Acknowledgments: acks,
-		Items: lines, DeliveryPrice: info.DeliveryFee.Amount,
+		Items: lines, DeliveryPrice: deliveryPrice(co, info.DeliveryFee.Amount), PreEstimate: info.EstimateLabel,
 		Fingerprint: Fingerprint(bill, card.ID, addr.ID),
 	}, nil
 }
@@ -216,7 +216,10 @@ func (p *Preparer) purchaseItems(ctx context.Context, tok string, b wolt.Basket)
 		pi := wolt.PurchaseItem{
 			ID: l.ID, Count: l.Count, Name: []wolt.LocalName{{Value: l.Name, Lang: "en"}},
 			AlcoholPercentage: it.AlcoholPermille / 10, BasePrice: it.Price.Amount, EndAmount: l.Price,
-			ProductHierarchyTags: it.CategoryIDs, Category: firstOf(it.CategoryIDs),
+			ProductHierarchyTags: it.ProductTags, Category: firstOf(it.CategoryIDs),
+			Checksum: it.Checksum, VATCategoryCode: it.VATCategoryCode,
+			VATPercentage: it.VATPercentage, VATPercentageDecimal: it.VATPercentageDecimal,
+			OriginalPrice: it.Price.Amount,
 		}
 		if it.OriginalPrice != nil {
 			pi.OriginalPrice = it.OriginalPrice.Amount
@@ -236,6 +239,18 @@ func (p *Preparer) purchaseItems(ctx context.Context, tok string, b wolt.Basket)
 	return out, nil
 }
 
+// deliveryPrice is the delivery fee in the bill Wolt gave, which is what the order has to carry; the
+// venue's base fee is only the fallback when the bill does not say.
+func deliveryPrice(co wolt.Checkout, fallback int64) int64 {
+	var v struct {
+		DeliveryPrice *int64 `json:"delivery_price"`
+	}
+	if json.Unmarshal(co.PurchaseValidation, &v) == nil && v.DeliveryPrice != nil {
+		return *v.DeliveryPrice
+	}
+	return fallback
+}
+
 func firstOf(s []string) string {
 	if len(s) > 0 {
 		return s[0]
@@ -243,25 +258,31 @@ func firstOf(s []string) string {
 	return ""
 }
 
-// restrictionWords says what Wolt requires for a restricted line, from the type Wolt gave it
-// (such as "delivery_handshake") and the age limit when there is one.
+// restrictionWords says what Wolt requires for a restricted line, in plain words, from the type Wolt
+// gave it (such as "delivery_handshake") and the age limit when there is one.
 func restrictionWords(name []wolt.LocalName, raw json.RawMessage) string {
 	var r struct {
 		Type     string `json:"type"`
 		AgeLimit *int   `json:"age_limit"`
 	}
-	label := "a restriction"
-	if json.Unmarshal(raw, &r) == nil && r.Type != "" {
-		label = strings.ReplaceAll(r.Type, "_", " ")
-	}
+	_ = json.Unmarshal(raw, &r)
+	age := ""
 	if r.AgeLimit != nil && *r.AgeLimit > 0 {
-		label += fmt.Sprintf(" (age %d)", *r.AgeLimit)
+		age = fmt.Sprintf(" (%d+)", *r.AgeLimit)
 	}
 	item := "an item"
 	if len(name) > 0 {
 		item = name[0].Value
 	}
-	return fmt.Sprintf("%s: %s", item, label)
+	switch r.Type {
+	case "delivery_handshake":
+		return item + ": Order must be received in person"
+	case "alcohol":
+		return item + ": Age-restricted item" + age + ": the courier checks ID"
+	case "":
+		return item + ": a restriction"
+	}
+	return item + ": " + strings.ReplaceAll(r.Type, "_", " ") + age
 }
 
 func withinLimit(total, limit wolt.Money) error {

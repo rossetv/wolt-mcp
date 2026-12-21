@@ -62,7 +62,16 @@ func (o *order) itemsTotal() (sum int64) {
 	return sum
 }
 
-func (o *order) total() int64 { return o.itemsTotal() + deliveryFee + serviceFee }
+// total is what the checkout charges: the items, the bag, a small order fee below the minimum, and
+// the service and delivery fees.
+func (o *order) total() int64 {
+	sum := o.itemsTotal()
+	t := sum + bagFee + serviceFee + deliveryFee
+	if sum < orderMinimum {
+		t += smallFee
+	}
+	return t
+}
 
 func (o *order) items(forList bool) []any {
 	out := []any{}

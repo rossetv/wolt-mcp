@@ -2,6 +2,7 @@ package order
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"strings"
 	"testing"
@@ -283,6 +284,21 @@ func TestFingerprintSeesWhatIsShown(t *testing.T) {
 		card, addr := ch(&bb)
 		if Fingerprint(bb, card, addr) == base {
 			t.Errorf("%s change not seen", name)
+		}
+	}
+}
+
+func TestRestrictionWordsAreThoseOfTheApp(t *testing.T) {
+	name := []wolt.LocalName{{Value: "Beer"}}
+	cases := map[string]string{
+		`{"type":"delivery_handshake","age_limit":null}`: "Beer: Order must be received in person",
+		`{"type":"alcohol","age_limit":18}`:              "Beer: Age-restricted item (18+): the courier checks ID",
+		`{"type":"new_kind_of_rule","age_limit":16}`:     "Beer: new kind of rule (16+)",
+		`{}`: "Beer: a restriction",
+	}
+	for in, want := range cases {
+		if got := restrictionWords(name, json.RawMessage(in)); got != want {
+			t.Errorf("%s: got %q, want %q", in, got, want)
 		}
 	}
 }

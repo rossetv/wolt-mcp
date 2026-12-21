@@ -157,8 +157,8 @@ func (i *item) json() map[string]any {
 		"alcohol_permille": i.permille, "restrictions": restrictions, "disabled_info": disabled,
 		"options": opts, "purchasable_balance": i.stock, "max_quantity_per_purchase": maxQty,
 		"min_quantity_per_purchase": nil, "unit_info": unitInfo, "sell_by_weight_config": weight, "unit_price": unitPrice,
-		"images":         []any{map[string]any{"url": "https://images.example/items/" + i.id + ".jpeg", "blurhash": "LEHV6nWB2yk8pyo0adR*.7kCMdnj"}},
-		"vat_percentage": 14, "vat_percentage_decimal": "14.0", "is_wolt_plus_only": false,
+		"images":            []any{map[string]any{"url": "https://images.example/items/" + i.id + ".jpeg", "blurhash": "LEHV6nWB2yk8pyo0adR*.7kCMdnj"}},
+		"vat_category_code": "standard", "checksum": "ck-" + i.id, "vat_percentage": 14, "vat_percentage_decimal": "14.0", "is_wolt_plus_only": false,
 		"product_hierarchy_tags": []string{"PERISHABLE"}, "dietary_preferences": []any{},
 		"has_extra_info": false, "net_price": nil, "variant": nil, "tags": []any{},
 	}

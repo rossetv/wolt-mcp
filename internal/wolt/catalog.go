@@ -240,6 +240,11 @@ type rawItem struct {
 	Options  []any           `json:"options"`
 	Alcohol  int             `json:"alcohol_permille"`
 	Restrict json.RawMessage `json:"restrictions"`
+	Tags     []string        `json:"product_hierarchy_tags"`
+	Checksum string          `json:"checksum"`
+	VATCode  string          `json:"vat_category_code"`
+	VATPct   int             `json:"vat_percentage"`
+	VATDec   string          `json:"vat_percentage_decimal"`
 	Images   []struct {
 		URL string `json:"url"`
 	} `json:"images"`
@@ -256,6 +261,7 @@ func (r rawItem) item(cur string, cats []string) Item {
 		InStock:         jsonEmpty(r.Disabled) && (r.Balance == nil || *r.Balance > 0),
 		NeedsOptions:    len(r.Options) > 0, // a conservative reading: any option group may be required
 		AlcoholPermille: r.Alcohol, CategoryIDs: cats,
+		ProductTags: r.Tags, Checksum: r.Checksum, VATCategoryCode: r.VATCode, VATPercentage: r.VATPct, VATPercentageDecimal: r.VATDec,
 	}
 	if r.OriginalPrice != nil && *r.OriginalPrice != r.Price {
 		it.OriginalPrice = &Money{*r.OriginalPrice, cur}

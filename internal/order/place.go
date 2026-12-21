@@ -111,8 +111,22 @@ func (p *Placer) Place(ctx context.Context, account, code, storeID string, total
 		}
 		return Result{}, refusePlace("Check order_history.", "this code was used and what happened to it is not known")
 	}
-	if err := p.reconcile(ctx, account, storeID); err != nil {
+	found, err := p.reconcile(ctx, account, storeID)
+	if err != nil {
 		return Result{}, err
+	}
+	if found != nil {
+		// The earlier order exists and its basket is likely still there: a new request would order twice.
+		var res Result
+		q, err := qs.Settle(account, code, storeID, total, func(q Quote) any {
+			res = p.alreadyPlaced(q, found)
+			return res
+		})
+		if err != nil {
+			return Result{}, err
+		}
+		p.dropBasket(ctx, account, q, &res)
+		return res, nil
 	}
 
 	fresh, err := p.Preparer.Preview(ctx, account, shop.Venue{ID: storeID})
@@ -154,7 +168,7 @@ func (p *Placer) send(ctx context.Context, account, code string, q Quote) Result
 	defer cancel()
 	var out wolt.Outcome
 	sent := false
-	req := purchaseRequest(q)
+	req := p.purchaseRequest(q)
 	err = p.session(dctx, account, func(ctx context.Context, tok string) error {
 		sent = true
 		out = p.Wolt.Purchase(ctx, tok, req)
@@ -188,12 +202,16 @@ func (p *Placer) session(ctx context.Context, account string, fn func(context.Co
 }
 
 // purchaseRequest is the order for a quote, in the one currency, to the one card and address shown.
-func purchaseRequest(q Quote) wolt.PurchaseRequest {
+func (p *Placer) purchaseRequest(q Quote) wolt.PurchaseRequest {
 	b := q.Bill.Basket
+	ret := wolt.AppLink(p.lang(), b.Country, b.CitySlug, b.Slug)
+	if ret == "" {
+		ret = "https://wolt.com/" + p.lang()
+	}
 	return wolt.PurchaseRequest{
 		VenueID: b.VenueID, Country: b.Country, Currency: q.Total.Currency,
-		ReturnURL: "https://wolt.com/en/checkout",
-		Items:     q.Items, CardID: q.Card.ID, DeliveryInfoID: q.Address.ID,
+		ReturnURL: ret + "/checkout", PreEstimate: q.PreEstimate,
+		Items: q.Items, CardID: q.Card.ID, DeliveryInfoID: q.Address.ID,
 		Total: q.Total.Amount, DeliveryPrice: q.DeliveryPrice, CheckoutID: q.Bill.Checkout.ID,
 	}
 }
@@ -210,15 +228,33 @@ func (p *Placer) placed(ctx context.Context, account string, q Quote, out wolt.O
 		res.ETA = q.Expected
 	}
 	res.Notes = []string{"Loose items and substitutions can change the final charge slightly. Cancelling and refunds are done in the Wolt app."}
-	if id := q.Bill.Basket.ID; id != "" {
-		err := p.session(ctx, account, func(ctx context.Context, tok string) error {
-			return p.Wolt.DeleteBaskets(ctx, tok, []string{id})
-		})
-		if err != nil {
-			res.Notes = append(res.Notes, "The order is placed, but the basket could not be removed; it can be cleared in the Wolt app.")
-		}
-	}
+	p.dropBasket(ctx, account, q, &res)
 	return res
+}
+
+// dropBasket removes the basket of an order that exists, and says so in res when it cannot.
+func (p *Placer) dropBasket(ctx context.Context, account string, q Quote, res *Result) {
+	id := q.Bill.Basket.ID
+	if id == "" {
+		return
+	}
+	err := p.session(ctx, account, func(ctx context.Context, tok string) error {
+		return p.Wolt.DeleteBaskets(ctx, tok, []string{id})
+	})
+	if err != nil {
+		res.Notes = append(res.Notes, "The order is placed, but the basket could not be removed; it can be cleared in the Wolt app.")
+	}
+}
+
+// alreadyPlaced is the answer for an earlier order that was found in the history.
+func (p *Placer) alreadyPlaced(q Quote, o *wolt.Order) Result {
+	charged := q.Total
+	if o.Currency != "" && o.TotalMinor > 0 {
+		charged = wolt.Money{Amount: o.TotalMinor, Currency: o.Currency}
+	}
+	return Result{Status: StatusPlaced, OrderID: o.ID, Charged: charged, ETA: q.Expected,
+		Tracking: wolt.OrderLink(p.lang(), o.ID),
+		Notes:    []string{"This order was already placed earlier and was found in the order history, so nothing new was sent. Cancelling and refunds are done in the Wolt app."}}
 }
 
 func (p *Placer) lang() string {
@@ -244,12 +280,12 @@ func (p *Placer) finish(account, key string, state accounts.AttemptState, orderI
 }
 
 // reconcile looks for an earlier order whose outcome is unknown in the person's history. One that
-// is found is recorded as placed. One that is not found keeps the store locked until LockFor has
+// is found is recorded as placed and returned. One that is not found keeps the store locked until LockFor has
 // passed since it started.
-func (p *Placer) reconcile(ctx context.Context, account, storeID string) error {
+func (p *Placer) reconcile(ctx context.Context, account, storeID string) (*wolt.Order, error) {
 	rec, err := p.Attempts.Get(account)
 	if err != nil {
-		return refusePlace("Try again shortly.", "the person's earlier orders could not be read")
+		return nil, refusePlace("Try again shortly.", "the person's earlier orders could not be read")
 	}
 	now := p.now()
 	for _, a := range rec.Attempts {
@@ -268,10 +304,10 @@ func (p *Placer) reconcile(ctx context.Context, account, storeID string) error {
 		})
 		if lookErr == nil && found != nil {
 			p.finish(account, a.Key, accounts.AttemptPlaced, found.ID, "found in order history")
-			continue
+			return found, nil
 		}
-		return refusePlace("Check order_history; do not order again until it shows the earlier order or has had time to.",
+		return nil, refusePlace("Check order_history; do not order again until it shows the earlier order or has had time to.",
 			"an earlier order's outcome is unknown")
 	}
-	return nil
+	return nil, nil
 }

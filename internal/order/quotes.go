@@ -54,6 +54,7 @@ type Quote struct {
 	Acknowledgments []string            // in Wolt's words
 	Items           []wolt.PurchaseItem // the order's lines, with the restrictions Wolt gave them
 	DeliveryPrice   int64
+	PreEstimate     string // the delivery estimate Wolt showed, such as "30-40"
 	Expires         time.Time
 	Fingerprint     string
 }
@@ -209,6 +210,27 @@ func (s *Quotes) Prior(account, code string) (outcome any, used bool) {
 		return e.outcome, true
 	}
 	return nil, false
+}
+
+// Settle spends the code on an outcome that needs no request, such as an order that is already
+// placed. It checks the code as Take does, except the fingerprint, and returns the quote it was made for.
+func (s *Quotes) Settle(account, code, storeID string, total wolt.Money, outcome func(Quote) any) (Quote, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.prune(s.now())
+	e := s.entries[code]
+	if e == nil || e.q.Account != account {
+		return Quote{}, ErrUnknown
+	}
+	if e.used {
+		return Quote{}, refusePlace("Check order_history.", "this code was used and what happened to it is not known")
+	}
+	if e.q.StoreID != storeID || e.q.Total != total {
+		return Quote{}, ErrMismatch
+	}
+	e.used = true
+	e.outcome = outcome(e.q)
+	return e.q, nil
 }
 
 // Take spends the code. It checks that the code belongs to the account, is fresh, was made for
