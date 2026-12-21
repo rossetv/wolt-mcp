@@ -4,6 +4,7 @@ import "regexp"
 
 var (
 	slugRE   = regexp.MustCompile(`^[a-z0-9-]{1,100}$`)
+	langRE   = regexp.MustCompile(`^[a-z]{2,3}(-[A-Za-z]{2,4})?$`)
 	idRE     = regexp.MustCompile(`^[0-9a-f]{24}$`)
 	cardIDRE = regexp.MustCompile(`^[0-9a-f]{32}$`)
 )

@@ -98,7 +98,7 @@ func (c *Client) SearchStores(ctx context.Context, tok, query string, lat, lon f
 			}
 			stores = append(stores, Store{
 				ID: v.ID, Slug: v.Slug, Name: v.Name, Online: v.Online, Delivers: v.Delivers,
-				Country: v.Country, City: strings.ReplaceAll(strings.ToLower(strings.TrimSpace(v.City)), " ", "-"),
+				Country: v.Country, City: citySlug(v.City),
 				Currency: v.Currency, EstimateMinutes: v.Estimate, Rating: v.Rating.Score, ProductLine: v.ProductLine,
 			})
 		}
@@ -162,24 +162,33 @@ func (c *Client) VenueDynamic(ctx context.Context, tok, slug string, lat, lon fl
 	return v, nil
 }
 
-// SearchItems finds items in a store by name.
-func (c *Client) SearchItems(ctx context.Context, tok, slug, query string) ([]Item, error) {
-	return c.items(ctx, tok, slug, "/assortment/items/search", map[string]any{"q": query})
+// SearchItems finds items in a store by name. Prices carry currency, the store's.
+func (c *Client) SearchItems(ctx context.Context, tok, slug, currency, query string) ([]Item, error) {
+	return c.items(ctx, tok, slug, currency, "/assortment/items/search", map[string]any{"q": query})
 }
 
-// ItemsByID reads items of a store by id.
-func (c *Client) ItemsByID(ctx context.Context, tok, slug string, ids []string) ([]Item, error) {
+// ItemsByID reads items of a store by id. Prices carry currency, the store's. No ids, no request.
+func (c *Client) ItemsByID(ctx context.Context, tok, slug, currency string, ids []string) ([]Item, error) {
 	for _, id := range ids {
 		if err := CheckID(id); err != nil {
 			return nil, err
 		}
 	}
-	return c.items(ctx, tok, slug, "/assortment/items", map[string]any{"item_ids": ids})
+	if len(ids) == 0 {
+		if err := CheckSlug(slug); err != nil {
+			return nil, err
+		}
+		return []Item{}, nil
+	}
+	return c.items(ctx, tok, slug, currency, "/assortment/items", map[string]any{"item_ids": ids})
 }
 
-func (c *Client) items(ctx context.Context, tok, slug, tail string, body any) ([]Item, error) {
+func (c *Client) items(ctx context.Context, tok, slug, currency, tail string, body any) ([]Item, error) {
 	if err := CheckSlug(slug); err != nil {
 		return nil, err
+	}
+	if currency == "" {
+		return nil, errNoCurrency
 	}
 	var out struct {
 		Categories []struct {
@@ -204,7 +213,7 @@ func (c *Client) items(ctx context.Context, tok, slug, tail string, body any) ([
 	}
 	items := make([]Item, 0, len(out.Items))
 	for _, r := range out.Items {
-		items = append(items, r.item(cats[r.ID]))
+		items = append(items, r.item(currency, cats[r.ID]))
 	}
 	return items, nil
 }
@@ -236,24 +245,24 @@ type weightConfig struct {
 	PricePerKg   int64 `json:"price_per_kg"`
 }
 
-func (r rawItem) item(cats []string) Item {
+func (r rawItem) item(cur string, cats []string) Item {
 	it := Item{
-		ID: r.ID, Name: r.Name, Price: Money{Amount: r.Price},
+		ID: r.ID, Name: r.Name, Price: Money{r.Price, cur},
 		InStock:         jsonEmpty(r.Disabled) && (r.Balance == nil || *r.Balance > 0),
 		NeedsOptions:    len(r.Options) > 0, // a conservative reading: any option group may be required
 		AlcoholPermille: r.Alcohol, CategoryIDs: cats,
 	}
 	if r.OriginalPrice != nil && *r.OriginalPrice != r.Price {
-		it.OriginalPrice = &Money{Amount: *r.OriginalPrice}
+		it.OriginalPrice = &Money{*r.OriginalPrice, cur}
 	}
 	if u := r.UnitPrice; u != nil && u.Unit != "" {
-		it.UnitPrice = unitText(u.Price, u.Base, u.Unit)
+		it.UnitPrice = unitText(u.Price, u.Base, cur, u.Unit)
 	}
 	if r.MaxQty != nil {
 		it.MaxQuantity = *r.MaxQty
 	}
 	if w := r.Weight; w != nil {
-		it.ByWeight, it.GramsPerStep, it.PricePerKg = true, w.GramsPerStep, &Money{Amount: w.PricePerKg}
+		it.ByWeight, it.GramsPerStep, it.PricePerKg = true, w.GramsPerStep, &Money{w.PricePerKg, cur}
 	}
 	if !jsonEmpty(r.Restrict) && string(r.Restrict) != "[]" {
 		it.Restrictions = r.Restrict
@@ -267,15 +276,30 @@ func (r rawItem) item(cats []string) Item {
 
 func jsonEmpty(b json.RawMessage) bool { return len(b) == 0 || string(b) == "null" }
 
-// unitText says a unit price in minor units, such as "329 per kilogram".
-func unitText(price, base int64, unit string) string {
-	if base <= 1 {
-		return strconv.FormatInt(price, 10) + " per " + unit
+// unitText says a unit price in minor units, such as "329 EUR per kilogram".
+func unitText(price, base int64, currency, unit string) string {
+	t := strconv.FormatInt(price, 10) + " " + currency + " per "
+	if base > 1 {
+		t += strconv.FormatInt(base, 10) + " "
 	}
-	return strconv.FormatInt(price, 10) + " per " + strconv.FormatInt(base, 10) + " " + unit
+	return t + unit
 }
 
-// AppLink is the page that opens a store in the Wolt app.
+// AppLink is the page that opens a store in the Wolt app, or "" when a part of it is not
+// shaped like Wolt's own (so Wolt data cannot change where the link points).
 func AppLink(lang, country, citySlug, slug string) string {
-	return "https://wolt.com/" + lang + "/" + strings.ToLower(country) + "/" + citySlug + "/venue/" + slug
+	country = strings.ToLower(country)
+	if !langRE.MatchString(lang) || !slugRE.MatchString(country) || !slugRE.MatchString(citySlug) || !slugRE.MatchString(slug) {
+		return ""
+	}
+	return "https://wolt.com/" + lang + "/" + country + "/" + citySlug + "/venue/" + slug
+}
+
+// citySlug makes a city's name into Wolt's slug form, or "" when it does not fit.
+func citySlug(city string) string {
+	s := strings.ReplaceAll(strings.ToLower(strings.TrimSpace(city)), " ", "-")
+	if !slugRE.MatchString(s) {
+		return ""
+	}
+	return s
 }

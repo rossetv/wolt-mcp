@@ -96,7 +96,7 @@ func TestVenueDynamicParsesOpeningMinimumAndFee(t *testing.T) {
 
 func TestSearchItemsParsesItems(t *testing.T) {
 	c, s := serve(t, "item_search.json", WithLanguage("fi"))
-	got, err := c.SearchItems(t.Context(), "tok", "northside-market", "apple")
+	got, err := c.SearchItems(t.Context(), "tok", "northside-market", "EUR", "apple")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -106,7 +106,8 @@ func TestSearchItemsParsesItems(t *testing.T) {
 	a := got[0]
 	if a.ID != "975728d07beab410c9a8a69b" || a.Price.Amount != 329 || a.OriginalPrice == nil || a.OriginalPrice.Amount != 369 ||
 		!a.ByWeight || a.GramsPerStep != 100 || a.PricePerKg == nil || a.PricePerKg.Amount != 329 ||
-		a.UnitPrice != "329 per kilogram" || !a.InStock || a.NeedsOptions || a.Restricted || a.ImageURL == "" ||
+		a.UnitPrice != "329 EUR per kilogram" || a.Price.Currency != "EUR" ||
+		a.OriginalPrice.Currency != "EUR" || a.PricePerKg.Currency != "EUR" || !a.InStock || a.NeedsOptions || a.Restricted || a.ImageURL == "" ||
 		len(a.CategoryIDs) != 1 || a.CategoryIDs[0] != "c8e0a7e12618797ede44eb40" {
 		t.Fatalf("item %+v", a)
 	}
@@ -119,7 +120,7 @@ func TestSearchItemsParsesItems(t *testing.T) {
 func TestItemsByIDParsesItemsAndSendsIDs(t *testing.T) {
 	c, s := serve(t, "items_by_id.json")
 	ids := []string{"5e7d0e5b5d71701d3c17a4ee", "8d3adf81d8bd50a1bfaf646f"}
-	got, err := c.ItemsByID(t.Context(), "tok", "northside-market", ids)
+	got, err := c.ItemsByID(t.Context(), "tok", "northside-market", "EUR", ids)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -142,7 +143,7 @@ func TestItemStockOptionsAndRestrictions(t *testing.T) {
 		 {"id":"c","price":5,"alcohol_permille":45,"options":[{"id":"g"}]},
 		 {"id":"d","price":5,"restrictions":[{"type":"age","min":18}]}]}`))
 	})
-	got, err := c.SearchItems(t.Context(), "tok", "shop", "x")
+	got, err := c.SearchItems(t.Context(), "tok", "shop", "EUR", "x")
 	if err != nil || len(got) != 4 {
 		t.Fatalf("%v %v", got, err)
 	}
@@ -162,8 +163,8 @@ func TestCatalogCallsRefuseBadIDsBeforeSending(t *testing.T) {
 	c := testClient(t, func(w http.ResponseWriter, r *http.Request) { called = true })
 	ctx := t.Context()
 	_, e1 := c.VenueDynamic(ctx, "t", "../x", 1, 2)
-	_, e2 := c.SearchItems(ctx, "t", "A b", "q")
-	_, e3 := c.ItemsByID(ctx, "t", "shop", []string{"nope"})
+	_, e2 := c.SearchItems(ctx, "t", "A b", "EUR", "q")
+	_, e3 := c.ItemsByID(ctx, "t", "shop", "EUR", []string{"nope"})
 	for _, e := range []error{e1, e2, e3} {
 		if !errors.Is(e, ErrInvalidID) {
 			t.Errorf("err %v", e)
@@ -177,5 +178,44 @@ func TestCatalogCallsRefuseBadIDsBeforeSending(t *testing.T) {
 func TestAppLink(t *testing.T) {
 	if got := AppLink("en", "FIN", "helsinki", "northside-market"); got != "https://wolt.com/en/fin/helsinki/venue/northside-market" {
 		t.Fatal(got)
+	}
+	for _, c := range [][4]string{
+		{"en", "fin", "hel/sinki", "shop"}, {"en", "fin", "helsinki?x=1", "shop"},
+		{"en", "fin", "a#b", "shop"}, {"en/x", "fin", "helsinki", "shop"}, {"en", "fin", "", "shop"},
+		{"en", "f/n", "helsinki", "shop"},
+	} {
+		if got := AppLink(c[0], c[1], c[2], c[3]); got != "" {
+			t.Errorf("%v gave %q", c, got)
+		}
+	}
+}
+
+func TestItemCallsNeedACurrency(t *testing.T) {
+	c := testClient(t, func(http.ResponseWriter, *http.Request) { t.Error("request sent") })
+	if _, err := c.SearchItems(t.Context(), "t", "shop", "", "q"); err == nil {
+		t.Error("search: no error")
+	}
+	if _, err := c.ItemsByID(t.Context(), "t", "shop", "", []string{"5e7d0e5b5d71701d3c17a4ee"}); err == nil {
+		t.Error("by id: no error")
+	}
+}
+
+func TestItemsByIDWithNoIDsSendsNothing(t *testing.T) {
+	c := testClient(t, func(http.ResponseWriter, *http.Request) { t.Error("request sent") })
+	got, err := c.ItemsByID(t.Context(), "t", "shop", "EUR", nil)
+	if err != nil || len(got) != 0 {
+		t.Fatalf("%v %v", got, err)
+	}
+}
+
+func TestSearchStoresCitySlugIsCheckedAndFormed(t *testing.T) {
+	c := testClient(t, func(w http.ResponseWriter, r *http.Request) {
+		_, _ = w.Write([]byte(`{"sections":[{"items":[
+		 {"venue":{"id":"a","slug":"s1","city":" Rio Grande "}},
+		 {"venue":{"id":"b","slug":"s2","city":"x/y?z"}}]}]}`))
+	})
+	got, err := c.SearchStores(t.Context(), "t", "q", 1, 2)
+	if err != nil || len(got) != 2 || got[0].City != "rio-grande" || got[1].City != "" {
+		t.Fatalf("%+v %v", got, err)
 	}
 }
