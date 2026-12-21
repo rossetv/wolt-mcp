@@ -115,8 +115,8 @@ func TestUpdateSaysOneWordForEachLineAndOneBadLineStopsNoOther(t *testing.T) {
 			t.Errorf("%s: %q, want %q", id, w[id], x)
 		}
 	}
-	if len(o.Lines) != 1 || o.Lines[0].ItemID != updMilk || o.Lines[0].Count != 2 {
-		t.Errorf("basket = %+v, want only the milk", o.Lines)
+	if len(o.Basket.Lines) != 1 || o.Basket.Lines[0].ID != updMilk || o.Basket.Lines[0].Quantity != 2 {
+		t.Errorf("basket = %+v, want only the milk", o.Basket.Lines)
 	}
 }
 
@@ -139,17 +139,17 @@ func TestUpdateRemovingOneLineKeepsTheOthersAndBillsTheRest(t *testing.T) {
 	c := updEnv(t, &updAccounts{})
 	before := runUpdate(t, c, UpdateLine{ItemID: updMilk, Quantity: qty(2)}, UpdateLine{ItemID: updRye, Quantity: qty(1)})
 	after := runUpdate(t, c, UpdateLine{ItemID: updRye, Quantity: qty(0)})
-	if len(after.Lines) != 1 || after.Lines[0].ItemID != updMilk || after.Lines[0].Count != 2 {
-		t.Fatalf("basket = %+v, want the milk kept", after.Lines)
+	if len(after.Basket.Lines) != 1 || after.Basket.Lines[0].ID != updMilk || after.Basket.Lines[0].Quantity != 2 {
+		t.Fatalf("basket = %+v, want the milk kept", after.Basket.Lines)
 	}
-	if !after.Bill.Priced || after.Bill.Total == nil || len(after.Bill.Rows) == 0 {
-		t.Fatalf("no bill: %+v", after.Bill)
+	if !after.Basket.Priced || after.Basket.Total == nil || len(after.Basket.Bill) == 0 {
+		t.Fatalf("no bill: %+v", after.Basket)
 	}
-	if before.Bill.Total == nil || before.Bill.Total.Amount == after.Bill.Total.Amount {
-		t.Errorf("the bill did not change: %v then %v", before.Bill.Total, after.Bill.Total)
+	if before.Basket.Total == nil || before.Basket.Total.Amount == after.Basket.Total.Amount {
+		t.Errorf("the bill did not change: %v then %v", before.Basket.Total, after.Basket.Total)
 	}
-	if after.Subtotal.Amount != "2.98" {
-		t.Errorf("subtotal = %v, want 2.98", after.Subtotal)
+	if after.Basket.Subtotal.Amount != "2.98" {
+		t.Errorf("subtotal = %v, want 2.98", after.Basket.Subtotal)
 	}
 }
 
@@ -157,7 +157,7 @@ func TestUpdateSetsAnItemSoldByWeightInGrams(t *testing.T) {
 	t.Parallel()
 	c := updEnv(t, &updAccounts{})
 	o := runUpdate(t, c, UpdateLine{ItemID: updApple, Grams: 700})
-	if words(o)[updApple] != "added" || len(o.Lines) != 1 || o.Lines[0].Grams != 700 || o.Lines[0].Price.Amount != "2.30" {
+	if words(o)[updApple] != "added" || len(o.Basket.Lines) != 1 || o.Basket.Lines[0].Grams != 700 || o.Basket.Lines[0].Price.Amount != "2.30" {
 		t.Errorf("answer = %+v", o)
 	}
 }
@@ -183,7 +183,7 @@ func TestUpdateRefusesAnEmptyOrOversizeRequestBeforeTouchingWolt(t *testing.T) {
 			t.Errorf("%s: no refusal", name)
 		}
 	}
-	if o := runUpdate(t, c, big[:maxUpdateLines]...); len(o.Lines) != 1 {
-		t.Errorf("a request at the limit gave basket %+v", o.Lines)
+	if o := runUpdate(t, c, big[:maxUpdateLines]...); len(o.Basket.Lines) != 1 {
+		t.Errorf("a request at the limit gave basket %+v", o.Basket.Lines)
 	}
 }

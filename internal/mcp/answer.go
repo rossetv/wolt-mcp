@@ -10,13 +10,6 @@ import (
 	"github.com/rossetv/wolt-mcp/internal/wolt"
 )
 
-// exponents is the number of minor-unit digits of the currencies Wolt trades in; the rest have two.
-var exponents = map[string]int{
-	"EUR": 2, "DKK": 2, "SEK": 2, "NOK": 2, "CZK": 2, "PLN": 2, "HUF": 2, "RON": 2, "BGN": 2, "GBP": 2,
-	"USD": 2, "CHF": 2, "ISK": 0, "JPY": 0, "KZT": 2, "GEL": 2, "RSD": 2, "ILS": 2, "AZN": 2, "UZS": 2,
-	"HRK": 2, "CAD": 2, "AUD": 2,
-}
-
 // Money is every amount Claude gets: never a bare number.
 type Money struct {
 	Amount   string `json:"amount"` // a decimal number such as "12.50"
@@ -27,7 +20,7 @@ func (m Money) String() string { return m.Currency + " " + m.Amount }
 
 // money formats an amount in minor units. An unknown currency is refused, since its decimals are unknown.
 func money(m wolt.Money) (Money, error) {
-	exp, ok := exponents[m.Currency]
+	exp, ok := wolt.CurrencyExponent(m.Currency)
 	if !ok {
 		return Money{}, refuse("This store uses a currency that cannot be shown safely here, so use the Wolt app for it.")
 	}

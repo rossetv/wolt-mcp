@@ -4,7 +4,6 @@ import (
 	"context"
 
 	"github.com/rossetv/wolt-mcp/internal/shop"
-	"github.com/rossetv/wolt-mcp/internal/wolt"
 )
 
 // maxUpdateLines bounds one request, so one call cannot become a flood of work at Wolt.
@@ -28,35 +27,10 @@ type lineResult struct {
 	Result string `json:"result"`
 }
 
-type basketLine struct {
-	ItemID    string    `json:"item_id"`
-	Count     int       `json:"count"`
-	Grams     int       `json:"grams,omitempty"`
-	Price     Money     `json:"price"`
-	Available bool      `json:"available"`
-	Untrusted Untrusted `json:"untrusted"`
-}
-
-type billRow struct {
-	Label  string `json:"label"`
-	Amount Money  `json:"amount"`
-}
-
-type billView struct {
-	// Priced is false when Wolt would not give the fees: the app shows them.
-	Priced  bool      `json:"priced"`
-	Rows    []billRow `json:"rows,omitempty"`
-	Total   *Money    `json:"total,omitempty"`
-	Minimum *Money    `json:"minimum_order,omitempty"`
-	Short   *Money    `json:"short_of_minimum,omitempty"`
-}
-
 type updateOut struct {
-	Store    string       `json:"store"`
-	Results  []lineResult `json:"results"`
-	Lines    []basketLine `json:"basket"`
-	Subtotal Money        `json:"subtotal"`
-	Bill     billView     `json:"bill"`
+	Store   string       `json:"store"`
+	Results []lineResult `json:"results"`
+	Basket  basketView   `json:"basket"`
 }
 
 var resultWords = map[shop.Result]string{
@@ -86,11 +60,10 @@ func updateBasket(ctx context.Context, c *Call, in UpdateIn) (any, string, error
 		return nil, "", refuse("That is too many lines at once; send at most %d.", maxUpdateLines)
 	}
 	d := c.Deps()
-	choices, err := d.Accounts.Addresses(ctx, c.ID)
+	addr, ok, err := deliveryAddress(ctx, c)
 	if err != nil {
 		return nil, "", err
 	}
-	addr, ok := pickAddress(choices.Addresses, choices.ChosenID)
 	if !ok {
 		return nil, "", refuse("There is no delivery address on the Wolt account yet. Add one in the Wolt app.")
 	}
@@ -144,74 +117,25 @@ func updateBasket(ctx context.Context, c *Call, in UpdateIn) (any, string, error
 			asked[sent[i]] = o
 		}
 	}
-	return updateAnswer(in.Store, asked, bill)
+	return updateAnswer(d.Language, in.Store, asked, bill)
 }
 
-func pickAddress(all []wolt.Address, chosen string) (wolt.Address, bool) {
-	for _, a := range all {
-		if a.ID == chosen {
-			return a, true
-		}
+func updateAnswer(lang, store string, asked []shop.Outcome, b shop.Bill) (any, string, error) {
+	view, err := renderBill(lang, b)
+	if err != nil {
+		return nil, "", err
 	}
-	if len(all) > 0 {
-		return all[0], true
-	}
-	return wolt.Address{}, false
-}
-
-func updateAnswer(store string, asked []shop.Outcome, b shop.Bill) (any, string, error) {
-	out := updateOut{Store: store, Lines: []basketLine{}, Results: make([]lineResult, len(asked))}
+	out := updateOut{Store: store, Results: make([]lineResult, len(asked)), Basket: view}
 	said := "Basket at " + store + "."
 	for i, o := range asked {
 		w := resultWords[o.Result]
 		out.Results[i] = lineResult{ItemID: o.ItemID, Result: w}
 		said += " " + shortened(o.ItemID) + ": " + w + "."
 	}
-	cur := b.Basket.Currency
-	for _, l := range b.Basket.Items {
-		p, err := money(wolt.Money{Amount: l.Price, Currency: cur})
-		if err != nil {
-			return nil, "", err
-		}
-		bl := basketLine{ItemID: l.ID, Count: l.Count, Price: p, Available: l.Available, Untrusted: Untrusted{Name: shortened(l.Name)}}
-		if l.Weighted != nil {
-			bl.Grams = l.Weighted.PurchasedGrams
-		}
-		out.Lines = append(out.Lines, bl)
-	}
-	sub, err := money(b.Subtotal)
-	if err != nil {
-		return nil, "", err
-	}
-	out.Subtotal = sub
-	out.Bill.Priced = b.Priced
-	if b.Priced {
-		for _, r := range b.Checkout.Rows {
-			a, err := money(r.Amount)
-			if err != nil {
-				return nil, "", err
-			}
-			out.Bill.Rows = append(out.Bill.Rows, billRow{Label: shortened(r.Label), Amount: a})
-		}
-		t, err := money(b.Checkout.Total)
-		if err != nil {
-			return nil, "", err
-		}
-		out.Bill.Total = &t
-		said += " Total " + t.String() + "."
+	if view.Total != nil {
+		said += " Total " + view.Total.String() + "."
 	} else {
 		said += " Wolt would not give the fees just now; the Wolt app shows them."
-	}
-	if b.MinKnown {
-		m, err := money(b.Minimum)
-		if err != nil {
-			return nil, "", err
-		}
-		s, err := money(b.Short)
-		if err != nil {
-			return nil, "", err
-		}
-		out.Bill.Minimum, out.Bill.Short = &m, &s
 	}
 	return out, said, nil
 }
