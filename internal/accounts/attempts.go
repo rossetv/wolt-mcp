@@ -22,10 +22,12 @@ const (
 // Attempt is one try at placing an order. It lives in the account record so a
 // restart cannot forget a purchase that may have gone through.
 type Attempt struct {
-	Key      string     `json:"key"` // AttemptKey of the order code
-	Store    string     `json:"store"`
-	Total    wolt.Money `json:"total"`
-	BasketID string     `json:"basket_id,omitempty"` // the Wolt basket the order was made from
+	Key   string `json:"key"` // AttemptKey of the order code
+	Store string `json:"store"`
+	// StoreName is the store's name as the person saw it, for telling them which order is unsettled.
+	StoreName string     `json:"store_name,omitempty"`
+	Total     wolt.Money `json:"total"`
+	BasketID  string     `json:"basket_id,omitempty"` // the Wolt basket the order was made from
 	// BasketPending is set on a placed attempt while its basket is not known to be gone.
 	BasketPending bool         `json:"basket_pending,omitempty"`
 	State         AttemptState `json:"state"`
