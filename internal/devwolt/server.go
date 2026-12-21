@@ -190,7 +190,7 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if !s.authorized(r) {
-		fail(w, http.StatusUnauthorized, "unauthorized")
+		fail(w, http.StatusUnauthorized, "unauthorized") //nolint:misspell // wire text
 		return
 	}
 	switch name {
@@ -296,7 +296,7 @@ func (s *Server) dynamic(w http.ResponseWriter, slug string) {
 		return
 	}
 	open := map[string]any{"value": "Open until 21:45", "style": map[string]any{"type": "OPEN", "icon": nil}, "is_open": true,
-		"next_close_time_localized": "21:45"}
+		"next_close_time_localized": "21:45"} //nolint:misspell // field name of the real API
 	writeJSON(w, 200, map[string]any{
 		"venue": map[string]any{"id": st.id, "name": st.name, "online": true, "open_status": open, "delivery_open_status": open,
 			"delivery_configs": []any{map[string]any{"label": "Standard", "method": "homedelivery", "schedule": "standard",

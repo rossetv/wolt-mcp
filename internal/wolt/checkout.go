@@ -235,7 +235,7 @@ func (c *Client) CheckoutPreview(ctx context.Context, tok string, req CheckoutRe
 		PurchaseValidation: w.PurchaseValidation,
 		DisabledReason:     w.PurchasingDisabled,
 	}
-	if out.PurchasingDisabled == false {
+	if !out.PurchasingDisabled {
 		out.DisabledReason = nil
 	}
 	for _, raw := range w.Rows {

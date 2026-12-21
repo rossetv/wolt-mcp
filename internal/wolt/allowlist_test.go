@@ -53,7 +53,10 @@ func TestAllowlist(t *testing.T) {
 				t.Fatal(err)
 			}
 			req, _ := http.NewRequest(tc.method, tc.url, nil)
-			_, err = at.RoundTrip(req)
+			resp, err := at.RoundTrip(req)
+			if resp != nil {
+				_ = resp.Body.Close()
+			}
 			var ref *RefusedError
 			if tc.want && err != nil {
 				t.Fatalf("refused: %v", err)

@@ -61,16 +61,3 @@ type Substitution struct {
 	Name   string `json:"name"`
 	Price  Money  `json:"price"`
 }
-
-// BasketLine is one line of a basket.
-type BasketLine struct {
-	ItemID        string         `json:"item_id"`
-	Name          string         `json:"name"`
-	Count         int            `json:"count"`
-	Price         Money          `json:"price"`
-	Available     bool           `json:"available"`
-	ByWeight      bool           `json:"by_weight,omitempty"`
-	GramsPerStep  int            `json:"grams_per_step,omitempty"`
-	PricePerKg    *Money         `json:"price_per_kg,omitempty"`
-	Substitutions []Substitution `json:"substitutions,omitempty"`
-}
