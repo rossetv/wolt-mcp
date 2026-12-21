@@ -12,7 +12,6 @@ import (
 const (
 	defaultHistory = 10
 	maxHistory     = 50
-	maxLookups     = 5 // orders of one store whose time is read when looking one up
 )
 
 // Order is one past or current order. It never holds the delivery address, payment details,
@@ -54,15 +53,6 @@ type Tracking struct {
 	TotalMinor   int64
 	Currency     string
 	Items        []OrderItem
-}
-
-// OrderQuery says which order to look for.
-type OrderQuery struct {
-	StoreID    string
-	Since      time.Time
-	Until      time.Time
-	TotalMinor int64  // a tiebreak among orders in the window; 0 prefers the newest
-	OrderID    string // when set, the order with this id wherever it is in the history; the window and total are ignored
 }
 
 type wireOrder struct {
@@ -229,63 +219,13 @@ func (c *Client) TrackOrder(ctx context.Context, tok, id string) (*Tracking, err
 	return t, nil
 }
 
-// FindOrder looks in the latest orders for one at the store, placed within the window. The total
-// is only a tiebreak: the history's total can differ from the checkout's (a bag fee, weighed items,
-// rounding), so of several orders in the window the one whose total is closest wins, and with no
-// total the newest does. With an order id it returns that order alone. It returns nil when there is none: Wolt may not show an order for a moment.
-func (c *Client) FindOrder(ctx context.Context, tok string, q OrderQuery) (*Order, error) {
-	if err := CheckID(q.StoreID); err != nil {
+// OrderByID reads one order by its id, from its details alone. An id Wolt does not know is a
+// *StatusError with status 404.
+func (c *Client) OrderByID(ctx context.Context, tok, id string) (*Tracking, error) {
+	if err := CheckID(id); err != nil {
 		return nil, err
 	}
-	hist, err := c.OrderHistory(ctx, tok, maxHistory)
-	if err != nil {
-		return nil, err
-	}
-	if q.OrderID != "" {
-		for _, o := range hist {
-			if o.ID != q.OrderID || o.StoreID != q.StoreID {
-				continue
-			}
-			d, err := c.details(ctx, tok, o.ID)
-			if err != nil {
-				return nil, err
-			}
-			o.PlacedAt = d.PlacedAt
-			return &o, nil
-		}
-		return nil, nil
-	}
-	var best *Order
-	looked := 0
-	for _, o := range hist {
-		if o.StoreID != q.StoreID {
-			continue
-		}
-		if looked == maxLookups {
-			break
-		}
-		looked++
-		// The list gives only a local time without a zone, so the exact time comes from the details.
-		d, err := c.details(ctx, tok, o.ID)
-		if err != nil {
-			return nil, err
-		}
-		if d.PlacedAt.Before(q.Since) || d.PlacedAt.After(q.Until) {
-			continue
-		}
-		o.PlacedAt = d.PlacedAt
-		if best == nil || (q.TotalMinor != 0 && absDiff(o.TotalMinor, q.TotalMinor) < absDiff(best.TotalMinor, q.TotalMinor)) {
-			best = &o
-		}
-	}
-	return best, nil
-}
-
-func absDiff(a, b int64) int64 {
-	if a < b {
-		return b - a
-	}
-	return a - b
+	return c.details(ctx, tok, id)
 }
 
 // OrderLink is the page that follows an order in Wolt, or "" when lang or id is not shaped like Wolt's.

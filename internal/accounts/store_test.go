@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -189,25 +190,53 @@ func TestMarkStaleSendingOnDisk(t *testing.T) {
 	}
 }
 
-func TestStoreLockedAndPrune(t *testing.T) {
+func TestPruneKeepsWhatIsNotSettled(t *testing.T) {
+	old := noon.Add(-365 * 24 * time.Hour)
 	rec := &Record{Attempts: []Attempt{
-		{Key: "1", Store: "s", State: AttemptUnknown, StartedAt: noon.Add(-10 * time.Minute)},
-		{Key: "2", Store: "t", State: AttemptPlaced, StartedAt: noon.Add(-time.Minute), FinishedAt: noon.Add(-48 * time.Hour)},
-		{Key: "3", Store: "u", State: AttemptFailed, StartedAt: noon, FinishedAt: noon},
+		{Key: "unknown", Store: "s", State: AttemptUnknown, StartedAt: old, FinishedAt: old},
+		{Key: "sending", Store: "t", State: AttemptSending, StartedAt: old},
+		{Key: "pending", Store: "u", State: AttemptPlaced, BasketPending: true, StartedAt: old, FinishedAt: old},
+		{Key: "placed", Store: "v", State: AttemptPlaced, StartedAt: old, FinishedAt: noon.Add(-48 * time.Hour)},
+		{Key: "failed", Store: "w", State: AttemptFailed, StartedAt: old, FinishedAt: noon.Add(-48 * time.Hour)},
+		{Key: "recent", Store: "x", State: AttemptFailed, StartedAt: noon, FinishedAt: noon},
 	}}
-	if !StoreLocked(rec, "s", noon, 30*time.Minute) || StoreLocked(rec, "s", noon, 5*time.Minute) {
-		t.Fatal("unknown lock window wrong")
-	}
-	if StoreLocked(rec, "t", noon, time.Hour) {
-		t.Fatal("placed attempt locks")
-	}
-	rec.Attempts = append(rec.Attempts, Attempt{Key: "4", Store: "v", State: AttemptUnknown, StartedAt: noon.Add(-91 * 24 * time.Hour)})
 	PruneAttempts(rec, noon, 24*time.Hour)
-	if FindAttempt(rec, "4") != nil {
-		t.Fatal("old unknown attempt kept")
+	var kept []string
+	for _, a := range rec.Attempts {
+		kept = append(kept, a.Key)
 	}
-	if FindAttempt(rec, "2") != nil || FindAttempt(rec, "1") == nil || FindAttempt(rec, "3") == nil {
-		t.Fatalf("%+v", rec.Attempts)
+	if got := strings.Join(kept, ","); got != "unknown,sending,pending,recent" {
+		t.Fatalf("kept %s", got)
+	}
+}
+
+func TestBeginAttemptKeepsOneUnsettledAttemptPerStoreAndOneOrderPerBasket(t *testing.T) {
+	cases := map[string]struct {
+		earlier Attempt
+		want    error
+	}{
+		"unknown at the store":        {Attempt{Key: "1", Store: "s", State: AttemptUnknown}, ErrStoreUnsettled},
+		"sending at the store":        {Attempt{Key: "1", Store: "s", State: AttemptSending}, ErrStoreUnsettled},
+		"basket already ordered":      {Attempt{Key: "1", Store: "t", BasketID: "b", State: AttemptPlaced}, ErrBasketOrdered},
+		"code already used":           {Attempt{Key: "k", Store: "t", State: AttemptFailed}, ErrCodeUsed},
+		"unknown at another store":    {Attempt{Key: "1", Store: "t", State: AttemptUnknown}, nil},
+		"failed from the same basket": {Attempt{Key: "1", Store: "s", BasketID: "b", State: AttemptFailed}, nil},
+		"placed from another basket":  {Attempt{Key: "1", Store: "s", BasketID: "c", State: AttemptPlaced}, nil},
+	}
+	for name, tc := range cases {
+		t.Run(name, func(t *testing.T) {
+			rec := &Record{Attempts: []Attempt{tc.earlier}}
+			err := BeginAttempt(rec, Attempt{Key: "k", Store: "s", BasketID: "b"})
+			if !errors.Is(err, tc.want) {
+				t.Fatalf("err = %v, want %v", err, tc.want)
+			}
+			if want := 1 + map[bool]int{true: 1}[tc.want == nil]; len(rec.Attempts) != want {
+				t.Fatalf("%d attempts, want %d", len(rec.Attempts), want)
+			}
+			if tc.want == nil && rec.Attempts[1].State != AttemptSending {
+				t.Fatalf("new attempt = %+v", rec.Attempts[1])
+			}
+		})
 	}
 }
 

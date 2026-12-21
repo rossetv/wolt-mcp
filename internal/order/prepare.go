@@ -12,19 +12,26 @@ import (
 	"github.com/rossetv/wolt-mcp/internal/wolt"
 )
 
-// Refusal is a reason an order is not prepared or not placed. By default the person finishes it in
-// the Wolt app; Advice says something else to do.
+// Refusal is a reason an order is not prepared, not placed or its outcome not recorded. By default
+// the person finishes it in the Wolt app; Advice says something else to do.
 type Refusal struct {
 	Reason string
-	// Placing is set when the refusal is of placing an order, not of preparing it.
-	Placing bool
-	Advice  string
+	// Verb says what was not done; VerbPrepare when empty.
+	Verb   string
+	Advice string
 }
 
+// What a refusal says was not done.
+const (
+	VerbPrepare = "not prepared"
+	VerbPlace   = "not placed"
+	VerbResolve = "not recorded"
+)
+
 func (r *Refusal) Error() string {
-	verb, advice := "not prepared", r.Advice
-	if r.Placing {
-		verb = "not placed"
+	verb, advice := r.Verb, r.Advice
+	if verb == "" {
+		verb = VerbPrepare
 	}
 	if advice == "" {
 		advice = "Finish this order in the Wolt app."
@@ -33,6 +40,15 @@ func (r *Refusal) Error() string {
 }
 
 func refuse(format string, a ...any) error { return &Refusal{Reason: fmt.Sprintf(format, a...)} }
+
+// named is "noun id" when id is shaped like a Wolt id, else "an noun"; only checked ids reach a
+// message. noun starts with a vowel.
+func named(noun, id string) string {
+	if wolt.CheckID(id) == nil {
+		return noun + " " + id
+	}
+	return "an " + noun
+}
 
 // Accounts is what Prepare needs of the account store.
 type Accounts interface {
@@ -54,7 +70,7 @@ type Pricer interface {
 	Quote(ctx context.Context, tok string, b wolt.Basket, addr wolt.Address) (shop.Bill, error)
 }
 
-// Preparer makes quotes.
+// Preparer prices baskets; Placer.Prepare keeps what it prices under a code.
 type Preparer struct {
 	Accounts Accounts
 	Wolt     Wolt
@@ -62,17 +78,8 @@ type Preparer struct {
 	Quotes   *Quotes
 }
 
-// Prepare prices the person's basket at the store and, when the order can be placed safely, keeps
-// a quote under a new single-use code. Otherwise it returns a *Refusal.
-func (p *Preparer) Prepare(ctx context.Context, account string, v shop.Venue) (Quote, error) {
-	q, err := p.Preview(ctx, account, v)
-	if err != nil {
-		return Quote{}, err
-	}
-	return p.Quotes.Add(q)
-}
-
-// Preview is Prepare without keeping a code: the quote as the basket stands now.
+// Preview is the quote as the basket stands now, or a *Refusal when the order cannot be placed
+// safely. It keeps no code.
 func (p *Preparer) Preview(ctx context.Context, account string, v shop.Venue) (Quote, error) {
 	set, err := p.Accounts.Settings(ctx, account)
 	if err != nil {
@@ -103,9 +110,13 @@ func (p *Preparer) build(ctx context.Context, tok, account string, v shop.Venue,
 	if !ok || len(b.Items) == 0 {
 		return Quote{}, refuse("there is no basket at this store")
 	}
+	// The basket is removed by its id once ordered; one that cannot be removed could be ordered twice.
+	if wolt.CheckID(b.ID) != nil {
+		return Quote{}, refuse("Wolt gave this basket no usable id")
+	}
 	for _, l := range b.Items {
 		if !l.Available {
-			return Quote{}, refuse("item %s is not available", l.ID)
+			return Quote{}, refuse("%s is not available", named("item", l.ID))
 		}
 	}
 
@@ -211,7 +222,7 @@ func (p *Preparer) purchaseItems(ctx context.Context, tok string, b wolt.Basket)
 	for _, l := range b.Items {
 		it, ok := byID[l.ID]
 		if !ok {
-			return nil, refuse("Wolt no longer lists item %s", l.ID)
+			return nil, refuse("Wolt no longer lists %s", named("item", l.ID))
 		}
 		pi := wolt.PurchaseItem{
 			ID: l.ID, Count: l.Count, Name: []wolt.LocalName{{Value: l.Name, Lang: "en"}},
@@ -226,12 +237,12 @@ func (p *Preparer) purchaseItems(ctx context.Context, tok string, b wolt.Basket)
 		}
 		if len(it.Restrictions) > 0 {
 			if err := json.Unmarshal(it.Restrictions, &pi.Restrictions); err != nil {
-				return nil, refuse("Wolt's restrictions for item %s could not be read", l.ID)
+				return nil, refuse("Wolt's restrictions for %s could not be read", named("item", l.ID))
 			}
 		}
 		if len(l.Options) > 0 {
 			if err := json.Unmarshal(l.Options, &pi.Options); err != nil {
-				return nil, refuse("the options of item %s could not be read", l.ID)
+				return nil, refuse("the options of %s could not be read", named("item", l.ID))
 			}
 		}
 		out = append(out, pi)

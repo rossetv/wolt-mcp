@@ -39,6 +39,7 @@ account that uses it. Use it at your own risk, on your own account.
 | `track_order` | Live status, expected arrival, delivery code and a tracking link |
 | `prepare_order` | Final bill and a short-lived single-use code (ordering on only) |
 | `place_order` | Places and pays for the order (ordering on only) |
+| `resolve_order` | Records whether an order of unclear outcome went through; never orders or pays (ordering on only) |
 | `set_order_limit` | Sets your per-order spending limit (ordering on only) |
 
 ## Run it
@@ -145,9 +146,10 @@ account on the site and set a per-order limit; with no limit, ordering is refuse
    line is unavailable, or Wolt asks for anything beyond an acknowledgement.
 2. Claude asks you to confirm that exact store and total. `place_order` takes the code, the store and the
    total, and refuses if any of them, or the basket, fees, card or address, changed since.
-3. An order request is never sent twice. If its outcome is unknown, ordering at that store is locked for you
-   until the order shows in `order_history` or `LOCK_MINUTES` pass. Anything other than a clear success is
-   reported as "finish this in the Wolt app".
+3. An order request is never sent twice. If its outcome is unknown, ordering at that store stays blocked, with
+   no time limit, until it is settled: by the order's own details from Wolt, or by `resolve_order`, which
+   Claude calls once it has found out from `order_history`, a Wolt email, a card transaction or what you saw in
+   the Wolt app. Anything other than a clear success is reported as "finish this in the Wolt app".
 
 Orders charge real money. You are responsible for what you let Claude do.
 

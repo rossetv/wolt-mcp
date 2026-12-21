@@ -73,6 +73,10 @@ type world struct {
 	beforeSend func()
 	// answer, when set, replaces Wolt's answer to the order request (after the request is sent).
 	answer *wolt.Outcome
+	// lose makes an order request that went through answer unknown, keeping the order id.
+	lose bool
+	// deleteFails makes every basket removal fail.
+	deleteFails bool
 }
 
 func (w *world) Purchase(ctx context.Context, tok string, r wolt.PurchaseRequest) wolt.Outcome {
@@ -83,12 +87,21 @@ func (w *world) Purchase(ctx context.Context, tok string, r wolt.PurchaseRequest
 	if w.answer != nil {
 		return *w.answer
 	}
+	if w.lose {
+		return wolt.Outcome{Kind: wolt.OutcomeUnknown, OrderID: out.OrderID, Reason: "the answer was lost"}
+	}
 	return out
 }
-func (w *world) FindOrder(ctx context.Context, tok string, q wolt.OrderQuery) (*wolt.Order, error) {
-	return w.c.FindOrder(ctx, tok, q)
+func (w *world) OrderByID(ctx context.Context, tok, id string) (*wolt.Tracking, error) {
+	return w.c.OrderByID(ctx, tok, id)
+}
+func (w *world) OrderHistory(ctx context.Context, tok string, limit int) ([]wolt.Order, error) {
+	return w.c.OrderHistory(ctx, tok, limit)
 }
 func (w *world) DeleteBaskets(ctx context.Context, tok string, ids []string) error {
+	if w.deleteFails {
+		return &wolt.TransientError{Reason: "status 503"}
+	}
 	return w.c.DeleteBaskets(ctx, tok, ids)
 }
 
@@ -134,7 +147,7 @@ func (w *world) fill(t *testing.T, store string, lines ...shop.Line) {
 
 func (w *world) prepare(t *testing.T, store string) Quote {
 	t.Helper()
-	q, err := w.p.Preparer.Prepare(context.Background(), "acct", shop.Venue{ID: store})
+	q, err := w.p.Prepare(context.Background(), "acct", shop.Venue{ID: store})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -246,67 +259,6 @@ func TestACancelledCallerDoesNotCutTheOrderShort(t *testing.T) {
 	}
 }
 
-func TestATimedOutOrderLocksTheStoreUntilTheHistoryShowsItOrTimePasses(t *testing.T) {
-	w := newWorld(t)
-	w.fake.SetPurchaseMode(devwolt.PurchaseTimeout)
-	q := w.milkOrder(t)
-	res, err := w.place(q)
-	if err != nil || res.Status != StatusUnknown {
-		t.Fatalf("result = %+v, %v", res, err)
-	}
-	if !w.basketLeft(t, northside) {
-		t.Fatal("the basket went although the outcome is unknown")
-	}
-	if a := w.acc.attempts(); len(a) != 1 || a[0].State != accounts.AttemptUnknown {
-		t.Fatalf("attempts = %+v", a)
-	}
-	// Same code: what happened the first time, no second request.
-	if again, err := w.place(q); err != nil || again.Status != StatusUnknown {
-		t.Fatalf("again = %+v, %v", again, err)
-	}
-
-	// A new code for the same store is refused while the earlier order is not found.
-	w.fake.SetPurchaseMode(devwolt.PurchaseOK)
-	q2 := w.prepare(t, northside)
-	if _, err := w.place(q2); err == nil {
-		t.Fatal("a second order was placed while the first is unknown")
-	} else if ref, ok := IsRefusal(err); !ok || !ref.Placing {
-		t.Fatalf("err = %v", err)
-	}
-	if n := len(w.fake.Purchases()); n != 1 {
-		t.Fatalf("%d purchases", n)
-	}
-
-	// The order shows in the history: the attempt is settled and the person can order again.
-	id := w.fake.AddOrder(northside, map[string]int{milk: 8}, devwolt.StatusReceived, noon.Add(time.Minute))
-	w.now = noon.Add(5 * time.Minute)
-	res, err = w.place(q2)
-	if err != nil || res.Status != StatusPlaced {
-		t.Fatalf("after reconcile: %+v, %v", res, err)
-	}
-	if a := w.acc.attempts(); a[0].State != accounts.AttemptPlaced || a[0].OrderID != id {
-		t.Fatalf("attempts = %+v", a)
-	}
-}
-
-func TestTheLockEndsAfterTheSetTime(t *testing.T) {
-	w := newWorld(t)
-	w.fake.SetPurchaseMode(devwolt.PurchaseCut)
-	q := w.milkOrder(t)
-	if res, err := w.place(q); err != nil || res.Status != StatusUnknown {
-		t.Fatalf("result = %+v, %v", res, err)
-	}
-	w.fake.SetPurchaseMode(devwolt.PurchaseOK)
-	q2 := w.prepare(t, northside)
-	if _, err := w.place(q2); err == nil {
-		t.Fatal("ordered inside the lock time")
-	}
-	w.now = noon.Add(DefaultLockFor + time.Minute)
-	if res, err := w.place(q2); err != nil || res.Status != StatusPlaced {
-		t.Fatalf("after the lock time: %+v, %v", res, err)
-	}
-}
-
 func TestACardConfirmationIsLeftToTheAppAndNotRetried(t *testing.T) {
 	want := map[devwolt.PurchaseMode]string{devwolt.PurchaseCardConfirmation: StatusUnknown, devwolt.PurchaseRefused: StatusNeedsApp}
 	for mode, status := range want {
@@ -383,34 +335,6 @@ func TestRestrictedItemsAreListedAndTravelWithTheOrder(t *testing.T) {
 	}
 	if got := w.fake.Purchases(); len(got) != 1 || !bytes.Contains(got[0], []byte(`"type":"alcohol"`)) {
 		t.Fatalf("purchase body lacks the restriction: %q", got)
-	}
-}
-
-func TestAnOrderFoundInHistoryIsReturnedAndNothingNewIsSent(t *testing.T) {
-	w := newWorld(t)
-	w.fake.SetPurchaseMode(devwolt.PurchaseTimeout)
-	q := w.milkOrder(t)
-	if res, err := w.place(q); err != nil || res.Status != StatusUnknown {
-		t.Fatalf("first: %+v, %v", res, err)
-	}
-	w.fake.SetPurchaseMode(devwolt.PurchaseOK)
-	id := w.fake.AddOrder(northside, map[string]int{milk: 8}, devwolt.StatusReceived, noon.Add(time.Minute))
-	q2 := w.prepare(t, northside)
-	w.now = noon.Add(5 * time.Minute)
-
-	res, err := w.place(q2)
-	if err != nil || res.Status != StatusPlaced || res.OrderID != id || res.Tracking == "" || len(res.Notes) == 0 ||
-		!strings.Contains(res.Notes[0], "already placed") {
-		t.Fatalf("result = %+v, %v", res, err)
-	}
-	if n := len(w.fake.Purchases()); n != 1 {
-		t.Fatalf("%d purchases, want the one that timed out", n)
-	}
-	if w.basketLeft(t, northside) {
-		t.Fatal("the basket is still there beside an order that exists")
-	}
-	if again, err := w.place(q2); err != nil || again.OrderID != id || len(w.fake.Purchases()) != 1 {
-		t.Fatalf("second use of the code: %+v, %v", again, err)
 	}
 }
 
@@ -511,148 +435,6 @@ func shapeDiff(got, want []byte) ([]string, error) {
 	return out, nil
 }
 
-// timedOutOrder sends an order that times out and then shows up in the history.
-func (w *world) timedOutOrder(t *testing.T) (Quote, string) {
-	t.Helper()
-	w.fake.SetPurchaseMode(devwolt.PurchaseTimeout)
-	q := w.milkOrder(t)
-	if res, err := w.place(q); err != nil || res.Status != StatusUnknown {
-		t.Fatalf("first: %+v, %v", res, err)
-	}
-	w.fake.SetPurchaseMode(devwolt.PurchaseOK)
-	return q, w.fake.AddOrder(northside, map[string]int{milk: 8}, devwolt.StatusReceived, noon.Add(time.Minute))
-}
-
-func TestAFoundOrderIsNotOrderedAgainWhenTheOldCodeIsGone(t *testing.T) {
-	w := newWorld(t)
-	q, id := w.timedOutOrder(t)
-	w.now = noon.Add(5 * time.Minute)
-	// The server restarted: the codes are gone.
-	w.p.Preparer.Quotes = &Quotes{Now: func() time.Time { return w.now }, TTL: 2 * time.Hour}
-
-	res, err := w.place(q)
-	if err != nil || res.Status != StatusPlaced || res.OrderID != id || res.Tracking == "" {
-		t.Fatalf("stale code: %+v, %v", res, err)
-	}
-	if w.basketLeft(t, northside) {
-		t.Fatal("the basket is still there beside an order that exists")
-	}
-	if a := w.acc.attempts(); a[0].State != accounts.AttemptPlaced || a[0].OrderID != id {
-		t.Fatalf("attempts = %+v", a)
-	}
-}
-
-func TestPreparingAgainAfterAStaleCodeFindsNoBasketAndOrdersOnce(t *testing.T) {
-	w := newWorld(t)
-	q, _ := w.timedOutOrder(t)
-	w.now = noon.Add(5 * time.Minute)
-	w.p.Preparer.Quotes = &Quotes{Now: func() time.Time { return w.now }, TTL: 2 * time.Hour}
-	if _, err := w.place(q); err != nil {
-		t.Fatal(err)
-	}
-	// Nothing is left to order: preparing again finds no basket.
-	if _, err := w.p.Preparer.Prepare(context.Background(), "acct", shop.Venue{ID: northside}); err == nil {
-		t.Fatal("prepared an order with no basket")
-	}
-	if n := len(w.fake.Purchases()); n != 1 {
-		t.Fatalf("%d purchases, want 1", n)
-	}
-}
-
-func TestAnUnknownOrderIsStillLookedForAfterTheLock(t *testing.T) {
-	w := newWorld(t)
-	w.fake.SetPurchaseMode(devwolt.PurchaseTimeout)
-	q := w.milkOrder(t)
-	if _, err := w.place(q); err != nil {
-		t.Fatal(err)
-	}
-	w.fake.SetPurchaseMode(devwolt.PurchaseOK)
-	id := w.fake.AddOrder(northside, map[string]int{milk: 8}, devwolt.StatusReceived, noon.Add(time.Minute))
-	w.now = noon.Add(DefaultLockFor + time.Hour)
-	q2 := w.prepare(t, northside)
-	res, err := w.place(q2)
-	if err != nil || res.OrderID != id || res.Status != StatusPlaced {
-		t.Fatalf("after the lock: %+v, %v", res, err)
-	}
-	if n := len(w.fake.Purchases()); n != 1 {
-		t.Fatalf("%d purchases, want 1", n)
-	}
-	if w.basketLeft(t, northside) {
-		t.Fatal("the basket was left")
-	}
-}
-
-func TestAFoundOrderIsNotTakenForADifferentBasket(t *testing.T) {
-	w := newWorld(t)
-	w.fake.SetPurchaseMode(devwolt.PurchaseTimeout)
-	q := w.milkOrder(t)
-	if _, err := w.place(q); err != nil {
-		t.Fatal(err)
-	}
-	w.fake.SetPurchaseMode(devwolt.PurchaseOK)
-	id := w.fake.AddOrder(northside, map[string]int{milk: 8}, devwolt.StatusReceived, noon.Add(time.Minute))
-	w.fill(t, northside, shop.Line{ItemID: rye, Quantity: 1})
-	q2 := w.prepare(t, northside)
-	w.now = noon.Add(5 * time.Minute)
-
-	_, err := w.place(q2)
-	if ref, ok := IsRefusal(err); !ok || !strings.Contains(ref.Error(), id) {
-		t.Fatalf("err = %v, want a refusal naming %s", err, id)
-	}
-	if n := len(w.fake.Purchases()); n != 1 {
-		t.Fatalf("%d purchases", n)
-	}
-	if !w.basketLeft(t, northside) {
-		t.Fatal("the other basket was removed although nothing was sent for it")
-	}
-	if a := w.acc.attempts(); a[0].State != accounts.AttemptPlaced || a[0].OrderID != id {
-		t.Fatalf("attempts = %+v", a)
-	}
-	// The same code later gets the same refusal, and still sends nothing.
-	if _, err := w.place(q2); err == nil || len(w.fake.Purchases()) != 1 {
-		t.Fatalf("second use: %v", err)
-	}
-}
-
-func TestAnUnknownAnswerKeepsItsOrderIdAndIsConfirmedByTheHistory(t *testing.T) {
-	w := newWorld(t)
-	w.answer = &wolt.Outcome{Kind: wolt.OutcomeUnknown, OrderID: "a0000000000000000000beef", Reason: "status pending"}
-	q := w.milkOrder(t)
-	res, err := w.place(q)
-	if err != nil || res.Status != StatusUnknown || res.OrderID != "a0000000000000000000beef" {
-		t.Fatalf("result = %+v, %v", res, err)
-	}
-	if a := w.acc.attempts(); a[0].State != accounts.AttemptUnknown || a[0].OrderID != "a0000000000000000000beef" {
-		t.Fatalf("attempts = %+v", a)
-	}
-	// The store is locked: Wolt named an order the history does not show, so nothing else is sent.
-	w.answer = nil
-	q2 := w.prepare(t, northside)
-	if _, err := w.place(q2); err == nil {
-		t.Fatal("ordered while the named order is not in the history")
-	}
-	if n := len(w.fake.Purchases()); n != 1 {
-		t.Fatalf("%d purchases", n)
-	}
-}
-
-func TestAnOrderInTheHistoryIsNotTakenForOneWoltNamedDifferently(t *testing.T) {
-	w := newWorld(t)
-	w.answer = &wolt.Outcome{Kind: wolt.OutcomeUnknown}
-	q := w.milkOrder(t)
-	if _, err := w.place(q); err != nil {
-		t.Fatal(err)
-	}
-	// The request really went through on the fake; the attempt names a different order, so the
-	// history's order is not accepted for it.
-	w.acc.rec.Attempts[0].OrderID = "a0000000000000000000dead"
-	w.answer = nil
-	q2 := w.prepare(t, northside)
-	if _, err := w.place(q2); err == nil {
-		t.Fatal("a different order was taken for the one Wolt named")
-	}
-}
-
 func TestAttemptsStayBounded(t *testing.T) {
 	w := newWorld(t)
 	for i := range 50 {
@@ -666,5 +448,215 @@ func TestAttemptsStayBounded(t *testing.T) {
 	}
 	if a := w.acc.attempts(); len(a) != 1 {
 		t.Fatalf("%d attempts kept", len(a))
+	}
+}
+
+// restart is the server starting again on the same account store: the codes are gone, and an
+// attempt left sending is unknown.
+func (w *world) restart() {
+	accounts.MarkStaleSending(&w.acc.rec, w.now)
+	old := w.p
+	w.p = &Placer{
+		Preparer: &Preparer{Accounts: old.Preparer.Accounts, Wolt: old.Preparer.Wolt, Shop: old.Preparer.Shop,
+			Quotes: &Quotes{Now: func() time.Time { return w.now }, TTL: 2 * time.Hour}},
+		Wolt: w, Attempts: w.acc, Now: old.Now, SendTimeout: old.SendTimeout,
+	}
+}
+
+func (w *world) resolve(ordered bool) (Result, error) {
+	return w.p.Resolve(context.Background(), "acct", northside, ordered, "a receipt email from Wolt")
+}
+
+func refusedAs(t *testing.T, err error, verb string, words ...string) {
+	t.Helper()
+	ref, ok := IsRefusal(err)
+	if !ok || !strings.HasPrefix(ref.Error(), verb+":") {
+		t.Fatalf("err = %v, want a refusal %q", err, verb)
+	}
+	for _, s := range words {
+		if !strings.Contains(ref.Error(), s) {
+			t.Fatalf("refusal %q lacks %q", ref.Error(), s)
+		}
+	}
+}
+
+func TestAnOrderOfUnknownOutcomeBlocksTheStoreUntilItIsResolved(t *testing.T) {
+	w := newWorld(t)
+	w.fake.SetPurchaseMode(devwolt.PurchaseCut)
+	q := w.milkOrder(t)
+	if res, err := w.place(q); err != nil || res.Status != StatusUnknown || !w.basketLeft(t, northside) {
+		t.Fatalf("result = %+v, %v", res, err)
+	}
+	w.fake.SetPurchaseMode(devwolt.PurchaseOK)
+	w.now = noon.Add(48 * time.Hour)
+
+	// No new code is given, and the used one answers as before, without a request.
+	_, err := w.p.Prepare(context.Background(), "acct", shop.Venue{ID: northside})
+	refusedAs(t, err, VerbPrepare, "2026-01-05 12:00 UTC", "resolve_order", "order_history")
+	if again, err := w.place(q); err != nil || again.Status != StatusUnknown {
+		t.Fatalf("again = %+v, %v", again, err)
+	}
+	if n := len(w.fake.Purchases()); n != 1 {
+		t.Fatalf("%d purchases", n)
+	}
+
+	if _, err := w.resolve(false); err != nil {
+		t.Fatal(err)
+	}
+	if a := w.acc.attempts(); a[0].State != accounts.AttemptFailed || a[0].Evidence != "a receipt email from Wolt" {
+		t.Fatalf("attempts = %+v", a)
+	}
+	if res, err := w.place(w.prepare(t, northside)); err != nil || res.Status != StatusPlaced {
+		t.Fatalf("after resolving: %+v, %v", res, err)
+	}
+}
+
+func TestResolvingAsOrderedRecordsTheOrderAndRemovesTheBasket(t *testing.T) {
+	w := newWorld(t)
+	w.answer = &wolt.Outcome{Kind: wolt.OutcomeUnknown}
+	q := w.milkOrder(t)
+	if _, err := w.place(q); err != nil {
+		t.Fatal(err)
+	}
+	w.answer = nil
+	res, err := w.resolve(true)
+	if err != nil || res.Status != StatusPlaced || res.Charged != q.Total {
+		t.Fatalf("result = %+v, %v", res, err)
+	}
+	if a := w.acc.attempts(); a[0].State != accounts.AttemptPlaced || a[0].BasketPending {
+		t.Fatalf("attempts = %+v", a)
+	}
+	if w.basketLeft(t, northside) {
+		t.Fatal("the basket of an order that went through is still there")
+	}
+	if n := len(w.fake.Purchases()); n != 1 {
+		t.Fatalf("%d purchases", n)
+	}
+}
+
+func TestResolvingAsNotOrderedIsRefusedWhenTheHistoryShowsALaterOrder(t *testing.T) {
+	for name, tc := range map[string]struct {
+		placed  time.Time
+		refused bool
+	}{
+		"an order after the attempt started": {noon.Add(time.Minute), true},
+		"an order long before it":            {noon.Add(-time.Hour), false},
+	} {
+		t.Run(name, func(t *testing.T) {
+			w := newWorld(t)
+			w.fake.SetPurchaseMode(devwolt.PurchaseCut)
+			if _, err := w.place(w.milkOrder(t)); err != nil {
+				t.Fatal(err)
+			}
+			id := w.fake.AddOrder(northside, map[string]int{milk: 8}, devwolt.StatusReceived, tc.placed)
+			_, err := w.resolve(false)
+			if !tc.refused {
+				if err != nil {
+					t.Fatal(err)
+				}
+				return
+			}
+			refusedAs(t, err, VerbResolve, id)
+			if a := w.acc.attempts(); a[0].State != accounts.AttemptUnknown {
+				t.Fatalf("attempts = %+v", a)
+			}
+		})
+	}
+}
+
+func TestResolvingWithNothingUnclearIsRefused(t *testing.T) {
+	w := newWorld(t)
+	if _, err := w.place(w.milkOrder(t)); err != nil {
+		t.Fatal(err)
+	}
+	for _, ordered := range []bool{true, false} {
+		_, err := w.resolve(ordered)
+		refusedAs(t, err, VerbResolve)
+	}
+	if a := w.acc.attempts(); len(a) != 1 || a[0].State != accounts.AttemptPlaced {
+		t.Fatalf("attempts = %+v", a)
+	}
+}
+
+func TestAnOrderWoltNamedIsSettledByItsDetails(t *testing.T) {
+	w := newWorld(t)
+	w.lose = true
+	q := w.milkOrder(t)
+	res, err := w.place(q)
+	if err != nil || res.Status != StatusUnknown || res.OrderID == "" {
+		t.Fatalf("result = %+v, %v", res, err)
+	}
+	w.lose = false
+	// The order exists: preparing again settles it as placed and removes its basket, so nothing is left to order.
+	_, err = w.p.Prepare(context.Background(), "acct", shop.Venue{ID: northside})
+	refusedAs(t, err, VerbPrepare, "no basket")
+	if a := w.acc.attempts(); a[0].State != accounts.AttemptPlaced || a[0].OrderID != res.OrderID || a[0].BasketPending {
+		t.Fatalf("attempts = %+v", a)
+	}
+	if again, err := w.place(q); err != nil || again.Status != StatusPlaced || again.OrderID != res.OrderID {
+		t.Fatalf("again = %+v, %v", again, err)
+	}
+	if n := len(w.fake.Purchases()); n != 1 {
+		t.Fatalf("%d purchases", n)
+	}
+}
+
+func TestAnOrderWoltNamedAtAnotherStoreIsNotTakenForThisOne(t *testing.T) {
+	w := newWorld(t)
+	other := w.fake.AddOrder(cornerID, map[string]int{beer: 1}, devwolt.StatusReceived, noon)
+	w.answer = &wolt.Outcome{Kind: wolt.OutcomeUnknown, OrderID: other}
+	if _, err := w.place(w.milkOrder(t)); err != nil {
+		t.Fatal(err)
+	}
+	w.answer = nil
+	_, err := w.p.Prepare(context.Background(), "acct", shop.Venue{ID: northside})
+	refusedAs(t, err, VerbPrepare, other, "resolve_order")
+	if a := w.acc.attempts(); a[0].State != accounts.AttemptUnknown || !w.basketLeft(t, northside) {
+		t.Fatalf("attempts = %+v", a)
+	}
+}
+
+func TestAPlacedOrderWhoseAnswerWasLostIsAnsweredFromTheRecordAfterARestart(t *testing.T) {
+	w := newWorld(t)
+	q := w.milkOrder(t)
+	first, err := w.place(q)
+	if err != nil || first.Status != StatusPlaced {
+		t.Fatalf("first = %+v, %v", first, err)
+	}
+	w.restart()
+	again, err := w.place(q)
+	if err != nil || again.Status != StatusPlaced || again.OrderID != first.OrderID || again.Tracking == "" {
+		t.Fatalf("after the restart: %+v, %v", again, err)
+	}
+	if n := len(w.fake.Purchases()); n != 1 {
+		t.Fatalf("%d purchases", n)
+	}
+}
+
+func TestABasketThatCannotBeRemovedBlocksTheStoreUntilItIsGone(t *testing.T) {
+	w := newWorld(t)
+	w.deleteFails = true
+	res, err := w.place(w.milkOrder(t))
+	if err != nil || res.Status != StatusPlaced || !strings.Contains(strings.Join(res.Notes, " "), "basket could not be removed") {
+		t.Fatalf("result = %+v, %v", res, err)
+	}
+	if a := w.acc.attempts(); !a[0].BasketPending {
+		t.Fatalf("attempts = %+v", a)
+	}
+	_, err = w.p.Prepare(context.Background(), "acct", shop.Venue{ID: northside})
+	refusedAs(t, err, VerbPrepare, res.OrderID, "basket")
+	if n := len(w.fake.Purchases()); n != 1 {
+		t.Fatalf("%d purchases", n)
+	}
+
+	// The person clears it in the app and fills a new one: ordering is open again.
+	bs, _ := w.c.Baskets(context.Background(), w.acc.tok)
+	b, _ := shop.FindBasket(bs, northside)
+	if err := w.c.DeleteBaskets(context.Background(), w.acc.tok, []string{b.ID}); err != nil {
+		t.Fatal(err)
+	}
+	w.milkOrder(t)
+	if a := w.acc.attempts(); a[0].BasketPending {
+		t.Fatalf("attempts = %+v", a)
 	}
 }

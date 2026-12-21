@@ -213,25 +213,15 @@ func (s *Quotes) Prior(account, code string) (outcome any, used bool) {
 	return nil, false
 }
 
-// Settle spends the code on an outcome that needs no request, such as an order that is already
-// placed. It checks the code as Take does, except the fingerprint, and returns the quote it was made for.
-func (s *Quotes) Settle(account, code, storeID string, total wolt.Money, outcome func(Quote) any) (Quote, error) {
+// DropStore drops the account's unused codes for the store; used ones go on answering.
+func (s *Quotes) DropStore(account, storeID string) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	s.prune(s.now())
-	e := s.entries[code]
-	if e == nil || e.q.Account != account {
-		return Quote{}, ErrUnknown
+	for c, e := range s.entries {
+		if e.q.Account == account && e.q.StoreID == storeID && !e.used {
+			delete(s.entries, c)
+		}
 	}
-	if e.used {
-		return Quote{}, refusePlace("Check order_history.", "this code was used and what happened to it is not known")
-	}
-	if e.q.StoreID != storeID || e.q.Total != total {
-		return Quote{}, ErrMismatch
-	}
-	e.used = true
-	e.outcome = outcome(e.q)
-	return e.q, nil
 }
 
 // Take spends the code. It checks that the code belongs to the account, is fresh, was made for

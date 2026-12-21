@@ -5,7 +5,6 @@ import (
 	"errors"
 	"net/http"
 	"os"
-	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -119,60 +118,6 @@ func TestTrackOrderRefusesABadIDBeforeAnyCall(t *testing.T) {
 	}
 }
 
-func TestFindOrderMatchesStoreWindowAndTotal(t *testing.T) {
-	paid := time.UnixMilli(1805000700000)
-	cases := []struct {
-		name  string
-		q     OrderQuery
-		found bool
-	}{
-		{"in the window", OrderQuery{StoreID: northID, Since: paid.Add(-time.Minute), Until: paid.Add(time.Minute)}, true},
-		{"with the total", OrderQuery{StoreID: northID, TotalMinor: 2430, Since: paid.Add(-time.Minute), Until: paid.Add(time.Minute)}, true},
-		{"a total that differs from the history's", OrderQuery{StoreID: northID, TotalMinor: 999, Since: paid.Add(-time.Minute), Until: paid.Add(time.Minute)}, true},
-		{"before the window", OrderQuery{StoreID: northID, Since: paid.Add(time.Hour), Until: paid.Add(2 * time.Hour)}, false},
-		{"another store", OrderQuery{StoreID: "415423f56be2c870389b5259", Since: paid.Add(-time.Hour), Until: paid.Add(time.Hour)}, false},
-	}
-	for _, tc := range cases {
-		t.Run(tc.name, func(t *testing.T) {
-			var n int
-			c := testClient(t, ordersServer(t, &n))
-			o, err := c.FindOrder(context.Background(), "tok", tc.q)
-			if err != nil {
-				t.Fatal(err)
-			}
-			if (o != nil) != tc.found {
-				t.Fatalf("found = %v, want %v", o != nil, tc.found)
-			}
-			if o != nil && (o.ID != activeID || !o.PlacedAt.Equal(paid)) {
-				t.Fatalf("order = %+v", o)
-			}
-		})
-	}
-}
-
-func TestFindOrderPicksTheClosestTotalAmongOrdersInTheWindow(t *testing.T) {
-	const nearID, farID = "c3d2e4f5a6b7889970685a4b", "d4e3f5a6b7c8990a81796b5c"
-	order := func(id string, minor int) string {
-		return `{"purchase_id":"` + id + `","timestamp":"14/03/2027, 19:05","total":"EUR1.00",` +
-			`"telemetry":{"end_amount":` + strconv.Itoa(minor) + `},` +
-			`"venue":{"id":"` + northID + `","slug":"northside-market","name":"Northside Market"}}`
-	}
-	c := testClient(t, func(w http.ResponseWriter, r *http.Request) {
-		switch r.URL.Path {
-		case "/order-xp/web/v1/pages/orders":
-			_, _ = w.Write([]byte(`{"orders":[` + order(farID, 5000) + `,` + order(nearID, 2440) + `]}`))
-		default:
-			_, _ = w.Write([]byte(`{"order_details":[{"order_id":"` + r.URL.Query().Get("purchases") + `","payment_time":{"$date":1805000700000}}]}`))
-		}
-	})
-	paid := time.UnixMilli(1805000700000)
-	q := OrderQuery{StoreID: northID, TotalMinor: 2430, Since: paid.Add(-time.Minute), Until: paid.Add(time.Minute)}
-	o, err := c.FindOrder(context.Background(), "tok", q)
-	if err != nil || o == nil || o.ID != nearID {
-		t.Fatalf("order = %+v, err = %v", o, err)
-	}
-}
-
 func TestOrderLinkOnlyForWellFormedParts(t *testing.T) {
 	if got := OrderLink("en", activeID); got != "https://wolt.com/en/me/order-tracking-v2/"+activeID {
 		t.Fatalf("link = %q", got)
@@ -194,29 +139,26 @@ func TestTrackOrderUsesTheAppsWordsForEachStageOfADelivery(t *testing.T) {
 	}
 }
 
-func TestFindOrderByIDFindsTheNamedOrderWhateverItsTotalOrTime(t *testing.T) {
-	const nearID, farID = "c3d2e4f5a6b7889970685a4b", "d4e3f5a6b7c8990a81796b5c"
-	order := func(id string, minor int) string {
-		return `{"purchase_id":"` + id + `","timestamp":"14/03/2027, 19:05","total":"EUR1.00",` +
-			`"telemetry":{"end_amount":` + strconv.Itoa(minor) + `},` +
-			`"venue":{"id":"` + northID + `","slug":"northside-market","name":"Northside Market"}}`
-	}
+func TestOrderByIDReadsTheDetailsAloneAndNamesAnUnknownIDNotFound(t *testing.T) {
 	c := testClient(t, func(w http.ResponseWriter, r *http.Request) {
-		if r.URL.Path == "/order-xp/web/v1/pages/orders" {
-			_, _ = w.Write([]byte(`{"orders":[` + order(nearID, 2440) + `,` + order(farID, 5000) + `]}`))
+		if r.URL.Path != "/v2/order_details/by_ids" {
+			t.Errorf("unexpected %s", r.URL.Path)
+		}
+		if r.URL.Query().Get("purchases") != activeID {
+			_, _ = w.Write([]byte(`{"order_details":[]}`))
 			return
 		}
-		_, _ = w.Write([]byte(`{"order_details":[{"order_id":"` + r.URL.Query().Get("purchases") + `","payment_time":{"$date":1805000700000}}]}`))
+		_, _ = w.Write([]byte(`{"order_details":[{"order_id":"` + activeID + `","venue_id":"` + northID + `","status":"cancelled"}]}`))
 	})
-	paid := time.UnixMilli(1805000700000)
-	q := OrderQuery{StoreID: northID, TotalMinor: 2430, Since: paid.Add(-time.Minute), Until: paid.Add(time.Minute), OrderID: farID}
-	o, err := c.FindOrder(context.Background(), "tok", q)
-	if err != nil || o == nil || o.ID != farID {
+	o, err := c.OrderByID(context.Background(), "tok", activeID)
+	if err != nil || o.OrderID != activeID || o.StoreID != northID || o.StatusCode != "cancelled" {
 		t.Fatalf("order = %+v, err = %v", o, err)
 	}
-	q.OrderID = "e5f4a6b7c8d9a0b192807c6d"
-	o, err = c.FindOrder(context.Background(), "tok", q)
-	if err != nil || o != nil {
-		t.Fatalf("absent id: order = %+v, err = %v", o, err)
+	var se *StatusError
+	if _, err := c.OrderByID(context.Background(), "tok", doneID); !errors.As(err, &se) || se.Status != http.StatusNotFound {
+		t.Fatalf("unknown id: err = %v", err)
+	}
+	if _, err := c.OrderByID(context.Background(), "tok", "../x"); !errors.Is(err, ErrInvalidID) {
+		t.Fatalf("bad id: err = %v", err)
 	}
 }

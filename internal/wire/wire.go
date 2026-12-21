@@ -157,7 +157,7 @@ type orders struct {
 func newOrders(cfg config.Config, acc settingsOver, c *wolt.Client, store *accounts.Store) orders {
 	quotes := &order.Quotes{TTL: cfg.QuoteTTL}
 	prep := &order.Preparer{Accounts: acc, Wolt: c, Shop: shopOver{c}, Quotes: quotes}
-	return orders{prep, &order.Placer{Preparer: prep, Wolt: c, Attempts: store, Lang: cfg.Language, LockFor: cfg.LockFor}}
+	return orders{prep, &order.Placer{Preparer: prep, Wolt: c, Attempts: store, Lang: cfg.Language}}
 }
 
 // shopOver is mcp.Shop over the shared client.

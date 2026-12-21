@@ -37,11 +37,13 @@ type Shop interface {
 	Quote(ctx context.Context, tok string, b wolt.Basket, addr wolt.Address) (shop.Bill, error)
 }
 
-// Orders prepares and places orders. It is used only when ordering is on, and it fetches its own tokens.
+// Orders prepares and places orders, and settles one of unclear outcome. It is used only when ordering is on, and it fetches its own tokens.
 // Refusals come back as *order.Refusal, or order.ErrUnknown, ErrExpired, ErrMismatch or ErrChanged.
 type Orders interface {
 	Prepare(ctx context.Context, id string, v shop.Venue) (order.Quote, error)
 	Place(ctx context.Context, id, code, storeID string, total wolt.Money) (order.Result, error)
+	// Resolve records whether the order of unclear outcome at the store went through. It never orders.
+	Resolve(ctx context.Context, id, storeID string, ordered bool, evidence string) (order.Result, error)
 }
 
 // AccountIDs derives an account id from an email, the way the account store does (vault.Vault does).

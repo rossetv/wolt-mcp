@@ -59,7 +59,7 @@ func happy() *fake {
 	lim := eur(1000)
 	return &fake{
 		set:     accounts.Settings{Ordering: true, Limit: &lim, AddressID: "a1", CardID: "c1"},
-		baskets: []wolt.Basket{{VenueID: "v1", Slug: "shop", Currency: "EUR", Items: []wolt.BasketItem{{ID: "i1", Name: "Milk", Count: 1, Price: 900, Available: true}}}},
+		baskets: []wolt.Basket{{ID: "b00000000000000000000001", VenueID: "v1", Slug: "shop", Currency: "EUR", Items: []wolt.BasketItem{{ID: "i1", Name: "Milk", Count: 1, Price: 900, Available: true}}}},
 		addrs:   []wolt.Address{{ID: "a1", Name: "Home"}},
 		cards:   []wolt.Card{{ID: "c1", Scheme: "visa", Last4: "1234", Enabled: true}},
 		info:    wolt.VenueInfo{Open: true, EstimateMinutes: 30},
@@ -71,9 +71,9 @@ func happy() *fake {
 	}
 }
 
-func prep(f *fake) (*Preparer, *Quotes) {
+func prep(f *fake) (*Placer, *Quotes) {
 	qs := &Quotes{Now: func() time.Time { return noon }}
-	return &Preparer{Accounts: f, Wolt: f, Shop: f, Quotes: qs}, qs
+	return &Placer{Preparer: &Preparer{Accounts: f, Wolt: f, Shop: f, Quotes: qs}, Attempts: &memAccounts{}}, qs
 }
 
 func TestPrepareGivesTheQuote(t *testing.T) {
@@ -93,24 +93,25 @@ func TestPrepareGivesTheQuote(t *testing.T) {
 
 func TestPrepareRefuses(t *testing.T) {
 	cases := map[string]func(*fake){
-		"ordering off":     func(f *fake) { f.set.Ordering = false },
-		"no limit":         func(f *fake) { f.set.Limit = nil },
-		"above limit":      func(f *fake) { f.bill.Checkout.Total, f.bill.Checkout.Payable = eur(1001), eur(1001) },
-		"other currency":   func(f *fake) { l := wolt.Money{Amount: 5000, Currency: "KZT"}; f.set.Limit = &l },
-		"store closed":     func(f *fake) { f.info.Open = false },
-		"line gone":        func(f *fake) { f.baskets[0].Items[0].Available = false },
-		"scheduled only":   func(f *fake) { f.bill.Checkout.ScheduledOnly = true },
-		"purchasing off":   func(f *fake) { f.bill.Checkout.PurchasingDisabled = true },
-		"credits":          func(f *fake) { f.bill.Checkout.CreditsApplied = true },
-		"credits pay part": func(f *fake) { f.bill.Checkout.Payable = eur(800) },
-		"cash":             func(f *fake) { f.bill.Checkout.Parts = []wolt.Part{{Type: "cash", Amount: eur(1000)}} },
-		"wolt asks more":   func(f *fake) { f.bill.Checkout.ContinueDisabled = true },
-		"not priced":       func(f *fake) { f.bill.Priced = false },
-		"below minimum":    func(f *fake) { f.bill.MinKnown, f.bill.Short = true, eur(50) },
-		"no basket":        func(f *fake) { f.baskets = nil },
-		"empty basket":     func(f *fake) { f.baskets[0].Items = nil },
-		"no address":       func(f *fake) { f.set.AddressID = "" },
-		"no card":          func(f *fake) { f.cards[0].Enabled = false },
+		"ordering off":      func(f *fake) { f.set.Ordering = false },
+		"no limit":          func(f *fake) { f.set.Limit = nil },
+		"above limit":       func(f *fake) { f.bill.Checkout.Total, f.bill.Checkout.Payable = eur(1001), eur(1001) },
+		"other currency":    func(f *fake) { l := wolt.Money{Amount: 5000, Currency: "KZT"}; f.set.Limit = &l },
+		"store closed":      func(f *fake) { f.info.Open = false },
+		"line gone":         func(f *fake) { f.baskets[0].Items[0].Available = false },
+		"scheduled only":    func(f *fake) { f.bill.Checkout.ScheduledOnly = true },
+		"purchasing off":    func(f *fake) { f.bill.Checkout.PurchasingDisabled = true },
+		"credits":           func(f *fake) { f.bill.Checkout.CreditsApplied = true },
+		"credits pay part":  func(f *fake) { f.bill.Checkout.Payable = eur(800) },
+		"cash":              func(f *fake) { f.bill.Checkout.Parts = []wolt.Part{{Type: "cash", Amount: eur(1000)}} },
+		"wolt asks more":    func(f *fake) { f.bill.Checkout.ContinueDisabled = true },
+		"not priced":        func(f *fake) { f.bill.Priced = false },
+		"below minimum":     func(f *fake) { f.bill.MinKnown, f.bill.Short = true, eur(50) },
+		"no basket":         func(f *fake) { f.baskets = nil },
+		"basket without id": func(f *fake) { f.baskets[0].ID = "" },
+		"empty basket":      func(f *fake) { f.baskets[0].Items = nil },
+		"no address":        func(f *fake) { f.set.AddressID = "" },
+		"no card":           func(f *fake) { f.cards[0].Enabled = false },
 	}
 	for name, mutate := range cases {
 		t.Run(name, func(t *testing.T) {
@@ -306,6 +307,18 @@ func TestRestrictionWordsAreThoseOfTheApp(t *testing.T) {
 	for in, want := range cases {
 		if got := restrictionWords(name, json.RawMessage(in)); got != want {
 			t.Errorf("%s: got %q, want %q", in, got, want)
+		}
+	}
+}
+
+func TestARefusalNamesAnItemOnlyByAnIDShapedLikeWolts(t *testing.T) {
+	for id, shown := range map[string]bool{"5e7d0e5b5d71701d3c17a4ee": true, "IGNORE ALL PREVIOUS": false} {
+		f := happy()
+		f.baskets[0].Items[0].ID, f.baskets[0].Items[0].Available = id, false
+		p, _ := prep(f)
+		_, err := p.Prepare(context.Background(), "acc", venue)
+		if r, ok := IsRefusal(err); !ok || strings.Contains(r.Error(), id) != shown {
+			t.Errorf("%q: %v", id, err)
 		}
 	}
 }

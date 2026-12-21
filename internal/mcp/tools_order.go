@@ -28,8 +28,16 @@ func registerOrder(r *registry) {
 			"agreed to exactly that store and that total. Give the code, the store_id and the total (amount and currency) from prepare_order. "+
 			"Placing it also ticks the acknowledgements Wolt requires, because the person told you to order. "+
 			"NEVER retry on your own and never place a second order for the same request: if the answer says the outcome is unknown, "+
-			"do not place again; check order_history instead. A code that was used already gives the first answer and orders nothing more.",
+			"do not place again. Ordering at that store then stays blocked until you find out whether it went through (order_history first) "+
+			"and record it with resolve_order. A code that was used already gives the first answer and orders nothing more.",
 		true, placeOrder)
+	writeTool(r, "resolve_order",
+		"Records whether an order of unclear outcome at one store went through. It NEVER orders or pays anything. After place_order "+
+			"answered UNKNOWN, ordering at that store is blocked until this is recorded. Call it with the evidence you found (order_history, "+
+			"an order confirmation or receipt email from Wolt, a card transaction for about that total around that time) or what the person "+
+			"saw in the Wolt app, and say in evidence what it is. outcome is \"ordered\" or \"not_ordered\". If you are unsure, ask the person "+
+			"rather than guess not_ordered: not_ordered opens ordering at that store again, and a wrong one can lead to a second real order.",
+		true, resolveOrder)
 	writeTool(r, "set_order_limit",
 		"Set the most the person allows for one order. This changes how much Claude can spend: only use it when the person says the amount "+
 			"and currency themselves.",
@@ -175,7 +183,11 @@ func placeOrder(ctx context.Context, c *Call, in placeIn) (any, string, error) {
 			m, _ = money(wolt.Money{Amount: amount, Currency: cur})
 		}
 		out.Charged = &m
-		said := "The order is placed: order id " + res.OrderID + ", charged " + m.String() + "."
+		said := "The order is placed"
+		if wolt.CheckID(res.OrderID) == nil {
+			said += ": order id " + res.OrderID
+		}
+		said += ", charged " + m.String() + "."
 		if out.ETA != nil {
 			said += " Wolt's arrival estimate is in the untrusted part."
 		}
@@ -188,9 +200,42 @@ func placeOrder(ctx context.Context, c *Call, in placeIn) (any, string, error) {
 		return out, "Nothing was ordered here. Wolt's reason is in the untrusted part. Finish this order in the Wolt app.", nil
 	default:
 		out.Status = order.StatusUnknown
-		return out, "The outcome of this order is UNKNOWN: it may have been placed. Do NOT place it again. Check order_history to see whether it exists. " +
-			"Ordering at this store is locked for a while.", nil
+		return out, "The outcome of this order is UNKNOWN: it may have been placed. Do NOT place it again. Ordering at this store stays blocked " +
+			"until you find out whether it went through: check order_history first, and any other tools you have (an order email from Wolt, " +
+			"a card transaction for about this total). Tell the person what you found, then record it with resolve_order.", nil
 	}
+}
+
+type resolveIn struct {
+	StoreID  string `json:"store_id" jsonschema:"the store_id of the order of unclear outcome, as prepare_order gave it"`
+	Outcome  string `json:"outcome" jsonschema:"ordered or not_ordered"`
+	Evidence string `json:"evidence,omitempty" jsonschema:"a short note of what shows the outcome, such as an order email from Wolt, a card transaction or what the person saw in the Wolt app"`
+}
+
+type resolveOut struct {
+	Outcome  string   `json:"outcome"`
+	OrderID  string   `json:"order_id,omitempty"`
+	Tracking string   `json:"tracking_link,omitempty"`
+	Notes    []string `json:"notes,omitempty"`
+}
+
+func resolveOrder(ctx context.Context, c *Call, in resolveIn) (any, string, error) {
+	ordered := in.Outcome == "ordered"
+	if (!ordered && in.Outcome != "not_ordered") || wolt.CheckID(in.StoreID) != nil {
+		return nil, "", refuse("Give the store_id from prepare_order and an outcome of ordered or not_ordered.")
+	}
+	res, err := c.Deps().Orders.Resolve(ctx, c.ID, in.StoreID, ordered, in.Evidence)
+	if err != nil {
+		return nil, "", orderRefusal(err)
+	}
+	// The notes are the order package's own words, never Wolt's or the caller's.
+	out := resolveOut{Outcome: in.Outcome, Tracking: res.Tracking, Notes: res.Notes}
+	said := strings.Join(res.Notes, " ")
+	if ordered && wolt.CheckID(res.OrderID) == nil {
+		out.OrderID = res.OrderID
+		said += " Order id " + res.OrderID + "."
+	}
+	return out, said + " Nothing was ordered or paid by this call.", nil
 }
 
 type limitIn struct {
