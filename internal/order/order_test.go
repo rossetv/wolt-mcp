@@ -1,0 +1,281 @@
+package order
+
+import (
+	"context"
+	"errors"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/rossetv/wolt-mcp/internal/accounts"
+	"github.com/rossetv/wolt-mcp/internal/shop"
+	"github.com/rossetv/wolt-mcp/internal/wolt"
+)
+
+var noon = time.Date(2026, 1, 5, 12, 0, 0, 0, time.UTC)
+
+func eur(a int64) wolt.Money { return wolt.Money{Amount: a, Currency: "EUR"} }
+
+type fake struct {
+	set     accounts.Settings
+	baskets []wolt.Basket
+	addrs   []wolt.Address
+	cards   []wolt.Card
+	info    wolt.VenueInfo
+	bill    shop.Bill
+}
+
+func (f *fake) WithSession(ctx context.Context, _ string, fn func(context.Context, string) error) error {
+	return fn(ctx, "tok")
+}
+func (f *fake) Settings(context.Context, string) (accounts.Settings, error) { return f.set, nil }
+func (f *fake) Baskets(context.Context, string) ([]wolt.Basket, error)      { return f.baskets, nil }
+func (f *fake) DeliveryInfo(context.Context, string) ([]wolt.Address, error) {
+	return f.addrs, nil
+}
+func (f *fake) VenueDynamic(context.Context, string, string, float64, float64) (wolt.VenueInfo, error) {
+	return f.info, nil
+}
+func (f *fake) PaymentMethods(context.Context, string, string, string) ([]wolt.Card, error) {
+	return f.cards, nil
+}
+func (f *fake) Quote(_ context.Context, _ string, b wolt.Basket, _ wolt.Address) (shop.Bill, error) {
+	f.bill.Basket = b
+	return f.bill, nil
+}
+
+var venue = shop.Venue{ID: "v1", Slug: "shop", Currency: "EUR"}
+
+// happy is a world where an order can be prepared, with a 10.00 total and a 10.00 limit.
+func happy() *fake {
+	lim := eur(1000)
+	return &fake{
+		set:     accounts.Settings{Ordering: true, Limit: &lim, AddressID: "a1", CardID: "c1"},
+		baskets: []wolt.Basket{{VenueID: "v1", Slug: "shop", Currency: "EUR", Items: []wolt.BasketItem{{ID: "i1", Name: "Milk", Count: 1, Price: 900, Available: true}}}},
+		addrs:   []wolt.Address{{ID: "a1", Name: "Home"}},
+		cards:   []wolt.Card{{ID: "c1", Scheme: "visa", Last4: "1234", Enabled: true}},
+		info:    wolt.VenueInfo{Open: true, EstimateMinutes: 30},
+		bill: shop.Bill{Priced: true, Checkout: wolt.Checkout{
+			Rows:  []wolt.Row{{Label: "Delivery", Amount: eur(100)}},
+			Total: eur(1000), Payable: eur(1000), Currency: "EUR",
+			Toasts: []wolt.Toast{{Text: "Order must be received in person"}},
+		}},
+	}
+}
+
+func prep(f *fake) (*Preparer, *Quotes) {
+	qs := &Quotes{Now: func() time.Time { return noon }}
+	return &Preparer{Accounts: f, Wolt: f, Shop: f, Quotes: qs}, qs
+}
+
+func TestPrepareGivesTheQuote(t *testing.T) {
+	p, qs := prep(happy())
+	q, err := p.Prepare(context.Background(), "acc", venue)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if q.Code == "" || q.Total != eur(1000) || q.CardLabel != "Visa ·· 1234" || q.AddressName != "Home" ||
+		q.Expected != "about 30 minutes" || len(q.Acknowledgments) != 1 || q.Acknowledgments[0] != "Order must be received in person" {
+		t.Fatalf("quote: %+v", q)
+	}
+	if qs.Len() != 1 {
+		t.Fatal("quote not kept")
+	}
+}
+
+func TestPrepareRefuses(t *testing.T) {
+	cases := map[string]func(*fake){
+		"ordering off":     func(f *fake) { f.set.Ordering = false },
+		"no limit":         func(f *fake) { f.set.Limit = nil },
+		"above limit":      func(f *fake) { f.bill.Checkout.Total, f.bill.Checkout.Payable = eur(1001), eur(1001) },
+		"other currency":   func(f *fake) { l := wolt.Money{Amount: 5000, Currency: "KZT"}; f.set.Limit = &l },
+		"store closed":     func(f *fake) { f.info.Open = false },
+		"line gone":        func(f *fake) { f.baskets[0].Items[0].Available = false },
+		"scheduled only":   func(f *fake) { f.bill.Checkout.ScheduledOnly = true },
+		"purchasing off":   func(f *fake) { f.bill.Checkout.PurchasingDisabled = true },
+		"credits":          func(f *fake) { f.bill.Checkout.CreditsApplied = true },
+		"credits pay part": func(f *fake) { f.bill.Checkout.Payable = eur(800) },
+		"cash":             func(f *fake) { f.bill.Checkout.Parts = []wolt.Part{{Type: "cash", Amount: eur(1000)}} },
+		"wolt asks more":   func(f *fake) { f.bill.Checkout.ContinueDisabled = true },
+		"not priced":       func(f *fake) { f.bill.Priced = false },
+		"below minimum":    func(f *fake) { f.bill.MinKnown, f.bill.Short = true, eur(50) },
+		"no basket":        func(f *fake) { f.baskets = nil },
+		"empty basket":     func(f *fake) { f.baskets[0].Items = nil },
+		"no address":       func(f *fake) { f.set.AddressID = "" },
+		"no card":          func(f *fake) { f.cards[0].Enabled = false },
+	}
+	for name, mutate := range cases {
+		t.Run(name, func(t *testing.T) {
+			f := happy()
+			mutate(f)
+			p, qs := prep(f)
+			_, err := p.Prepare(context.Background(), "acc", venue)
+			r, ok := IsRefusal(err)
+			if !ok || !strings.Contains(r.Error(), "Wolt app") {
+				t.Fatalf("want a refusal, got %v", err)
+			}
+			if qs.Len() != 0 {
+				t.Fatal("a refused order kept a quote")
+			}
+		})
+	}
+}
+
+func TestLimitEdge(t *testing.T) {
+	f := happy() // total 1000, limit 1000
+	p, _ := prep(f)
+	if _, err := p.Prepare(context.Background(), "acc", venue); err != nil {
+		t.Fatalf("total equal to the limit: %v", err)
+	}
+	f.set.Limit = &wolt.Money{Amount: 999, Currency: "EUR"}
+	if _, err := p.Prepare(context.Background(), "acc", venue); err == nil {
+		t.Fatal("one minor unit over the limit passed")
+	}
+}
+
+func TestDefaultCardWhenNoneChosen(t *testing.T) {
+	f := happy()
+	f.set.CardID = ""
+	f.cards = []wolt.Card{{ID: "c0", Last4: "1111", Enabled: true}, {ID: "c2", Scheme: "mastercard", Last4: "2222", Enabled: true, Default: true}}
+	p, _ := prep(f)
+	q, err := p.Prepare(context.Background(), "acc", venue)
+	if err != nil || q.Card.ID != "c2" {
+		t.Fatalf("%v %+v", err, q.Card)
+	}
+}
+
+func newQuote(account string) Quote {
+	return Quote{Account: account, StoreID: "v1", Total: eur(1000), Fingerprint: "fp"}
+}
+
+func TestCodesAreRandomAndSingleUse(t *testing.T) {
+	now := noon
+	qs := &Quotes{Now: func() time.Time { return now }}
+	a, _ := qs.Add(newQuote("acc"))
+	b, _ := qs.Add(newQuote("acc"))
+	if a.Code == b.Code || len(a.Code) < 20 {
+		t.Fatalf("codes %q %q", a.Code, b.Code)
+	}
+	tk, err := qs.Take("acc", a.Code, "v1", eur(1000), "fp")
+	if err != nil || tk.Used {
+		t.Fatal(err, tk.Used)
+	}
+	tk.Record("first outcome")
+	again, err := qs.Take("acc", a.Code, "v1", eur(1000), "fp")
+	if err != nil || !again.Used || again.Prior != "first outcome" {
+		t.Fatalf("second take: %v %+v", err, again)
+	}
+	// still answers after the code's own life is over
+	now = now.Add(DefaultTTL + time.Minute)
+	again, err = qs.Take("acc", a.Code, "v1", eur(1000), "fp")
+	if err != nil || !again.Used || again.Prior != "first outcome" {
+		t.Fatalf("late take: %v %+v", err, again)
+	}
+}
+
+func TestTakeRefusals(t *testing.T) {
+	now := noon
+	qs := &Quotes{Now: func() time.Time { return now }}
+	q, _ := qs.Add(newQuote("acc"))
+	if _, err := qs.Take("other", q.Code, "v1", eur(1000), "fp"); !errors.Is(err, ErrUnknown) {
+		t.Fatalf("wrong account: %v", err)
+	}
+	if _, err := qs.Take("acc", "nope", "v1", eur(1000), "fp"); !errors.Is(err, ErrUnknown) {
+		t.Fatalf("unknown: %v", err)
+	}
+	if _, err := qs.Take("acc", q.Code, "v2", eur(1000), "fp"); !errors.Is(err, ErrMismatch) {
+		t.Fatalf("wrong store: %v", err)
+	}
+	if _, err := qs.Take("acc", q.Code, "v1", eur(1001), "fp"); !errors.Is(err, ErrMismatch) {
+		t.Fatalf("wrong total: %v", err)
+	}
+	if _, err := qs.Take("acc", q.Code, "v1", eur(1000), "changed"); !errors.Is(err, ErrChanged) {
+		t.Fatalf("fingerprint: %v", err)
+	}
+	// a changed order spends the code
+	if tk, err := qs.Take("acc", q.Code, "v1", eur(1000), "fp"); err != nil || !tk.Used {
+		t.Fatalf("code reusable after change: %v %+v", err, tk)
+	}
+}
+
+func TestExpiredCodeIsRefusedAndDropped(t *testing.T) {
+	now := noon
+	qs := &Quotes{Now: func() time.Time { return now }}
+	q, _ := qs.Add(newQuote("acc"))
+	now = now.Add(DefaultTTL - time.Second)
+	if _, err := qs.Take("acc", q.Code, "v1", eur(1000), "fp"); err != nil {
+		t.Fatalf("fresh code refused: %v", err)
+	}
+	q2, _ := qs.Add(newQuote("acc"))
+	now = now.Add(DefaultTTL)
+	if _, err := qs.Take("acc", q2.Code, "v1", eur(1000), "fp"); !errors.Is(err, ErrUnknown) {
+		t.Fatalf("expired: %v", err)
+	}
+}
+
+func TestStoreStaysBounded(t *testing.T) {
+	now := noon
+	qs := &Quotes{Now: func() time.Time { return now }}
+	first, _ := qs.Add(newQuote("acc"))
+	for i := 0; i < 20; i++ {
+		now = now.Add(time.Second)
+		_, _ = qs.Add(newQuote("acc"))
+	}
+	if qs.Len() != MaxLive {
+		t.Fatalf("held %d, want %d", qs.Len(), MaxLive)
+	}
+	if _, err := qs.Take("acc", first.Code, "v1", eur(1000), "fp"); !errors.Is(err, ErrUnknown) {
+		t.Fatal("the oldest code survived the cap")
+	}
+	// another account has its own room
+	_, _ = qs.Add(newQuote("b"))
+	if qs.Len() != MaxLive+1 {
+		t.Fatalf("held %d", qs.Len())
+	}
+	// expired codes go on the next access
+	now = now.Add(time.Hour)
+	_, _ = qs.Add(newQuote("c"))
+	if qs.Len() != 1 {
+		t.Fatalf("held %d after expiry", qs.Len())
+	}
+}
+
+func TestUsedCodesAreBoundedToo(t *testing.T) {
+	now := noon
+	qs := &Quotes{Now: func() time.Time { return now }}
+	for i := 0; i < 50; i++ {
+		q, _ := qs.Add(newQuote("acc"))
+		_, _ = qs.Take("acc", q.Code, "v1", eur(1000), "fp")
+	}
+	if qs.Len() > maxKept {
+		t.Fatalf("held %d used codes", qs.Len())
+	}
+}
+
+func TestFingerprintSeesWhatIsShown(t *testing.T) {
+	b := happy().bill
+	b.Basket = happy().baskets[0]
+	base := Fingerprint(b, "c1", "a1")
+	if base != Fingerprint(b, "c1", "a1") {
+		t.Fatal("not stable")
+	}
+	changes := map[string]func(*shop.Bill) (string, string){
+		"card":    func(*shop.Bill) (string, string) { return "c2", "a1" },
+		"address": func(*shop.Bill) (string, string) { return "c1", "a2" },
+		"fee": func(b *shop.Bill) (string, string) {
+			b.Checkout.Rows = []wolt.Row{{Label: "Delivery", Amount: eur(150)}}
+			return "c1", "a1"
+		},
+		"line": func(b *shop.Bill) (string, string) {
+			b.Basket.Items = []wolt.BasketItem{{ID: "i1", Count: 2, Price: 1800}}
+			return "c1", "a1"
+		},
+	}
+	for name, ch := range changes {
+		bb := b
+		card, addr := ch(&bb)
+		if Fingerprint(bb, card, addr) == base {
+			t.Errorf("%s change not seen", name)
+		}
+	}
+}
