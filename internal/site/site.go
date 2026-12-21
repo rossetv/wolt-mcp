@@ -74,6 +74,7 @@ type Site struct {
 	choices  Choices
 	log      *slog.Logger
 	now      func() time.Time
+	budget   time.Duration // the most a page may spend waiting on Wolt, under the proxy's own limit
 	tmpl     *template.Template
 	mux      *http.ServeMux
 }
@@ -88,7 +89,7 @@ func New(cfg Config, check *access.Checker, ids Identifier, accts Accounts, choi
 	if err != nil {
 		return nil, err
 	}
-	s := &Site{cfg: cfg, check: check, ids: ids, accounts: accts, choices: choices, log: log, now: time.Now, tmpl: tmpl, mux: http.NewServeMux()}
+	s := &Site{cfg: cfg, check: check, ids: ids, accounts: accts, choices: choices, log: log, now: time.Now, budget: 40 * time.Second, tmpl: tmpl, mux: http.NewServeMux()}
 	s.mux.HandleFunc("GET /{$}", s.page)
 	s.mux.Handle("GET /static/", http.StripPrefix("/static/", http.FileServerFS(static)))
 	return s, nil

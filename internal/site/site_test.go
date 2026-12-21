@@ -280,3 +280,47 @@ func TestNoticeShowsOnlyKnownCodesAndNeverEchoesTheQuery(t *testing.T) {
 		t.Error("a pasted value came back")
 	}
 }
+
+func TestMoneyWritesNegativesAndEachCurrencysDecimals(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		minor int64
+		cur   string
+		want  string
+	}{
+		{-50, "EUR", "-0.50"}, {-150, "EUR", "-1.50"}, {1234, "EUR", "12.34"}, {-7, "JPY", "-7"}, {500, "ISK", "500"}, {250, "XXX", "2.50"},
+	} {
+		if got := money(tc.minor, tc.cur); got != tc.want {
+			t.Errorf("money(%d, %s) = %q, want %q", tc.minor, tc.cur, got, tc.want)
+		}
+	}
+}
+
+type stuckChoices struct{ fakeChoices }
+
+func (stuckChoices) Addresses(ctx context.Context, _ string) ([]wolt.Address, error) {
+	<-ctx.Done()
+	return nil, ctx.Err()
+}
+
+func TestASlowWoltStillGivesAPageWithANotice(t *testing.T) {
+	t.Parallel()
+	accs := &fakeAccounts{recs: map[string]accounts.Record{}, max: 5}
+	s, err := New(Config{URL: "https://wolt.example.test"}, access.New(team, audiences), fakeIDs{}, accs, stuckChoices{},
+		slog.New(slog.NewTextHandler(&strings.Builder{}, nil)))
+	if err != nil {
+		t.Fatal(err)
+	}
+	s.budget = 20 * time.Millisecond
+	h, err := s.Handler()
+	if err != nil {
+		t.Fatal(err)
+	}
+	accs.recs["idalexexample.com"] = accounts.Record{ID: "idalexexample.com", State: accounts.Linked, LastUsed: noon}
+	g := rig{h: h, accs: accs}
+	w := g.get(t, "alex@example.com", access.Site)
+	if w.Code != 200 {
+		t.Fatalf("status %d", w.Code)
+	}
+	contains(t, w, notices["wolt_slow"])
+}

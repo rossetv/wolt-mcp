@@ -20,6 +20,7 @@ var notices = map[string]string{
 	"saved":        "Saved.",
 	"bad_limit":    "That limit is not an amount above zero.",
 	"wolt_failed":  "Wolt did not answer. Try again in a moment.",
+	"wolt_slow":    "Wolt is slow right now. Reload in a moment to see the rest.",
 	"needs_limit":  "Set a limit first: ordering stays refused until you do.",
 	"needs_choice": "Pick one of the saved options.",
 }
@@ -67,7 +68,12 @@ func (s *Site) page(w http.ResponseWriter, r *http.Request) {
 	v := view{State: string(rec.State), Email: email, Notice: notices[r.URL.Query().Get("notice")], URL: s.cfg.URL + "/mcp"}
 	switch rec.State {
 	case accounts.Linked:
-		s.linked(r.Context(), &v, id, rec)
+		ctx, cancel := context.WithTimeout(r.Context(), s.budget)
+		defer cancel()
+		s.linked(ctx, &v, id, rec)
+		if ctx.Err() != nil {
+			v.Notice = notices["wolt_slow"]
+		}
 	case accounts.Expired:
 	default:
 		v.State = "unlinked"
@@ -143,11 +149,16 @@ func money(minor int64, currency string) string {
 	if exp == 0 {
 		return strconv.FormatInt(minor, 10)
 	}
-	div := int64(1)
+	sign := ""
+	u := uint64(minor)
+	if minor < 0 {
+		sign, u = "-", -u
+	}
+	div := uint64(1)
 	for range exp {
 		div *= 10
 	}
-	return fmt.Sprintf("%d.%0*d", minor/div, exp, minor%div)
+	return fmt.Sprintf("%s%d.%0*d", sign, u/div, exp, u%div)
 }
 
 func ago(d time.Duration) string {
