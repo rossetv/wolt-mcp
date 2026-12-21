@@ -478,7 +478,7 @@ func TestSearchItemsRunsAtMostThreeSearchesAtOnce(t *testing.T) {
 	if res.IsError {
 		t.Fatal(text)
 	}
-	if p := peak.Load(); p > searchesAtOnce || p < 2 {
+	if p := peak.Load(); p > 3 || p < 2 {
 		t.Errorf("peak concurrent searches = %d", p)
 	}
 }
