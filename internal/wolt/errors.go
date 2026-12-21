@@ -1,0 +1,70 @@
+package wolt
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"net/http"
+	"net/url"
+)
+
+// Errors never hold a URL (it carries coordinates), a token or a body from Wolt.
+var (
+	// ErrUnauthorized means Wolt answered 401: the caller should refresh the access token.
+	ErrUnauthorized = errors.New("wolt: the access token was not accepted")
+	// ErrSignedOut means the refresh endpoint definitely refused the refresh token.
+	ErrSignedOut = errors.New("wolt: the session is signed out")
+	// ErrInvalidID means an id or slug is not in the form Wolt uses, so it never reaches a request.
+	ErrInvalidID = errors.New("wolt: not a valid id")
+)
+
+// TransientError is a failure that may pass: a timeout, a 5xx, a 403 from the firewall, a page that is not JSON.
+type TransientError struct{ Reason string }
+
+func (e *TransientError) Error() string { return "wolt: temporary failure: " + e.Reason }
+
+// StatusError is a definite answer other than success that is neither 401 nor transient.
+type StatusError struct{ Status int }
+
+func (e *StatusError) Error() string {
+	return fmt.Sprintf("wolt: the request was refused with status %d", e.Status)
+}
+
+// RefusedError means the allowlist stopped a request before it left.
+type RefusedError struct{ Method, Host, Path string }
+
+func (e *RefusedError) Error() string {
+	return fmt.Sprintf("wolt: %s %s%s is not on the allowlist", e.Method, e.Host, e.Path)
+}
+
+// cleanTransport turns an error from the HTTP client into one without the URL.
+func cleanTransport(err error) error {
+	var ref *RefusedError
+	if errors.As(err, &ref) {
+		return ref
+	}
+	if errors.Is(err, context.Canceled) {
+		return context.Canceled
+	}
+	var ue *url.Error
+	if errors.As(err, &ue) {
+		if ue.Timeout() || errors.Is(ue.Err, context.DeadlineExceeded) {
+			return &TransientError{Reason: "timeout"}
+		}
+		return &TransientError{Reason: ue.Op + ": " + ue.Err.Error()}
+	}
+	return &TransientError{Reason: err.Error()}
+}
+
+// statusError maps a non-2xx status to an error that holds only the status.
+func statusError(status int) error {
+	switch {
+	case status == http.StatusUnauthorized:
+		return ErrUnauthorized
+	case status == http.StatusForbidden, status == http.StatusRequestTimeout, status == http.StatusTooManyRequests, status >= 500:
+		return &TransientError{Reason: fmt.Sprintf("status %d", status)}
+	case status >= 300 && status < 400:
+		return &TransientError{Reason: fmt.Sprintf("unexpected redirect (status %d)", status)}
+	}
+	return &StatusError{Status: status}
+}
