@@ -1,8 +1,11 @@
 package mcp
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
+	"io"
+	"net/http"
 	"net/http/httptest"
 	"strings"
 	"testing"
@@ -54,13 +57,19 @@ var testPictures Pictures
 // addrAccounts is the account fake with saved addresses and a real Wolt token.
 type addrAccounts struct {
 	accountsFake
-	tok  string
-	have accounts.AddressChoices
+	tok   string
+	have  accounts.AddressChoices
+	twice bool // run the callback a second time, as a session does after Wolt refuses the token
 }
 
 func (a *addrAccounts) WithSession(ctx context.Context, id string, fn func(context.Context, string) error) error {
 	if a.err != nil {
 		return a.err
+	}
+	if a.twice {
+		if err := fn(ctx, a.tok); err != nil {
+			return err
+		}
 	}
 	return fn(ctx, a.tok)
 }
@@ -76,7 +85,17 @@ var helsinki = []wolt.Address{
 
 func catalogClient(t *testing.T, acc *addrAccounts) *sdk.ClientSession {
 	t.Helper()
-	ts := httptest.NewServer(devwolt.New(devwolt.Options{}))
+	return catalogClientVia(t, acc, nil)
+}
+
+// catalogClientVia is catalogClient with a hook in front of the dev Wolt server.
+func catalogClientVia(t *testing.T, acc *addrAccounts, hook func(http.Handler) http.Handler) *sdk.ClientSession {
+	t.Helper()
+	var h http.Handler = devwolt.New(devwolt.Options{})
+	if hook != nil {
+		h = hook(h)
+	}
+	ts := httptest.NewServer(h)
 	t.Cleanup(ts.Close)
 	var opts []wolt.Option
 	for _, h := range []wolt.Host{wolt.HostRestaurant, wolt.HostConsumer, wolt.HostAuth, wolt.HostPayment} {
@@ -146,10 +165,10 @@ func list(v any) []map[string]any {
 func TestFindStoresListsNearbyStoresWithTheirFactsAndTheStoreNameUntrusted(t *testing.T) {
 	t.Parallel()
 	res, out, text := run(t, catalogClient(t, linked()), "find_stores", map[string]any{"query": "northside"})
-	if name := out["untrusted"].(map[string]any)["name"]; res.IsError || name != "Work" {
+	if name := out["delivered_to"].(map[string]any)["name"]; res.IsError || name != "Work" {
 		t.Fatalf("error %v, address %v: %s", res.IsError, name, text)
 	}
-	if sentence, _, _ := strings.Cut(text, "\n"); strings.Contains(sentence, "Work") || out["address"] != nil {
+	if sentence, _, _ := strings.Cut(text, "\n"); strings.Contains(sentence, "Work") || !strings.Contains(sentence, "delivered_to") {
 		t.Errorf("the address name sits outside the untrusted part: %v %s", out["address"], text)
 	}
 	stores := list(out["stores"])
@@ -179,8 +198,8 @@ func TestFindStoresUsesTheFirstSavedAddressWhenNoneIsChosenAndRefusesWithoutAny(
 	t.Parallel()
 	acc := linked()
 	acc.have.ChosenID = ""
-	if _, out, _ := run(t, catalogClient(t, acc), "find_stores", map[string]any{"query": "market"}); out["untrusted"].(map[string]any)["name"] != "Home" {
-		t.Errorf("address = %v, want the first saved one", out["untrusted"])
+	if _, out, _ := run(t, catalogClient(t, acc), "find_stores", map[string]any{"query": "market"}); out["delivered_to"].(map[string]any)["name"] != "Home" {
+		t.Errorf("address = %v, want the first saved one", out["delivered_to"])
 	}
 	none := &addrAccounts{}
 	res, _, text := run(t, catalogClient(t, none), "find_stores", map[string]any{"query": "market"})
@@ -304,7 +323,7 @@ func TestGetItemImagesRefusesBadIdsTooManyIdsAndNamesUnknownOnes(t *testing.T) {
 	t.Parallel()
 	cs := catalogClient(t, linked())
 	seven := []string{catMilk, catApple, catRye, catJuice, catSalad, catMilk, catApple}
-	for name, ids := range map[string][]string{"bad id": {"../x"}, "none": {}, "seven": seven} {
+	for name, ids := range map[string][]string{"none": {}, "seven": seven} {
 		if res, _, text := run(t, cs, "get_item_images", map[string]any{"store": "northside-market", "item_ids": ids}); !res.IsError || strings.Contains(text, "../x") {
 			t.Errorf("%s: error %v, %q", name, res.IsError, text)
 		}
@@ -315,6 +334,83 @@ func TestGetItemImagesRefusesBadIdsTooManyIdsAndNamesUnknownOnes(t *testing.T) {
 	_, out, _ := run(t, cs, "get_item_images", map[string]any{"store": "northside-market", "item_ids": []string{"ffffffffffffffffffffffff"}})
 	if nf, _ := out["not_found"].([]any); len(nf) != 1 {
 		t.Errorf("not_found = %v", out["not_found"])
+	}
+}
+
+func TestGetItemImagesReportsAMalformedIdAloneAndAnswersForTheRest(t *testing.T) {
+	t.Parallel()
+	res, out, _ := run(t, catalogClient(t, linked()), "get_item_images",
+		map[string]any{"store": "northside-market", "item_ids": []string{"../x", catApple}})
+	if res.IsError || len(list(out["pictures"])) != 1 || len(out["malformed"].([]any)) != 1 || out["not_found"] != nil {
+		t.Errorf("error %v, answer %v", res.IsError, out)
+	}
+}
+
+func TestSessionRetryDoesNotDuplicateStoresResultsOrPictures(t *testing.T) {
+	t.Parallel()
+	acc := linked()
+	acc.twice = true
+	cs := catalogClient(t, acc)
+	_, out, _ := run(t, cs, "find_stores", map[string]any{"query": "northside"})
+	if n := len(list(out["stores"])); n != 1 {
+		t.Errorf("stores = %d", n)
+	}
+	_, out, _ = run(t, cs, "search_items", map[string]any{"store": "northside-market", "searches": []string{"milk", "bread"}})
+	if n := len(list(out["results"])); n != 2 {
+		t.Errorf("results = %d", n)
+	}
+	res, out, text := run(t, cs, "get_item_images", map[string]any{"store": "northside-market", "item_ids": []string{catApple, catRye}})
+	if n := len(list(out["pictures"])); n != 2 || len(res.Content) != 4 || !strings.Contains(text, "2 of 2 pictures are attached; 2 have a link") {
+		t.Errorf("pictures = %d, content %d, %s", n, len(res.Content), text)
+	}
+}
+
+func TestOneFailedSearchKeepsTheOtherResults(t *testing.T) {
+	t.Parallel()
+	failBoom := func(next http.Handler) http.Handler {
+		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			body, _ := io.ReadAll(r.Body)
+			r.Body = io.NopCloser(bytes.NewReader(body))
+			if bytes.Contains(body, []byte(`"q":"boom"`)) {
+				http.Error(w, "no", http.StatusBadRequest)
+				return
+			}
+			next.ServeHTTP(w, r)
+		})
+	}
+	cs := catalogClientVia(t, linked(), failBoom)
+	res, out, text := run(t, cs, "search_items", map[string]any{"store": "northside-market", "searches": []string{"milk", "boom", "bread", "milk"}})
+	rs := list(out["results"])
+	if res.IsError || len(rs) != 4 {
+		t.Fatalf("error %v, results %d: %s", res.IsError, len(rs), text)
+	}
+	if rs[1]["problem"] == nil || rs[1]["search"] != "boom" || rs[0]["problem"] != nil || len(list(rs[0]["items"])) == 0 || len(list(rs[3]["items"])) == 0 {
+		t.Errorf("results = %v", rs)
+	}
+}
+
+func TestFindStoresReturnsARefusedTokenFromAStoresDetails(t *testing.T) {
+	t.Parallel()
+	refuseDynamic := func(next http.Handler) http.Handler {
+		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			if strings.Contains(r.URL.Path, "/dynamic/") {
+				w.WriteHeader(http.StatusUnauthorized)
+				return
+			}
+			next.ServeHTTP(w, r)
+		})
+	}
+	res, out, _ := run(t, catalogClientVia(t, linked(), refuseDynamic), "find_stores", map[string]any{"query": "northside"})
+	if !res.IsError || out["stores"] != nil {
+		t.Errorf("a refused token was listed as a store without details: %v", out)
+	}
+}
+
+func TestAnUnknownStoreNamesTheWayToAFoundOne(t *testing.T) {
+	t.Parallel()
+	res, _, text := run(t, catalogClient(t, linked()), "search_items", map[string]any{"store": "no-such-store", "searches": []string{"milk"}})
+	if !res.IsError || !strings.Contains(text, "find_stores") {
+		t.Errorf("error %v: %s", res.IsError, text)
 	}
 }
 

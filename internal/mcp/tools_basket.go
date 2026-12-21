@@ -3,6 +3,7 @@ package mcp
 import (
 	"context"
 	"fmt"
+	"slices"
 	"strings"
 
 	"github.com/rossetv/wolt-mcp/internal/shop"
@@ -19,8 +20,11 @@ func registerBasket(r *registry) {
 			"Ask the person before using it.", true, clearBaskets)
 }
 
+// maxPriced bounds how many baskets one view_baskets call asks Wolt to price, so the call fits its time.
+var maxPriced = 5
+
 type viewIn struct {
-	Store string `json:"store,omitempty" jsonschema:"a store id or slug from a search; leave out for every open basket"`
+	Store string `json:"store,omitempty" jsonschema:"a store id from find_stores; leave out for every open basket"`
 }
 
 type lineView struct {
@@ -156,8 +160,10 @@ func viewBaskets(ctx context.Context, c *Call, in viewIn) (any, string, error) {
 	}
 	d := c.Deps()
 	out := viewOut{Baskets: []basketView{}}
+	priced := 0
 	err = c.Session(ctx, func(ctx context.Context, tok string) error {
 		out.Baskets = out.Baskets[:0]
+		priced = 0
 		all, err := d.Wolt.Baskets(ctx, tok)
 		if err != nil {
 			return err
@@ -167,7 +173,8 @@ func viewBaskets(ctx context.Context, c *Call, in viewIn) (any, string, error) {
 				continue
 			}
 			var bill shop.Bill
-			if haveAddr {
+			if haveAddr && priced < maxPriced {
+				priced++
 				if bill, err = d.Shop.Quote(ctx, tok, b, addr); err != nil {
 					return err
 				}
@@ -194,12 +201,16 @@ func viewBaskets(ctx context.Context, c *Call, in viewIn) (any, string, error) {
 	case n == 0:
 		return out, "There are no open baskets.", nil
 	default:
-		return out, fmt.Sprintf("%d open basket(s). Wolt's own bill rows and notes are under each; the person pays in the Wolt app.", n), nil
+		said := fmt.Sprintf("%d open basket(s). Wolt's own bill rows and notes are under each; the person pays in the Wolt app.", n)
+		if haveAddr && n > priced {
+			said += fmt.Sprintf(" Only %d were priced to keep the call short; ask for a store by itself to price another.", priced)
+		}
+		return out, said, nil
 	}
 }
 
 type clearIn struct {
-	Stores []string `json:"stores,omitempty" jsonschema:"store ids or slugs whose baskets to remove"`
+	Stores []string `json:"stores,omitempty" jsonschema:"store ids from find_stores whose baskets to remove; not with all"`
 	All    bool     `json:"all,omitempty" jsonschema:"remove every open basket"`
 }
 
@@ -217,6 +228,9 @@ func clearBaskets(ctx context.Context, c *Call, in clearIn) (any, string, error)
 	if !in.All && len(in.Stores) == 0 {
 		return nil, "", refuse("Say which stores to clear, or set all to clear every basket.")
 	}
+	if in.All && len(in.Stores) > 0 {
+		return nil, "", refuse("Give either stores or all, not both.")
+	}
 	out := clearOut{Cleared: []clearedView{}}
 	err := c.Session(ctx, func(ctx context.Context, tok string) error {
 		out = clearOut{Cleared: []clearedView{}}
@@ -224,10 +238,11 @@ func clearBaskets(ctx context.Context, c *Call, in clearIn) (any, string, error)
 		if err != nil {
 			return err
 		}
-		var ids []string
+		var ids, venues []string
 		for _, b := range all {
 			if in.All || slicesAny(in.Stores, b) {
 				ids = append(ids, b.ID)
+				venues = append(venues, b.VenueID)
 				out.Cleared = append(out.Cleared, clearedView{StoreID: b.VenueID, Untrusted: Untrusted{Name: shortened(b.Name)}})
 			}
 		}
@@ -237,6 +252,11 @@ func clearBaskets(ctx context.Context, c *Call, in clearIn) (any, string, error)
 					out.NoBasket = append(out.NoBasket, shortened(s))
 				}
 			}
+		}
+		// In a fixed order, so two clears of the same stores cannot wait on each other.
+		slices.Sort(venues)
+		for _, v := range slices.Compact(venues) {
+			defer shop.Lock(c.ID, v)()
 		}
 		return c.Deps().Wolt.DeleteBaskets(ctx, tok, ids)
 	})

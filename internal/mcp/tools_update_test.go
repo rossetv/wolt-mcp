@@ -26,12 +26,18 @@ const (
 // updAccounts gives a real dev token and one address; err makes every call refuse.
 type updAccounts struct {
 	accountsFake
-	tok string
+	tok   string
+	twice bool // run the callback a second time, as a session does after Wolt refuses the token
 }
 
 func (a *updAccounts) WithSession(ctx context.Context, _ string, fn func(context.Context, string) error) error {
 	if a.err != nil {
 		return a.err
+	}
+	if a.twice {
+		if err := fn(ctx, a.tok); err != nil {
+			return err
+		}
 	}
 	return fn(ctx, a.tok)
 }
@@ -203,5 +209,27 @@ func TestUpdateReturnsARefusedQuoteInsteadOfAFalseCurrencyRefusal(t *testing.T) 
 	_, _, err := updateBasket(t.Context(), c, UpdateIn{Store: updStore, Lines: []UpdateLine{{ItemID: updMilk, Quantity: qty(1)}}})
 	if !errors.Is(err, wolt.ErrUnauthorized) {
 		t.Fatalf("err = %v, want the refused token", err)
+	}
+}
+
+func TestUpdateRetryStillSaysAddedForALineTheFirstAttemptAdded(t *testing.T) {
+	t.Parallel()
+	c := updEnv(t, &updAccounts{twice: true})
+	o := runUpdate(t, c, UpdateLine{ItemID: updMilk, Quantity: qty(2)})
+	if words(o)[updMilk] != "added" || len(o.Basket.Lines) != 1 {
+		t.Errorf("words %v lines %d", words(o), len(o.Basket.Lines))
+	}
+}
+
+func TestUpdateRefusesAQuantityForAnItemSoldByWeightAndAnUnknownStore(t *testing.T) {
+	t.Parallel()
+	c := updEnv(t, &updAccounts{})
+	o := runUpdate(t, c, UpdateLine{ItemID: updApple, Quantity: qty(3)})
+	if words(o)[updApple] != "this item is sold by weight; give grams" || len(o.Basket.Lines) != 0 {
+		t.Errorf("words %v lines %d", words(o), len(o.Basket.Lines))
+	}
+	_, _, err := updateBasket(t.Context(), c, UpdateIn{Store: "no-such-store", Lines: []UpdateLine{{ItemID: updMilk, Quantity: qty(1)}}})
+	if got := problemText(err, site); !strings.Contains(got, "find_stores") {
+		t.Errorf("answer %q", got)
 	}
 }

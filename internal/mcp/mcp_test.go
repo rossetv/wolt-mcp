@@ -142,10 +142,10 @@ func TestEachPersonRunsAsTheirOwnAccountAndCaseDoesNotMatter(t *testing.T) {
 	}
 }
 
-func TestEveryReasonForNoLinkGetsTheSameAnswerNamingTheSite(t *testing.T) {
+func TestReasonsThatMeanNoLinkGetTheSameAnswerNamingTheSite(t *testing.T) {
 	t.Parallel()
 	var answers []string
-	for _, err := range []error{accounts.ErrNotLinked, accounts.ErrExpired, accounts.ErrNotFound, wolt.ErrSignedOut} {
+	for _, err := range []error{accounts.ErrNotLinked, accounts.ErrNotFound} {
 		h := handler(newDeps(t, &accountsFake{err: err}), []func(*registry){stubTools})
 		code, body := call(t, h, proof(t, "ann@example.test", access.MCP), callWhoami)
 		if code != http.StatusOK || !strings.Contains(body, `"isError":true`) || !strings.Contains(body, site) {

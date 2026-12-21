@@ -4,6 +4,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/rossetv/wolt-mcp/internal/accounts"
 	"github.com/rossetv/wolt-mcp/internal/wolt"
 )
 
@@ -45,5 +46,19 @@ func TestAStoreWithOddPartsStillGetsALinkThatStaysOnWolt(t *testing.T) {
 	bad := wolt.Store{Slug: "x/../evil?", Country: "IRL", City: "dublin"}
 	if got := storeLink("en", bad); got != "https://wolt.com/en/discovery" {
 		t.Errorf("odd store gave %q", got)
+	}
+}
+
+func TestSignedOutAnswersSayWhetherTheLinkIsMissingOrExpired(t *testing.T) {
+	t.Parallel()
+	const site = "https://wolt.example.test"
+	for err, want := range map[error]string{
+		accounts.ErrNotLinked: "Link your Wolt account at",
+		accounts.ErrExpired:   "sign-in has expired",
+		wolt.ErrSignedOut:     "not linked, or its sign-in expired",
+	} {
+		if got := problemText(err, site); !strings.Contains(got, want) || !strings.Contains(got, site) {
+			t.Errorf("%v: %q", err, got)
+		}
 	}
 }

@@ -84,9 +84,12 @@ func problemText(err error, site string) string {
 	switch {
 	case errors.As(err, &ref):
 		return ref.msg
-	case errors.Is(err, accounts.ErrNotLinked), errors.Is(err, accounts.ErrExpired), errors.Is(err, accounts.ErrNotFound),
-		errors.Is(err, accounts.ErrTooManyAccounts), errors.Is(err, wolt.ErrSignedOut):
+	case errors.Is(err, accounts.ErrNotLinked), errors.Is(err, accounts.ErrNotFound):
 		return linkAnswer(site)
+	case errors.Is(err, accounts.ErrExpired):
+		return "The Wolt sign-in has expired. Link your Wolt account again at " + site + ", then try again."
+	case errors.Is(err, accounts.ErrTooManyAccounts), errors.Is(err, wolt.ErrSignedOut):
+		return "The Wolt account is not linked, or its sign-in expired. Link your Wolt account at " + site + ", then try again."
 	case errors.As(err, &tr), errors.Is(err, wolt.ErrUnauthorized):
 		return "Wolt did not answer properly just now. Try again in a minute."
 	case errors.As(err, &st):

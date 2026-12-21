@@ -4,6 +4,7 @@ import (
 	"context"
 	"net/http/httptest"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -258,5 +259,74 @@ func TestBasketsAndLinesWithUnplainIdsAreLeftOut(t *testing.T) {
 	}
 	if len(v.Lines) != 1 || v.Lines[0].ID != milkID {
 		t.Errorf("lines = %+v", v.Lines)
+	}
+}
+
+func TestClearBasketsRefusesAllTogetherWithStores(t *testing.T) {
+	t.Parallel()
+	e := newBasketEnv(t, false)
+	e.put(t, northsideID, milkID, "Whole milk 1 l", 1, 149)
+	if _, _, err := clearBaskets(t.Context(), e.c, clearIn{All: true, Stores: []string{"northside-market"}}); err == nil {
+		t.Fatal("all with stores was allowed")
+	}
+	if len(e.open(t)) != 1 {
+		t.Error("a refused clear removed a basket")
+	}
+}
+
+func TestClearBasketsWaitsForABasketChangeUnderWay(t *testing.T) {
+	t.Parallel()
+	e := newBasketEnv(t, false)
+	e.put(t, northsideID, milkID, "Whole milk 1 l", 1, 149)
+	unlock := shop.Lock("ann", northsideID)
+	done := make(chan error, 1)
+	go func() {
+		_, _, err := clearBaskets(t.Context(), e.c, clearIn{All: true})
+		done <- err
+	}()
+	select {
+	case <-done:
+		t.Fatal("cleared a basket while it was locked")
+	case <-time.After(100 * time.Millisecond):
+	}
+	unlock()
+	if err := <-done; err != nil || len(e.open(t)) != 0 {
+		t.Errorf("err %v left %d", err, len(e.open(t)))
+	}
+}
+
+// countingQuoter counts how many baskets were priced.
+type countingQuoter struct {
+	quoter
+	n atomic.Int32
+}
+
+func (q *countingQuoter) Quote(ctx context.Context, tok string, b wolt.Basket, a wolt.Address) (shop.Bill, error) {
+	q.n.Add(1)
+	return q.quoter.Quote(ctx, tok, b, a)
+}
+
+// Not parallel: it lowers the cap, which parallel tests only meet after the serial ones are done.
+func TestViewBasketsPricesOnlyAFewBasketsPerCallAndShowsTheRestUnpriced(t *testing.T) {
+	old := maxPriced
+	maxPriced = 1
+	t.Cleanup(func() { maxPriced = old })
+	e := newBasketEnv(t, false)
+	q := &countingQuoter{quoter: e.c.d.Shop.(quoter)}
+	e.c.d.Shop = q
+	e.put(t, northsideID, milkID, "Whole milk 1 l", 1, 149)
+	e.put(t, cornerID, beerID, "Lager", 1, 189)
+	out, said, err := viewBaskets(t.Context(), e.c, viewIn{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	bs := out.(viewOut).Baskets
+	if len(bs) != 2 || q.n.Load() != 1 || bs[0].Priced == bs[1].Priced || !strings.Contains(said, "Only 1 were priced") {
+		t.Errorf("baskets %+v priced %d: %s", bs, q.n.Load(), said)
+	}
+	for _, b := range bs {
+		if !b.Priced && !strings.Contains(b.Message, "Wolt app") {
+			t.Errorf("message %q", b.Message)
+		}
 	}
 }

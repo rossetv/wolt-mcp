@@ -4,6 +4,8 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"net/http"
+	"sync"
 	"time"
 
 	sdk "github.com/modelcontextprotocol/go-sdk/mcp"
@@ -19,14 +21,15 @@ const (
 	maxPerSearch     = 20
 	maxImages        = 6       // items in one get_item_images call
 	maxImageBytes    = 1 << 20 // all pictures of one answer together
+	searchesAtOnce   = 3       // searches of one search_items call that run together
 )
 
 type findStoresIn struct {
-	Query string `json:"query" jsonschema:"what to look for: a kind of store such as supermarket or pharmacy, or a store's name"`
+	Query string `json:"query" jsonschema:"what to look for: a kind of store such as supermarket or pharmacy, or a store's name; may be empty to list stores near the address"`
 }
 
 type storeOut struct {
-	Slug            string    `json:"store"` // the id other tools take
+	Slug            string    `json:"store"` // the store id other tools take
 	Link            string    `json:"app_link"`
 	Open            *bool     `json:"open_now,omitempty"`
 	ClosesAt        string    `json:"closes_at,omitempty"`
@@ -37,8 +40,8 @@ type storeOut struct {
 }
 
 type findStoresOut struct {
-	Untrusted Untrusted  `json:"untrusted"` // the address's name
-	Stores    []storeOut `json:"stores"`
+	DeliveredTo Untrusted  `json:"delivered_to"` // the name of the address the results are for
+	Stores      []storeOut `json:"stores"`
 }
 
 type searchItemsIn struct {
@@ -64,8 +67,9 @@ type itemOut struct {
 }
 
 type searchOut struct {
-	Search string    `json:"search"`
-	Items  []itemOut `json:"items"`
+	Search  string    `json:"search"`
+	Items   []itemOut `json:"items"`
+	Problem string    `json:"problem,omitempty"` // why this search gave nothing; the others are unaffected
 }
 
 type searchItemsOut struct {
@@ -86,16 +90,17 @@ type pictureOut struct {
 }
 
 type itemImagesOut struct {
-	Pictures []pictureOut `json:"pictures"`
-	NotFound []string     `json:"not_found,omitempty"`
+	Pictures  []pictureOut `json:"pictures"`
+	NotFound  []string     `json:"not_found,omitempty"` // well-formed ids the store does not have
+	Malformed []string     `json:"malformed,omitempty"` // ids that are not item ids at all
 }
 
 func registerCatalog(r *registry) {
 	readTool(r, "find_stores", "Find Wolt stores that deliver to the person's chosen address, by kind or name. "+
-		"Gives each store's id, whether it is open, delivery time and fee, rating and a link that opens it in the Wolt app.",
+		"The query may be empty. Gives each store's id (the store field other tools take), whether it is open, delivery time and fee, rating and a link that opens it in the Wolt app.",
 		findStores)
 	readTool(r, "search_items", "Search one store for several items at once (a whole shopping list, up to 25 searches). "+
-		"Gives each item's id, price, previous price, price per kg or litre, stock, most you can buy, whether it is sold by weight and whether it needs options chosen.",
+		"Takes the store id from find_stores. Gives each item's id, price, previous price, price per kg or litre, stock, most you can buy, whether it is sold by weight and whether it needs options chosen.",
 		searchItems)
 	registerItemImages(r)
 }
@@ -122,8 +127,9 @@ func findStores(ctx context.Context, c *Call, in findStoresIn) (any, string, err
 	if err != nil {
 		return nil, "", err
 	}
-	out := findStoresOut{Untrusted: Untrusted{Name: shortened(addr.Name)}, Stores: []storeOut{}}
+	out := findStoresOut{DeliveredTo: Untrusted{Name: shortened(addr.Name)}}
 	err = c.Session(ctx, func(ctx context.Context, tok string) error {
+		out.Stores = []storeOut{}
 		found, err := c.d.Wolt.SearchStores(ctx, tok, shortened(in.Query), addr.Lat, addr.Lon)
 		if err != nil {
 			return err
@@ -144,7 +150,7 @@ func findStores(ctx context.Context, c *Call, in findStoresIn) (any, string, err
 				if fee, err := money(v.DeliveryFee); err == nil {
 					o.DeliveryFee = &fee
 				}
-			} else if errors.Is(err, context.DeadlineExceeded) || ctx.Err() != nil {
+			} else if mustSee(ctx, err) {
 				return err
 			}
 			out.Stores = append(out.Stores, o)
@@ -155,9 +161,15 @@ func findStores(ctx context.Context, c *Call, in findStoresIn) (any, string, err
 		return nil, "", err
 	}
 	if len(out.Stores) == 0 {
-		return out, "No store that delivers to the chosen address matched.", nil
+		return out, "No store that delivers to the address in delivered_to matched.", nil
 	}
-	return out, fmt.Sprintf("%d stores deliver to the chosen address.", len(out.Stores)), nil
+	return out, fmt.Sprintf("%d stores deliver to the address in delivered_to; these results are for that address.", len(out.Stores)), nil
+}
+
+// mustSee reports an error that stops a call: a refused token (so the session refreshes) or a stopped context.
+func mustSee(ctx context.Context, err error) bool {
+	return errors.Is(err, wolt.ErrUnauthorized) || errors.Is(err, wolt.ErrSignedOut) || ctx.Err() != nil ||
+		errors.Is(err, context.DeadlineExceeded)
 }
 
 // closingTime is Wolt's closing time in RFC 3339, or "" when it is not a time.
@@ -169,11 +181,20 @@ func closingTime(s string) string {
 	return t.Format(time.RFC3339)
 }
 
+// noSuchStore turns Wolt's 404 for a store into a sentence that says what to do.
+func noSuchStore(err error) error {
+	var st *wolt.StatusError
+	if errors.As(err, &st) && st.Status == http.StatusNotFound {
+		return refuse("No store with that name; use one from find_stores.")
+	}
+	return err
+}
+
 // currency reads the store's currency for the delivery address.
 func currency(ctx context.Context, c *Call, tok, slug string, addr wolt.Address) (string, error) {
 	v, err := c.d.Wolt.VenueDynamic(ctx, tok, slug, addr.Lat, addr.Lon)
 	if err != nil {
-		return "", err
+		return "", noSuchStore(err)
 	}
 	return v.Currency, nil
 }
@@ -194,47 +215,86 @@ func searchItems(ctx context.Context, c *Call, in searchItemsIn) (any, string, e
 	if err != nil {
 		return nil, "", err
 	}
-	out := searchItemsOut{Store: in.Store, Results: []searchOut{}}
+	out := searchItemsOut{Store: in.Store}
 	err = c.Session(ctx, func(ctx context.Context, tok string) error {
 		cur, err := currency(ctx, c, tok, in.Store, addr)
 		if err != nil {
 			return err
 		}
-		for _, q := range in.Searches {
-			found, err := c.d.Wolt.SearchItems(ctx, tok, in.Store, cur, shortened(q))
-			if err != nil {
-				return err
-			}
-			res := searchOut{Search: shortened(q), Items: []itemOut{}}
-			for _, it := range found[:min(len(found), limit)] {
-				o, err := itemView(it)
+		results := make([]searchOut, len(in.Searches))
+		var (
+			wg    sync.WaitGroup
+			mu    sync.Mutex
+			stop  error
+			slots = make(chan struct{}, searchesAtOnce)
+		)
+		for i, q := range in.Searches {
+			slots <- struct{}{}
+			wg.Add(1)
+			go func() {
+				defer func() { <-slots; wg.Done() }()
+				res, err := oneSearch(ctx, c, tok, in.Store, cur, q, limit)
 				if err != nil {
-					return err
+					if mustSee(ctx, err) {
+						mu.Lock()
+						stop = errors.Join(stop, err)
+						mu.Unlock()
+						return
+					}
+					res.Problem = problemText(err, c.d.Site)
 				}
-				res.Items = append(res.Items, o)
-			}
-			out.Results = append(out.Results, res)
+				results[i] = res
+			}()
 		}
+		wg.Wait()
+		if stop != nil {
+			return stop
+		}
+		out.Results = results
 		return nil
 	})
 	if err != nil {
 		return nil, "", err
 	}
-	n := 0
+	n, failed := 0, 0
 	for _, r := range out.Results {
 		n += len(r.Items)
+		if r.Problem != "" {
+			failed++
+		}
 	}
-	return out, fmt.Sprintf("%d items found for %d searches.", n, len(out.Results)), nil
+	said := fmt.Sprintf("%d items found for %d searches.", n, len(out.Results))
+	if failed > 0 {
+		said += fmt.Sprintf(" %d searches failed; each says why under problem.", failed)
+	}
+	return out, said, nil
 }
 
-func itemView(it wolt.Item) (itemOut, error) {
+// oneSearch runs one search of search_items; on an error the result still names the search.
+func oneSearch(ctx context.Context, c *Call, tok, store, cur, q string, limit int) (searchOut, error) {
+	res := searchOut{Search: shortened(q), Items: []itemOut{}}
+	found, err := c.d.Wolt.SearchItems(ctx, tok, store, cur, shortened(q))
+	if err != nil {
+		return res, err
+	}
+	for _, it := range found[:min(len(found), limit)] {
+		o, err := itemView(c.d, it)
+		if err != nil {
+			return res, err
+		}
+		res.Items = append(res.Items, o)
+	}
+	return res, nil
+}
+
+func itemView(d *Deps, it wolt.Item) (itemOut, error) {
 	price, err := money(it.Price)
 	if err != nil {
 		return itemOut{}, err
 	}
 	o := itemOut{ID: it.ID, Price: price, UnitPrice: it.UnitPrice, InStock: it.InStock, MaxQuantity: it.MaxQuantity,
 		ByWeight: it.ByWeight, GramsPerStep: it.GramsPerStep, NeedsOptions: it.NeedsOptions, Restricted: it.Restricted,
-		HasImage: it.ImageURL != "", Untrusted: Untrusted{Name: shortened(it.Name)}}
+		HasImage: it.ImageURL != "" && d.Pictures.Allowed(it.ImageURL) == nil, Untrusted: Untrusted{Name: shortened(it.Name)}}
 	for _, p := range []struct {
 		from *wolt.Money
 		to   **Money
@@ -275,7 +335,13 @@ func registerItemImages(r *registry) {
 			text := problemText(err, d.Site)
 			return answer(text, map[string]string{"error": text}, true), nil, nil
 		}
-		said := fmt.Sprintf("%d of %d pictures are attached; every picture also has a link.", len(shots), len(out.Pictures))
+		links := 0
+		for _, p := range out.Pictures {
+			if p.Link != "" {
+				links++
+			}
+		}
+		said := fmt.Sprintf("%d of %d pictures are attached; %d have a link.", len(shots), len(out.Pictures), links)
 		res := answer(said, out, false)
 		for _, s := range shots {
 			res.Content = append(res.Content, &sdk.ImageContent{Data: s.Data, MIMEType: s.MIMEType})
@@ -291,23 +357,30 @@ func itemImages(ctx context.Context, c *Call, in itemImagesIn) (itemImagesOut, [
 	if len(in.ItemIDs) == 0 || len(in.ItemIDs) > maxImages {
 		return itemImagesOut{}, nil, refuse("Give between 1 and %d item ids.", maxImages)
 	}
+	out := itemImagesOut{Pictures: []pictureOut{}}
+	var ids []string
 	for _, id := range in.ItemIDs {
-		if err := wolt.CheckID(id); err != nil {
-			return itemImagesOut{}, nil, err
+		if wolt.CheckID(id) != nil {
+			out.Malformed = append(out.Malformed, shortened(id))
+		} else {
+			ids = append(ids, id)
 		}
+	}
+	if len(ids) == 0 {
+		return out, nil, nil
 	}
 	addr, err := address(ctx, c)
 	if err != nil {
 		return itemImagesOut{}, nil, err
 	}
-	out := itemImagesOut{Pictures: []pictureOut{}}
 	var shots []images.Image
 	err = c.Session(ctx, func(ctx context.Context, tok string) error {
+		out.Pictures, out.NotFound, shots = []pictureOut{}, nil, nil
 		cur, err := currency(ctx, c, tok, in.Store, addr)
 		if err != nil {
 			return err
 		}
-		items, err := c.d.Wolt.ItemsByID(ctx, tok, in.Store, cur, in.ItemIDs)
+		items, err := c.d.Wolt.ItemsByID(ctx, tok, in.Store, cur, ids)
 		if err != nil {
 			return err
 		}
@@ -333,7 +406,7 @@ func itemImages(ctx context.Context, c *Call, in itemImagesIn) (itemImagesOut, [
 			}
 			out.Pictures = append(out.Pictures, p)
 		}
-		for _, id := range in.ItemIDs {
+		for _, id := range ids {
 			if !seen[id] {
 				out.NotFound = append(out.NotFound, id)
 			}

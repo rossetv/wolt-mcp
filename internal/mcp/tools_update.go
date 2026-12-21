@@ -18,7 +18,7 @@ type UpdateLine struct {
 
 // UpdateIn is the input of update_basket.
 type UpdateIn struct {
-	Store string       `json:"store" jsonschema:"the store's slug, exactly as search_stores gave it"`
+	Store string       `json:"store" jsonschema:"the store's slug, exactly as find_stores gave it in its store field"`
 	Lines []UpdateLine `json:"lines" jsonschema:"the changes; lines not named stay as they are"`
 }
 
@@ -41,15 +41,16 @@ var resultWords = map[shop.Result]string{
 	shop.Capped:       "capped at the maximum",
 	shop.NotFound:     "not found",
 	shop.NeedsOptions: "needs options (add it in the Wolt app)",
+	shop.NeedsGrams:   "this item is sold by weight; give grams",
 	shop.Invalid:      "invalid amount",
 }
 
 func registerUpdate(r *registry) {
 	writeTool(r, "update_basket",
 		"Set lines in the person's basket at one store: give each item's quantity (0 removes it) or, for items sold by weight, grams. "+
-			"Lines not named stay. Prices come only from Wolt. The answer says what happened to each line and shows the basket with Wolt's bill. "+
+			"Lines not named stay; a quantity of 0 removes a line. Prices come only from Wolt. The answer says what happened to each line and shows the basket with Wolt's bill. "+
 			"It changes the basket only; the person reviews and pays in the Wolt app.",
-		false, updateBasket)
+		true, updateBasket)
 }
 
 func updateBasket(ctx context.Context, c *Call, in UpdateIn) (any, string, error) {
@@ -90,12 +91,18 @@ func updateBasket(ctx context.Context, c *Call, in UpdateIn) (any, string, error
 	err = c.Session(ctx, func(ctx context.Context, tok string) error {
 		info, err := d.Wolt.VenueDynamic(ctx, tok, in.Store, addr.Lat, addr.Lon)
 		if err != nil {
-			return err
+			return noSuchStore(err)
 		}
 		v := shop.Venue{ID: info.ID, Slug: in.Store, Currency: info.Currency}
 		basket, outs, err := d.Shop.Update(ctx, tok, c.ID, v, req)
 		if err != nil {
 			return err
+		}
+		// A retry meets the lines the first attempt already wrote, so it would call an added line updated.
+		for i := range outs {
+			if i < len(outcomes) && outcomes[i].Result.Changed() {
+				outs[i] = outcomes[i]
+			}
 		}
 		outcomes = outs
 		if basket.Currency == "" {
