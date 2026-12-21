@@ -62,6 +62,7 @@ var baseRules = []rule{
 	{http.MethodPost, HostPayment, "/v1/payment-methods/checkout", nil},
 	{http.MethodGet, HostConsumer, "/order-tracking-api/v1/order_history/", nil},
 	{http.MethodGet, HostConsumer, "/order-xp/web/v1/pages/orders", nil},
+	{http.MethodGet, HostRestaurant, "/v2/order_details/by_ids", nil},
 }
 
 // orderingRules are the calls that place an order. Only a client built with WithOrdering has them.

@@ -278,3 +278,26 @@ func TestARefreshTokenWorksOnce(t *testing.T) {
 		t.Fatalf("second use: %d", code)
 	}
 }
+
+func TestOrdersAreListedAndTrackedFromWhatWasAdded(t *testing.T) {
+	e := newEnv(t)
+	placed := time.Date(2027, 3, 14, 19, 5, 0, 0, time.UTC)
+	id := e.s.AddOrder(northside, map[string]int{milk: 2}, "", placed)
+	if id == "" {
+		t.Fatal("no order id")
+	}
+	_, list := e.call("GET", "/order-xp/web/v1/pages/orders", e.tok, "")
+	orders := list["orders"].([]any)
+	if len(orders) != 1 || orders[0].(map[string]any)["purchase_id"] != id {
+		t.Fatalf("orders = %v", list)
+	}
+	code, det := e.call("GET", "/v2/order_details/by_ids?purchases="+id, e.tok, "")
+	d := det["order_details"].([]any)
+	if code != 200 || len(d) != 1 || d[0].(map[string]any)["status"] != "received" || d[0].(map[string]any)["delivery_handshake_code"] == nil {
+		t.Fatalf("details = %v", det)
+	}
+	_, none := e.call("GET", "/v2/order_details/by_ids?purchases=ffffffffffffffffffffffff", e.tok, "")
+	if len(none["order_details"].([]any)) != 0 {
+		t.Fatalf("unknown id answered: %v", none)
+	}
+}

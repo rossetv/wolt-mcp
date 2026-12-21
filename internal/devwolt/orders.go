@@ -1,0 +1,129 @@
+package devwolt
+
+import (
+	"fmt"
+	"net/http"
+	"strings"
+	"time"
+)
+
+type order struct {
+	id, status string
+	venue      *store
+	lines      []line
+	placed     time.Time
+}
+
+// Order statuses the server plays, as Wolt's order details give them.
+const (
+	StatusReceived     = "received"
+	StatusAcknowledged = "acknowledged"
+	StatusDelivered    = "delivered"
+)
+
+// words is what the order list says for a status.
+func words(status string) (text, kind string) {
+	switch status {
+	case StatusDelivered:
+		return "Delivered", "DELIVERED"
+	}
+	return "In progress", "IN_PROGRESS"
+}
+
+// AddOrder puts an order of the store's items (item id to count) into the person's history and
+// returns its id. A status of "" means received.
+func (s *Server) AddOrder(storeID string, counts map[string]int, status string, placed time.Time) string {
+	st := storeByID(storeID)
+	if st == nil {
+		return ""
+	}
+	if status == "" {
+		status = StatusReceived
+	}
+	o := &order{status: status, venue: st, placed: placed}
+	for _, it := range st.items {
+		if n := counts[it.id]; n > 0 {
+			p := it.price * int64(n)
+			o.lines = append(o.lines, line{ID: it.id, Name: it.name, Count: n, Price: &p})
+		}
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.orderSeq++
+	o.id = fmt.Sprintf("%024x", 0xa0000+s.orderSeq)
+	s.orders = append(s.orders, o)
+	return o.id
+}
+
+func (o *order) itemsTotal() (sum int64) {
+	for _, l := range o.lines {
+		sum += *l.Price
+	}
+	return sum
+}
+
+func (o *order) total() int64 { return o.itemsTotal() + deliveryFee + serviceFee }
+
+func (o *order) items(forList bool) []any {
+	out := []any{}
+	for _, l := range o.lines {
+		m := map[string]any{"id": l.ID, "name": l.Name, "count": l.Count, "end_amount": *l.Price}
+		if forList {
+			m["is_available"] = true
+		} else {
+			m["price"] = *l.Price
+		}
+		out = append(out, m)
+	}
+	return out
+}
+
+// ordersPage answers the order list, newest first.
+func (s *Server) ordersPage() map[string]any {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	out := []any{}
+	for i := len(s.orders) - 1; i >= 0; i-- {
+		o := s.orders[i]
+		text, kind := words(o.status)
+		out = append(out, map[string]any{
+			"purchase_id": o.id,
+			"timestamp":   o.placed.Format("02/01/2006, 15:04"),
+			"total":       euro(o.total()),
+			"status":      map[string]any{"value": text, "style": "LIME"},
+			"telemetry":   map[string]any{"end_amount": o.total(), "order_status_type": kind},
+			"items":       o.items(true),
+			"venue": map[string]any{"id": o.venue.id, "slug": o.venue.slug, "name": o.venue.name,
+				"city": "Helsinki", "country": "FIN", "language": "en", "product_line": "grocery"},
+		})
+	}
+	return map[string]any{"orders": out, "next_page_token": nil}
+}
+
+// orderDetails answers the details of the orders named in ?purchases=a,b.
+func (s *Server) orderDetails(w http.ResponseWriter, r *http.Request) {
+	want := strings.Split(r.URL.Query().Get("purchases"), ",")
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	out := []any{}
+	for _, o := range s.orders {
+		for _, id := range want {
+			if o.id != id {
+				continue
+			}
+			d := map[string]any{
+				"order_id": o.id, "order_number": "512", "status": o.status, "currency": "EUR",
+				"venue_id": o.venue.id, "venue_name": o.venue.name, "venue_country": "FIN",
+				"venue_url":      "https://wolt.com/en/fin/helsinki/venue/" + o.venue.slug,
+				"payment_amount": o.total(), "items_price": o.itemsTotal(), "delivery_price": deliveryFee, "service_fee": serviceFee,
+				"payment_time": map[string]any{"$date": o.placed.UnixMilli()},
+				"items":        o.items(false), "client_pre_estimate": "30-40", "eta_display_variant": "range_latest",
+			}
+			if o.status != StatusDelivered {
+				d["delivery_handshake_code"] = "482"
+			}
+			out = append(out, d)
+		}
+	}
+	writeJSON(w, 200, map[string]any{"order_details": out, "expires_in_seconds": 30})
+}
