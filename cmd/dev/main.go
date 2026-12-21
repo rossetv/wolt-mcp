@@ -2,7 +2,8 @@
 // Access signs a made-up person in, and a pretend Wolt answers with made-up stores. Run it with
 // "go run ./cmd/dev" and open the address it prints. It listens on the loopback address only.
 //
-// The site's state is set by opening /dev/state?to=not-linked, linked or expired. Ordering is the -ordering flag.
+// The site's state is set on the page at /dev/state, or by posting to /dev/state with to=not-linked, linked or
+// expired. Ordering is the -ordering flag.
 package main
 
 import (
@@ -96,7 +97,7 @@ func run(ctx context.Context, listen, dataDir, keyFile string, ordering bool) er
 	}
 	srv := &http.Server{Handler: handler, ReadHeaderTimeout: 10 * time.Second}
 	go func() { <-ctx.Done(); _ = srv.Close() }()
-	fmt.Printf("site and /mcp: %s  (signed in as %s)\nstates: %s/dev/state?to=not-linked | linked | expired\n", site, person, site)
+	fmt.Printf("site and /mcp: %s  (signed in as %s)\nstates: %s/dev/state\n", site, person, site)
 	if err := srv.Serve(ln); err != http.ErrServerClosed {
 		return err
 	}
@@ -151,13 +152,20 @@ func build(o options) (http.Handler, error) {
 	}
 
 	mux := http.NewServeMux()
-	mux.HandleFunc("/dev/state", func(w http.ResponseWriter, r *http.Request) {
-		if err := setState(r.Context(), r.URL.Query().Get("to")); err != nil {
+	// A change is a POST that a page on another site cannot send.
+	mux.HandleFunc("GET /dev/state", func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "text/html; charset=utf-8")
+		_, _ = fmt.Fprint(w, `<!doctype html><title>dev state</title><form method="post" action="/dev/state">`+
+			`<button name="to" value="not-linked">not linked</button> <button name="to" value="linked">linked</button> `+
+			`<button name="to" value="expired">expired</button></form>`)
+	})
+	mux.Handle("POST /dev/state", http.NewCrossOriginProtection().Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if err := setState(r.Context(), r.PostFormValue("to")); err != nil {
 			http.Error(w, err.Error(), http.StatusBadRequest)
 			return
 		}
 		http.Redirect(w, r, "/", http.StatusSeeOther)
-	})
+	})))
 	mux.Handle("/", pretend.Front(web, person))
 	return mux, nil
 }
