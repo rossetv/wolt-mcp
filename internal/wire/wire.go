@@ -67,7 +67,7 @@ func New(cfg config.Config, o Options) (*App, error) {
 		for i, id := range bad {
 			short[i] = accounts.ShortID(id)
 		}
-		log.Error("account records cannot be opened: the key is not the one they were made with, or the files are damaged; each person starts again when they next open the site",
+		log.Error("account records cannot be opened with this key (it is not the one they were made with, or the files are damaged); they are left out of the account cap and are deleted once idle for the purge age, or you can delete them by hand",
 			"count", len(bad), "accounts", short)
 	}
 	sessions := accounts.NewSessions(store, client, accounts.Config{IdleAfter: cfg.IdleAfter, PurgeAfter: cfg.PurgeAfter, Log: log})

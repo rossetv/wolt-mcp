@@ -72,7 +72,8 @@ may use it: the server keeps no list of users.
    where `chown` is not possible, use `chmod 0444`, which lets every user on the host read it. Keep the key
    out of backups of the data folder, and do not lose it: without it, every person must link again. If the
    key is not the one the accounts were made with, the log says how many records cannot be opened; each
-   person starts again on their next visit.
+   person starts again on their next visit. Those old files are left out of the account cap and are deleted
+   once they have sat idle for the purge age; you can also delete them by hand.
 3. Fill in the settings:
    ```
    cp deploy/.env.example deploy/.env

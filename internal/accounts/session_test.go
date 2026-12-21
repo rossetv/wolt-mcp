@@ -7,6 +7,7 @@ import (
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
+	"os"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -619,5 +620,25 @@ func TestALinkDuringARefreshIsNotOverwrittenByIt(t *testing.T) {
 	}
 	if r := e.state(t); r.State != Linked || r.Session == nil || r.Session.Access == refreshed {
 		t.Fatalf("the refresh overwrote the new link: %+v", r.Session)
+	}
+}
+
+func TestSweepDeletesOldUnreadableRecordFiles(t *testing.T) {
+	e := newEnv(t).linked(t)
+	b, err := os.ReadFile(e.store.path(e.id))
+	if err != nil {
+		t.Fatal(err)
+	}
+	lost := e.store.path("lostlostlost0001")
+	if err := os.WriteFile(lost, b, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	e.clk.Advance(100 * 24 * time.Hour)
+	if err := os.Chtimes(lost, noon, noon); err != nil {
+		t.Fatal(err)
+	}
+	e.sess.Sweep(context.Background())
+	if _, err := os.Stat(lost); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("the old unreadable file survived a sweep: %v", err)
 	}
 }
