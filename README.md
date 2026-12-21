@@ -70,7 +70,9 @@ may use it: the server keeps no list of users.
    ```
    The container runs as user 65532 and Compose outside Swarm keeps the host file's owner and mode. Only
    where `chown` is not possible, use `chmod 0444`, which lets every user on the host read it. Keep the key
-   out of backups of the data folder, and do not lose it: without it, every person must link again.
+   out of backups of the data folder, and do not lose it: without it, every person must link again. If the
+   key is not the one the accounts were made with, the log says how many records cannot be opened; each
+   person starts again on their next visit.
 3. Fill in the settings:
    ```
    cp deploy/.env.example deploy/.env
@@ -98,7 +100,7 @@ the server exits.
 | `IDLE_DAYS` | `30` | an account unused this long stops being kept alive |
 | `PURGE_DAYS` | `90` | and is deleted after this many days (more than `IDLE_DAYS`) |
 | `DATA_DIR` | `/data` | where the encrypted accounts live |
-| `KEY_FILE` | `/run/secrets/wolt_mcp_key` | the key file |
+| `KEY_FILE` | `/run/secrets/wolt_mcp_key` | the key file; must be outside `DATA_DIR` |
 | `LISTEN` | `:8080` | site and `/mcp` |
 | `HEALTH_LISTEN` | `127.0.0.1:8081` | health check; answers with counts only |
 | `ORDERING` | `off` | `on` makes the ordering tools available |
@@ -117,8 +119,9 @@ claude mcp add wolt -- /full/path/to/bin/wolt-mcp stdio
 ```
 
 For Claude Desktop, add the same command to `claude_desktop_config.json` under `mcpServers`. Data and the
-key (created by `link`) live in `wolt-mcp` under your user config folder; `WOLT_MCP_DATA_DIR` and
-`WOLT_MCP_KEY_FILE` move them. Pick the delivery address and card with `bin/wolt-mcp set address`,
+key (created by `link`) live in two folders under your user config folder: `wolt-mcp` and, beside it,
+`wolt-mcp-key`, so a copy of the data never carries the key. `WOLT_MCP_DATA_DIR` and `WOLT_MCP_KEY_FILE` move
+them; the key file is refused inside the data folder. Pick the delivery address and card with `bin/wolt-mcp set address`,
 `set card` and `set limit`. Ordering tools exist only if you start it with `WOLT_MCP_ORDERING=on`, which is
 your opt-in; the limit is still required. Windows is not supported.
 
@@ -170,7 +173,8 @@ collector works harder before the container limit is reached.
 - Pictures are shrunk one at a time for the whole server, from sources of at most 4 megapixels and 2 MB.
 - Wolt answers are read up to 8 MB, and connections to Wolt and its image servers keep at most 2 idle each.
 
-An idle container of the built image used about 6 MB and 0% CPU (`docker stats`, 7 processes). Figures for a shopping session are not published yet.
+Measured with `docker stats` on the dev build in the same limits: the image is 23.9 MB on disk; idle, the
+container uses about 10 MiB and 0% CPU; a scripted shopping session peaked at about 13.5 MiB and 2.6% CPU.
 
 ## Work on it
 
