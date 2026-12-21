@@ -2,67 +2,43 @@ package mcp
 
 import (
 	"context"
-	"errors"
 
+	"github.com/rossetv/wolt-mcp/internal/accounts"
+	"github.com/rossetv/wolt-mcp/internal/shop"
 	"github.com/rossetv/wolt-mcp/internal/wolt"
 )
 
-// ErrNotLinked is what Accounts gives for a person with no record, a record that is not linked, a sign-in
-// that expired, or a person the server has no room for. The four are told apart to nobody.
-var ErrNotLinked = errors.New("mcp: the person has no usable Wolt link")
-
-// Settings are one person's saved choices.
-type Settings struct {
-	AddressID   string
-	AddressName string
-	CardID      string
-	CardLabel   string
-	Ordering    bool
-	Limit       *wolt.Money
-}
-
-// Accounts is what the tools need of the account store. It never creates a record.
+// Accounts is what the tools need of the account store. It never creates a record. *accounts.Sessions gives
+// all of it but Settings and SetLimit, which main answers from the accounts.Store.
+//
+// Every method gives accounts.ErrNotLinked or accounts.ErrExpired when the person has no usable link.
 type Accounts interface {
-	// WithSession runs fn with a working Wolt access token for the account, refreshing it when needed.
-	// It gives ErrNotLinked when there is none.
+	// WithSession runs fn with a working Wolt access token, refreshing it when needed and once more if
+	// Wolt refuses it.
 	WithSession(ctx context.Context, id string, fn func(ctx context.Context, token string) error) error
-	// Settings gives the account's choices, or ErrNotLinked when there is no record.
-	Settings(ctx context.Context, id string) (Settings, error)
+	// FreshToken is for a call that must be sent only once, so it is never retried.
+	FreshToken(ctx context.Context, id string) (string, error)
+	// Settings gives the account's saved choices.
+	Settings(ctx context.Context, id string) (accounts.Settings, error)
 	// SetLimit saves the account's per-order spending limit.
 	SetLimit(ctx context.Context, id string, limit wolt.Money) error
+	Addresses(ctx context.Context, id string) (accounts.AddressChoices, error)
+	ChooseAddress(ctx context.Context, id, addressID string) error
+	Cards(ctx context.Context, id string) (accounts.CardChoices, error)
+	ChooseCard(ctx context.Context, id, cardID string) error
 }
 
-// Line is one basket line as the person sees it.
-type Line struct {
-	ItemID string
-	Name   string
-	Count  int
-	Price  wolt.Money
-}
-
-// Bill is a basket priced by Wolt: lines, each fee, and the total.
-type Bill struct {
-	StoreID string
-	Lines   []Line
-	Fees    []Line
-	Total   wolt.Money
-}
-
-// Change sets how many of an item the basket holds; zero removes it.
-type Change struct {
-	ItemID string
-	Count  int
-}
-
-// Shop prices and changes baskets.
+// Shop changes and prices baskets; main wires shop.Update and shop.Quote over the shared Wolt client.
 type Shop interface {
-	Bill(ctx context.Context, id, token, storeID string) (Bill, error)
-	Update(ctx context.Context, id, token, storeID string, changes []Change) (Bill, error)
+	// Update applies the requested lines to the person's basket at the venue.
+	Update(ctx context.Context, tok, account string, v shop.Venue, req []shop.Line) (wolt.Basket, []shop.Outcome, error)
+	// Quote prices a basket for delivery to addr.
+	Quote(ctx context.Context, tok string, b wolt.Basket, addr wolt.Address) (shop.Bill, error)
 }
 
 // Prepared is what a person must agree to before an order is placed.
 type Prepared struct {
-	Bill            Bill
+	Bill            shop.Bill
 	Code            string
 	CardLabel       string
 	AddressName     string
@@ -78,10 +54,10 @@ type Placed struct {
 	Tracking string
 }
 
-// Orders prepares and places orders. It is used only when ordering is on.
+// Orders prepares and places orders. It is used only when ordering is on, and it fetches its own tokens.
 type Orders interface {
-	Prepare(ctx context.Context, id, token, storeID string) (Prepared, error)
-	Place(ctx context.Context, id, token, code, storeID string, total wolt.Money) (Placed, error)
+	Prepare(ctx context.Context, id string, v shop.Venue) (Prepared, error)
+	Place(ctx context.Context, id, code, storeID string, total wolt.Money) (Placed, error)
 }
 
 // AccountIDs derives an account id from an email, the way the account store does (vault.Vault does).

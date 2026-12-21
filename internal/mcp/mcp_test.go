@@ -15,6 +15,7 @@ import (
 	sdk "github.com/modelcontextprotocol/go-sdk/mcp"
 
 	"github.com/rossetv/wolt-mcp/internal/access"
+	"github.com/rossetv/wolt-mcp/internal/accounts"
 	"github.com/rossetv/wolt-mcp/internal/devaccess"
 	"github.com/rossetv/wolt-mcp/internal/vault"
 	"github.com/rossetv/wolt-mcp/internal/wolt"
@@ -52,8 +53,19 @@ func (a *accountsFake) WithSession(ctx context.Context, id string, fn func(conte
 	}
 	return fn(ctx, "token")
 }
-func (a *accountsFake) Settings(context.Context, string) (Settings, error) { return Settings{}, a.err }
+func (a *accountsFake) FreshToken(context.Context, string) (string, error) { return "token", a.err }
+func (a *accountsFake) Settings(context.Context, string) (accounts.Settings, error) {
+	return accounts.Settings{}, a.err
+}
 func (a *accountsFake) SetLimit(context.Context, string, wolt.Money) error { return a.err }
+func (a *accountsFake) Addresses(context.Context, string) (accounts.AddressChoices, error) {
+	return accounts.AddressChoices{}, a.err
+}
+func (a *accountsFake) ChooseAddress(context.Context, string, string) error { return a.err }
+func (a *accountsFake) Cards(context.Context, string) (accounts.CardChoices, error) {
+	return accounts.CardChoices{}, a.err
+}
+func (a *accountsFake) ChooseCard(context.Context, string, string) error { return a.err }
 
 func stubTools(r *registry) {
 	readTool(r, "whoami", "test", func(ctx context.Context, c *Call, _ struct{}) (any, string, error) {
@@ -133,7 +145,7 @@ func TestEachPersonRunsAsTheirOwnAccountAndCaseDoesNotMatter(t *testing.T) {
 func TestEveryReasonForNoLinkGetsTheSameAnswerNamingTheSite(t *testing.T) {
 	t.Parallel()
 	var answers []string
-	for _, err := range []error{ErrNotLinked, wolt.ErrSignedOut} {
+	for _, err := range []error{accounts.ErrNotLinked, accounts.ErrExpired, accounts.ErrNotFound, wolt.ErrSignedOut} {
 		h := handler(newDeps(t, &accountsFake{err: err}), []func(*registry){stubTools})
 		code, body := call(t, h, proof(t, "ann@example.test", access.MCP), callWhoami)
 		if code != http.StatusOK || !strings.Contains(body, `"isError":true`) || !strings.Contains(body, site) {

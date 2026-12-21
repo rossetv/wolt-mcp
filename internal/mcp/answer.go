@@ -6,6 +6,7 @@ import (
 	"strings"
 	"unicode"
 
+	"github.com/rossetv/wolt-mcp/internal/accounts"
 	"github.com/rossetv/wolt-mcp/internal/wolt"
 )
 
@@ -90,7 +91,8 @@ func problemText(err error, site string) string {
 	switch {
 	case errors.As(err, &ref):
 		return ref.msg
-	case errors.Is(err, ErrNotLinked), errors.Is(err, wolt.ErrSignedOut):
+	case errors.Is(err, accounts.ErrNotLinked), errors.Is(err, accounts.ErrExpired), errors.Is(err, accounts.ErrNotFound),
+		errors.Is(err, accounts.ErrTooManyAccounts), errors.Is(err, wolt.ErrSignedOut):
 		return linkAnswer(site)
 	case errors.As(err, &tr), errors.Is(err, wolt.ErrUnauthorized):
 		return "Wolt did not answer properly just now. Try again in a minute."

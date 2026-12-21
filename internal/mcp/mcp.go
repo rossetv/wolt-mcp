@@ -16,6 +16,7 @@ import (
 
 	"github.com/rossetv/wolt-mcp/internal/access"
 	"github.com/rossetv/wolt-mcp/internal/accounts"
+	"github.com/rossetv/wolt-mcp/internal/wolt"
 )
 
 const (
@@ -30,6 +31,7 @@ var errTimeout = errors.New("mcp: the call took too long")
 // Deps is what the server needs; main wires the real ones.
 type Deps struct {
 	Accounts Accounts
+	Wolt     *wolt.Client // search, baskets and history
 	Shop     Shop
 	Orders   Orders // used only when Ordering is on
 	IDs      AccountIDs
@@ -118,7 +120,7 @@ func (c *Call) Session(ctx context.Context, fn func(ctx context.Context, token s
 }
 
 // Settings gives the caller's saved choices.
-func (c *Call) Settings(ctx context.Context) (Settings, error) {
+func (c *Call) Settings(ctx context.Context) (accounts.Settings, error) {
 	return c.d.Accounts.Settings(ctx, c.ID)
 }
 
