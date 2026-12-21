@@ -22,8 +22,8 @@ var (
 )
 
 const (
-	// nearExpiry is how long before it ends an access token counts as spent.
-	nearExpiry = 2 * time.Minute
+	// maxNearExpiry caps how long before it ends an access token counts as spent.
+	maxNearExpiry = 2 * time.Minute
 	// keepAliveEvery is how often a linked, active session is refreshed on its own.
 	keepAliveEvery = 24 * time.Hour
 	// sweepEvery is how often Run looks for work.
@@ -126,7 +126,16 @@ func stateError(rec Record) error {
 }
 
 func (s *Sessions) usable(ses *Session, stale string) bool {
-	return ses.Access != "" && ses.Access != stale && s.cfg.Now().Add(nearExpiry).Before(ses.ExpiresAt)
+	return ses.Access != "" && ses.Access != stale && s.cfg.Now().Add(nearExpiry(ses)).Before(ses.ExpiresAt)
+}
+
+// nearExpiry is how long before its end a token counts as spent: never more than a quarter of its
+// life, so a short-lived fresh token is not refreshed on every call.
+func nearExpiry(ses *Session) time.Duration {
+	if life := ses.ExpiresAt.Sub(ses.RefreshedAt); life > 0 {
+		return min(maxNearExpiry, life/4)
+	}
+	return maxNearExpiry
 }
 
 // refreshOnce runs one refresh for the account, however many callers ask at once. The work is cut
@@ -172,9 +181,12 @@ func (s *Sessions) refresh(ctx context.Context, id, stale string, force bool) (s
 		case err == nil:
 			return s.persist(id, used, t)
 		case errors.Is(err, wolt.ErrSignedOut):
-			changed, err := s.expire(id, used)
+			changed, notLinked, err := s.expire(id, used)
 			if err != nil {
 				return "", err
+			}
+			if notLinked {
+				return "", ErrNotLinked
 			}
 			if !changed {
 				s.log(id).Warn("wolt session refused; marked expired")
@@ -213,11 +225,16 @@ func (s *Sessions) persist(id, used string, t wolt.Tokens) (string, error) {
 
 var errNoChange = errors.New("no change")
 
-// expire marks the account expired unless its stored refresh token is no longer the one Wolt refused.
-// changed is true when the token had been replaced meanwhile.
-func (s *Sessions) expire(id, refused string) (changed bool, err error) {
+// expire marks a linked account expired unless its stored refresh token is no longer the one Wolt
+// refused. changed is true when the token had been replaced meanwhile; notLinked when the person
+// unlinked meanwhile, which leaves the record as it is.
+func (s *Sessions) expire(id, refused string) (changed, notLinked bool, err error) {
 	err = s.store.Update(id, func(r *Record) error {
-		if r.Session != nil && r.Session.Refresh != refused {
+		if r.State != Linked || r.Session == nil {
+			notLinked = true
+			return errNoChange
+		}
+		if r.Session.Refresh != refused {
 			changed = true
 			return errNoChange
 		}
@@ -228,7 +245,7 @@ func (s *Sessions) expire(id, refused string) (changed bool, err error) {
 	if errors.Is(err, errNoChange) {
 		err = nil
 	}
-	return changed, err
+	return changed, notLinked, err
 }
 
 // LinkWithSignInLink links the account from a pasted sign-in link. The link is only parsed, never opened.
@@ -260,14 +277,22 @@ func (s *Sessions) link(ctx context.Context, id string, exchange func() (wolt.To
 	if err != nil {
 		return fmt.Errorf("accounts: could not sign in at Wolt: %w", err)
 	}
+	// The one-time link or cookie is spent, and a cookie exchange rotates the token, so the new
+	// session is kept unless Wolt plainly refuses it.
 	if _, err := s.wolt.DeliveryInfo(ctx, t.Access); err != nil {
-		return fmt.Errorf("accounts: the new session did not work at Wolt: %w", err)
+		if errors.Is(err, wolt.ErrUnauthorized) || errors.Is(err, wolt.ErrSignedOut) {
+			return fmt.Errorf("accounts: the new session did not work at Wolt: %w", err)
+		}
+		s.log(id).Warn("could not check the new wolt session; keeping it", "err", err)
 	}
 	now := s.cfg.Now()
 	err = s.store.Update(id, func(r *Record) error {
 		r.Session = &Session{Access: t.Access, Refresh: t.Refresh, ExpiresAt: t.ExpiresAt, RefreshedAt: now}
 		r.State = Linked
 		r.LastUsed = now
+		// It may be another Wolt account: its addresses and cards are not these.
+		r.Settings.AddressID, r.Settings.AddressName = "", ""
+		r.Settings.CardID, r.Settings.CardLabel = "", ""
 		return nil
 	})
 	if err == nil {
@@ -301,7 +326,7 @@ func (s *Sessions) Sweep(ctx context.Context) {
 	gone := map[string]bool{}
 	for _, id := range purge {
 		gone[id] = true
-		if err := s.store.Delete(id); err != nil {
+		if err := s.store.DeleteIfUnused(id, now, s.cfg.PurgeAfter); err != nil {
 			s.log(id).Warn("purging account failed", "err", err)
 			continue
 		}

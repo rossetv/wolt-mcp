@@ -258,6 +258,36 @@ func (s *Store) Delete(id string) error {
 	return nil
 }
 
+// DeleteIfUnused removes a record only if, under its lock, it still has not been used for purgeAfter.
+func (s *Store) DeleteIfUnused(id string, now time.Time, purgeAfter time.Duration) error {
+	if !validID(id) {
+		return ErrBadID
+	}
+	if _, err := os.Stat(s.path(id)); errors.Is(err, os.ErrNotExist) {
+		return nil
+	}
+	defer s.lockID(id)()
+	unlock, err := vault.Lock(s.path(id))
+	if err != nil {
+		return err
+	}
+	defer unlock()
+	rec, err := s.read(id)
+	if errors.Is(err, ErrNotFound) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	if now.Sub(rec.LastUsed) <= purgeAfter {
+		return nil
+	}
+	if err := os.Remove(s.path(id)); err != nil && !errors.Is(err, os.ErrNotExist) {
+		return err
+	}
+	return nil
+}
+
 // List returns the ids of all records.
 func (s *Store) List() ([]string, error) {
 	ents, err := os.ReadDir(s.dir)

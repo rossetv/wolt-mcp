@@ -357,3 +357,105 @@ func TestSweepLeavesExpiredAccountsAlone(t *testing.T) {
 		t.Fatal("an expired account must not be refreshed")
 	}
 }
+
+func TestShortLivedFreshTokenIsNotRefreshedEveryCall(t *testing.T) {
+	e := newEnv(t).linked(t)
+	// A token whose whole life is under the old two-minute margin.
+	if err := e.store.Update(e.id, func(r *Record) error {
+		r.Session.RefreshedAt = noon
+		r.Session.ExpiresAt = noon.Add(time.Minute)
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	before := e.tokenCalls()
+	for range 2 {
+		if _, err := e.sess.FreshToken(context.Background(), e.id); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if n := e.tokenCalls() - before; n != 0 {
+		t.Fatalf("%d refreshes of a token that had just been issued", n)
+	}
+	e.clk.Advance(50 * time.Second) // 10 s left, under a quarter of its life
+	if _, err := e.sess.FreshToken(context.Background(), e.id); err != nil {
+		t.Fatal(err)
+	}
+	if n := e.tokenCalls() - before; n != 1 {
+		t.Fatalf("%d refreshes near the end, want 1", n)
+	}
+}
+
+func TestRefusalAfterUnlinkDuringRefreshLeavesRecordNotLinked(t *testing.T) {
+	e := newEnv(t).linked(t)
+	e.clk.Advance(time.Hour)
+	e.dev.SignOut()
+	unlink := func() { _ = e.store.Unlink(e.id) }
+	e.beforeToken.Store(&unlink)
+	_, err := e.sess.FreshToken(context.Background(), e.id)
+	if !errors.Is(err, ErrNotLinked) {
+		t.Fatalf("err = %v, want ErrNotLinked", err)
+	}
+	if e.state(t).State != NotLinked {
+		t.Fatalf("state = %v, want not linked", e.state(t).State)
+	}
+}
+
+func TestLinkKeepsSessionWhenCheckFailsTransiently(t *testing.T) {
+	e := newEnv(t)
+	e.dev.FailNext("/v2/delivery/info", http.StatusBadGateway)
+	if err := e.sess.LinkWithCookie(context.Background(), e.id, devwolt.DevRefreshToken); err != nil {
+		t.Fatalf("err = %v", err)
+	}
+	if r := e.state(t); r.State != Linked || r.Session == nil {
+		t.Fatal("the exchanged session was dropped")
+	}
+}
+
+func TestLinkDropsSessionWhenWoltRefusesIt(t *testing.T) {
+	e := newEnv(t)
+	e.dev.FailNext("/v2/delivery/info", http.StatusUnauthorized)
+	if err := e.sess.LinkWithCookie(context.Background(), e.id, devwolt.DevRefreshToken); err == nil {
+		t.Fatal("a refused session was accepted")
+	}
+	if e.state(t).State != NotLinked {
+		t.Fatal("a refused session was stored")
+	}
+}
+
+func TestLinkClearsAddressAndCardChoices(t *testing.T) {
+	e := newEnv(t)
+	lim := &wolt.Money{Currency: "EUR", Amount: 5000}
+	_ = e.store.Update(e.id, func(r *Record) error {
+		r.Settings = Settings{AddressID: "a", AddressName: "Home", CardID: "c", CardLabel: "Visa", Ordering: true, Limit: lim}
+		return nil
+	})
+	e.linked(t)
+	s := e.state(t).Settings
+	if s.AddressID != "" || s.AddressName != "" || s.CardID != "" || s.CardLabel != "" {
+		t.Fatalf("old choices kept: %+v", s)
+	}
+	if !s.Ordering || s.Limit == nil {
+		t.Fatal("ordering and limit should stay")
+	}
+}
+
+func TestPurgeSkipsAccountUsedSinceItWasListed(t *testing.T) {
+	e := newEnv(t)
+	now := noon.Add(100 * 24 * time.Hour)
+	if err := e.store.DeleteIfUnused(e.id, now, 90*24*time.Hour); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := e.store.Get(e.id); !errors.Is(err, ErrNotFound) {
+		t.Fatal("an unused account was kept")
+	}
+	if err := e.store.Create(e.id, now.Add(-time.Hour)); err != nil {
+		t.Fatal(err)
+	}
+	if err := e.store.DeleteIfUnused(e.id, now, 90*24*time.Hour); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := e.store.Get(e.id); err != nil {
+		t.Fatal("a recently used account was deleted")
+	}
+}
