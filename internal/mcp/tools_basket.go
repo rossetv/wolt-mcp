@@ -1,0 +1,313 @@
+package mcp
+
+import (
+	"context"
+	"fmt"
+	"slices"
+	"strings"
+
+	"github.com/rossetv/wolt-mcp/internal/shop"
+	"github.com/rossetv/wolt-mcp/internal/wolt"
+)
+
+func registerBasket(r *registry) {
+	readTool(r, "view_baskets",
+		"Show the person's open Wolt baskets, or one store's: each line, Wolt's exact bill for delivery to the chosen address, "+
+			"Wolt's notes, how far the basket is from the store's minimum order, and a link that opens the store in the Wolt app. "+
+			"The person pays in the app.", viewBaskets)
+	writeTool(r, "clear_baskets",
+		"Empty and remove the person's Wolt basket at one or more stores, or all of them. "+
+			"Ask the person before using it.", true, clearBaskets)
+}
+
+// maxPriced bounds how many baskets one view_baskets call asks Wolt to price, so the call fits its time.
+var maxPriced = 5
+
+type viewIn struct {
+	Store string `json:"store,omitempty" jsonschema:"a store id from find_stores; leave out for every open basket"`
+}
+
+type lineView struct {
+	ID        string    `json:"id"`
+	Quantity  int       `json:"quantity"`
+	Grams     int       `json:"grams,omitempty"` // by-weight lines: what is bought
+	Price     Money     `json:"price"`
+	Available bool      `json:"available"`
+	Untrusted Untrusted `json:"untrusted"` // the item's name
+}
+
+type rowView struct {
+	Amount    Money     `json:"amount"`
+	Original  *Money    `json:"original_amount,omitempty"`
+	Untrusted Untrusted `json:"untrusted"` // Wolt's label
+}
+
+// basketView is one basket as Claude sees it; the bill parts are empty when Wolt gave no bill.
+type basketView struct {
+	StoreID   string      `json:"store_id"`
+	Slug      string      `json:"slug"`
+	Link      string      `json:"open_in_wolt"`
+	Lines     []lineView  `json:"lines"`
+	Subtotal  Money       `json:"items_subtotal"`
+	Priced    bool        `json:"priced"`
+	Bill      []rowView   `json:"bill,omitempty"`
+	Total     *Money      `json:"total,omitempty"`
+	Notes     []Untrusted `json:"notes,omitempty"` // Wolt's notes, such as a small order fee
+	Minimum   *Money      `json:"minimum_order,omitempty"`
+	Short     *Money      `json:"short_of_minimum,omitempty"` // zero when the minimum is met
+	Message   string      `json:"message,omitempty"`
+	Untrusted Untrusted   `json:"untrusted"` // the store's name
+}
+
+// renderBill shows a priced basket the way view_baskets does; lang is Wolt's language for the link.
+func renderBill(lang string, b shop.Bill) (basketView, error) {
+	bk := b.Basket
+	v := basketView{StoreID: bk.VenueID, Slug: bk.Slug, Priced: b.Priced, Lines: []lineView{},
+		Link:      storeLink(lang, wolt.Store{Country: bk.Country, City: bk.CitySlug, Slug: bk.Slug}),
+		Untrusted: Untrusted{Name: shortened(bk.Name)}}
+	var err error
+	for _, l := range bk.Items {
+		if wolt.CheckID(l.ID) != nil {
+			continue
+		}
+		lv := lineView{ID: l.ID, Quantity: l.Count, Available: l.Available, Untrusted: Untrusted{Name: shortened(l.Name)}}
+		if l.Weighted != nil {
+			lv.Grams = l.Weighted.PurchasedGrams
+		}
+		if lv.Price, err = money(wolt.Money{Amount: l.Price, Currency: bk.Currency}); err != nil {
+			return basketView{}, err
+		}
+		v.Lines = append(v.Lines, lv)
+	}
+	if v.Subtotal, err = money(b.Subtotal); err != nil {
+		return basketView{}, err
+	}
+	if b.MinKnown {
+		min, err := money(b.Minimum)
+		if err != nil {
+			return basketView{}, err
+		}
+		short, err := money(b.Short)
+		if err != nil {
+			return basketView{}, err
+		}
+		v.Minimum, v.Short = &min, &short
+	}
+	if !b.Priced {
+		v.Message = "Wolt did not give the fees for this basket; they are shown in the Wolt app."
+		return v, nil
+	}
+	for _, r := range b.Checkout.Rows {
+		rv := rowView{Untrusted: Untrusted{Text: shortened(r.Label)}}
+		if rv.Amount, err = money(r.Amount); err != nil {
+			return basketView{}, err
+		}
+		if r.Original != nil {
+			o, err := money(*r.Original)
+			if err != nil {
+				return basketView{}, err
+			}
+			rv.Original = &o
+		}
+		v.Bill = append(v.Bill, rv)
+	}
+	total, err := money(b.Checkout.Total)
+	if err != nil {
+		return basketView{}, err
+	}
+	v.Total = &total
+	for _, t := range b.Checkout.Toasts {
+		v.Notes = append(v.Notes, Untrusted{Text: shortened(t.Text)})
+	}
+	return v, nil
+}
+
+// plainBasket reports whether Wolt's store id and slug for a basket are of the shape other tools take.
+func plainBasket(b wolt.Basket) bool {
+	return wolt.CheckID(b.VenueID) == nil && wolt.CheckSlug(b.Slug) == nil
+}
+
+// matchesStore reports whether the basket is at the store a person named by id or slug.
+func matchesStore(b wolt.Basket, store string) bool {
+	return store != "" && (b.VenueID == store || strings.EqualFold(b.Slug, store))
+}
+
+// deliveryAddress is the chosen address, or the first saved one when none is chosen; ok is false with none.
+func deliveryAddress(ctx context.Context, c *Call) (addr wolt.Address, ok bool, err error) {
+	ch, err := c.Deps().Accounts.Addresses(ctx, c.ID)
+	if err != nil {
+		return wolt.Address{}, false, err
+	}
+	for _, a := range ch.Addresses {
+		if a.ID == ch.ChosenID {
+			return a, true, nil
+		}
+	}
+	if len(ch.Addresses) > 0 {
+		return ch.Addresses[0], true, nil
+	}
+	return wolt.Address{}, false, nil
+}
+
+type viewOut struct {
+	Baskets []basketView `json:"baskets"`
+}
+
+func viewBaskets(ctx context.Context, c *Call, in viewIn) (any, string, error) {
+	addr, haveAddr, err := deliveryAddress(ctx, c)
+	if err != nil {
+		return nil, "", err
+	}
+	d := c.Deps()
+	out := viewOut{Baskets: []basketView{}}
+	priced := 0
+	err = c.Session(ctx, func(ctx context.Context, tok string) error {
+		out.Baskets = out.Baskets[:0]
+		priced = 0
+		all, err := d.Wolt.Baskets(ctx, tok)
+		if err != nil {
+			return err
+		}
+		for _, b := range all {
+			if in.Store != "" && !matchesStore(b, in.Store) || !plainBasket(b) {
+				continue
+			}
+			var bill shop.Bill
+			capped := haveAddr && priced >= maxPriced
+			if haveAddr && priced < maxPriced {
+				priced++
+				if bill, err = d.Shop.Quote(ctx, tok, b, addr); err != nil {
+					return err
+				}
+			} else {
+				bill = shop.Bill{Basket: b, Subtotal: wolt.Money{Currency: b.Currency}}
+				for _, l := range b.Items {
+					bill.Subtotal.Amount += l.Price
+				}
+			}
+			v, err := renderBill(d.Language, bill)
+			if err != nil {
+				return err
+			}
+			if capped {
+				v.Message = "Not priced here, to keep the answer short; ask for this store alone to see its bill."
+			}
+			out.Baskets = append(out.Baskets, v)
+		}
+		return nil
+	})
+	if err != nil {
+		return nil, "", err
+	}
+	switch n := len(out.Baskets); {
+	case n == 0 && in.Store != "":
+		return out, "There is no open basket at that store.", nil
+	case n == 0:
+		return out, "There are no open baskets.", nil
+	default:
+		said := fmt.Sprintf("%d open basket(s). Wolt's own bill rows and notes are under each; the person pays in the Wolt app.", n)
+		if haveAddr && n > priced {
+			said += fmt.Sprintf(" Only %d were priced to keep the call short; ask for a store by itself to price another.", priced)
+		}
+		return out, said, nil
+	}
+}
+
+type clearIn struct {
+	Stores []string `json:"stores,omitempty" jsonschema:"store ids from find_stores whose baskets to remove; not with all"`
+	All    bool     `json:"all,omitempty" jsonschema:"remove every open basket"`
+}
+
+type clearedView struct {
+	StoreID   string    `json:"store_id"`
+	Untrusted Untrusted `json:"untrusted"` // the store's name
+}
+
+type clearOut struct {
+	Cleared  []clearedView `json:"cleared"`
+	NoBasket []string      `json:"no_basket_at,omitempty"` // named stores that had no open basket
+	Left     []Untrusted   `json:"left,omitempty"`         // names of stores whose basket appeared while clearing and was not cleared
+}
+
+func clearBaskets(ctx context.Context, c *Call, in clearIn) (any, string, error) {
+	if !in.All && len(in.Stores) == 0 {
+		return nil, "", refuse("Say which stores to clear, or set all to clear every basket.")
+	}
+	if in.All && len(in.Stores) > 0 {
+		return nil, "", refuse("Give either stores or all, not both.")
+	}
+	out := clearOut{Cleared: []clearedView{}}
+	err := c.Session(ctx, func(ctx context.Context, tok string) error {
+		out = clearOut{Cleared: []clearedView{}}
+		// The baskets are read twice: first to know which stores to lock, then under the locks,
+		// so one made in between is not missed.
+		all, err := c.Deps().Wolt.Baskets(ctx, tok)
+		if err != nil {
+			return err
+		}
+		var venues []string
+		for _, b := range all {
+			if in.All || slicesAny(in.Stores, b) {
+				venues = append(venues, b.VenueID)
+			}
+		}
+		// In a fixed order, so two clears of the same stores cannot wait on each other.
+		slices.Sort(venues)
+		venues = slices.Compact(venues)
+		for _, v := range venues {
+			defer shop.Lock(c.ID, v)()
+		}
+		if all, err = c.Deps().Wolt.Baskets(ctx, tok); err != nil {
+			return err
+		}
+		var ids []string
+		for _, b := range all {
+			if in.All || slicesAny(in.Stores, b) {
+				if !slices.Contains(venues, b.VenueID) {
+					// Made after the stores were locked: not cleared without its lock.
+					out.Left = append(out.Left, Untrusted{Name: shortened(b.Name)})
+					continue
+				}
+				ids = append(ids, b.ID)
+				out.Cleared = append(out.Cleared, clearedView{StoreID: b.VenueID, Untrusted: Untrusted{Name: shortened(b.Name)}})
+			}
+		}
+		if !in.All {
+			for _, s := range in.Stores {
+				if !anyBasketAt(all, s) {
+					out.NoBasket = append(out.NoBasket, shortened(s))
+				}
+			}
+		}
+		return c.Deps().Wolt.DeleteBaskets(ctx, tok, ids)
+	})
+	if err != nil {
+		return nil, "", err
+	}
+	note := ""
+	if n := len(out.Left); n > 0 {
+		note = fmt.Sprintf(" %d basket(s) appeared while clearing and were left; ask again to clear them.", n)
+	}
+	if len(out.Cleared) == 0 {
+		return out, "Nothing was cleared: there was no open basket there." + note, nil
+	}
+	return out, fmt.Sprintf("Cleared %d basket(s); the names are in the answer.", len(out.Cleared)) + note, nil
+}
+
+func slicesAny(stores []string, b wolt.Basket) bool {
+	for _, s := range stores {
+		if matchesStore(b, s) {
+			return true
+		}
+	}
+	return false
+}
+
+func anyBasketAt(all []wolt.Basket, store string) bool {
+	for _, b := range all {
+		if matchesStore(b, store) {
+			return true
+		}
+	}
+	return false
+}

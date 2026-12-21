@@ -1,0 +1,144 @@
+package mcp
+
+import (
+	"context"
+
+	"github.com/rossetv/wolt-mcp/internal/shop"
+)
+
+// maxUpdateLines bounds one request, so one call cannot become a flood of work at Wolt.
+const maxUpdateLines = 50
+
+// UpdateLine is one change: set Quantity, or for an item sold by weight, Grams. Quantity 0 removes the line.
+type UpdateLine struct {
+	ItemID   string `json:"item_id" jsonschema:"the item id from a search of this store"`
+	Quantity *int   `json:"quantity,omitempty" jsonschema:"how many to have in the basket; 0 removes the line"`
+	Grams    int    `json:"grams,omitempty" jsonschema:"for items sold by weight: the weight to have in the basket, in grams"`
+}
+
+// UpdateIn is the input of update_basket.
+type UpdateIn struct {
+	Store string       `json:"store" jsonschema:"the store's slug, exactly as find_stores gave it in its store field"`
+	Lines []UpdateLine `json:"lines" jsonschema:"the changes; lines not named stay as they are"`
+}
+
+type lineResult struct {
+	ItemID string `json:"item_id"`
+	Result string `json:"result"`
+}
+
+type updateOut struct {
+	Store   string       `json:"store"`
+	Results []lineResult `json:"results"`
+	Basket  basketView   `json:"basket"`
+}
+
+var resultWords = map[shop.Result]string{
+	shop.Added:        "added",
+	shop.Updated:      "updated",
+	shop.Removed:      "removed",
+	shop.Unavailable:  "unavailable",
+	shop.Capped:       "capped at the maximum",
+	shop.NotFound:     "not found",
+	shop.NeedsOptions: "needs options (add it in the Wolt app)",
+	shop.NeedsGrams:   "this item is sold by weight; give grams",
+	shop.Invalid:      "invalid amount",
+}
+
+func registerUpdate(r *registry) {
+	writeTool(r, "update_basket",
+		"Set lines in the person's basket at one store: give each item's quantity (0 removes it) or, for items sold by weight, grams. "+
+			"Lines not named stay; a quantity of 0 removes a line. Prices come only from Wolt. The answer says what happened to each line and shows the basket with Wolt's bill. "+
+			"It changes the basket only; the person reviews and pays in the Wolt app.",
+		true, updateBasket)
+}
+
+func updateBasket(ctx context.Context, c *Call, in UpdateIn) (any, string, error) {
+	if len(in.Lines) == 0 {
+		return nil, "", refuse("Say which items to change.")
+	}
+	if len(in.Lines) > maxUpdateLines {
+		return nil, "", refuse("That is too many lines at once; send at most %d.", maxUpdateLines)
+	}
+	d := c.Deps()
+	addr, ok, err := deliveryAddress(ctx, c)
+	if err != nil {
+		return nil, "", err
+	}
+	if !ok {
+		return nil, "", refuse("There is no delivery address on the Wolt account yet. Add one in the Wolt app.")
+	}
+
+	// A line that cannot be sent as it is stays out of the request and is reported as an invalid amount.
+	var req []shop.Line
+	asked := make([]shop.Outcome, len(in.Lines))
+	sent := make([]int, 0, len(in.Lines))
+	for i, l := range in.Lines {
+		asked[i] = shop.Outcome{ItemID: l.ItemID, Result: shop.Invalid}
+		if l.Quantity == nil && l.Grams == 0 || l.Quantity != nil && l.Grams != 0 {
+			continue
+		}
+		q := 0
+		if l.Quantity != nil {
+			q = *l.Quantity
+		}
+		req = append(req, shop.Line{ItemID: l.ItemID, Quantity: q, Grams: l.Grams})
+		sent = append(sent, i)
+	}
+
+	var bill shop.Bill
+	var outcomes []shop.Outcome
+	err = c.Session(ctx, func(ctx context.Context, tok string) error {
+		info, err := d.Wolt.VenueDynamic(ctx, tok, in.Store, addr.Lat, addr.Lon)
+		if err != nil {
+			return noSuchStore(err)
+		}
+		v := shop.Venue{ID: info.ID, Slug: in.Store, Currency: info.Currency}
+		basket, outs, err := d.Shop.Update(ctx, tok, c.ID, v, req)
+		if err != nil {
+			return err
+		}
+		// A retry meets the lines the first attempt already wrote, so it would call an added line updated.
+		for i := range outs {
+			if i < len(outcomes) && outcomes[i].Result.Changed() {
+				outs[i] = outcomes[i]
+			}
+		}
+		outcomes = outs
+		if basket.Currency == "" {
+			basket.Currency = info.Currency
+		}
+		// Quote fails only for a refused token or a stopped call; the session refreshes and sets the same lines again.
+		bill, err = d.Shop.Quote(ctx, tok, basket, addr)
+		return err
+	})
+	if err != nil {
+		return nil, "", err
+	}
+	for i, o := range outcomes {
+		if i < len(sent) {
+			asked[sent[i]] = o
+		}
+	}
+	return updateAnswer(d.Language, in.Store, asked, bill)
+}
+
+func updateAnswer(lang, store string, asked []shop.Outcome, b shop.Bill) (any, string, error) {
+	view, err := renderBill(lang, b)
+	if err != nil {
+		return nil, "", err
+	}
+	out := updateOut{Store: store, Results: make([]lineResult, len(asked)), Basket: view}
+	said := "Basket at " + store + "."
+	for i, o := range asked {
+		w := resultWords[o.Result]
+		out.Results[i] = lineResult{ItemID: o.ItemID, Result: w}
+		said += " " + shortened(o.ItemID) + ": " + w + "."
+	}
+	if view.Total != nil {
+		said += " Total " + view.Total.String() + "."
+	} else {
+		said += " Wolt would not give the fees just now; the Wolt app shows them."
+	}
+	return out, said, nil
+}

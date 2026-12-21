@@ -1,0 +1,64 @@
+package mcp
+
+import (
+	"strings"
+	"testing"
+
+	"github.com/rossetv/wolt-mcp/internal/accounts"
+	"github.com/rossetv/wolt-mcp/internal/wolt"
+)
+
+func TestAmountsKeepTheirCurrencysDecimals(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		in   wolt.Money
+		want string
+	}{
+		{wolt.Money{Amount: 1250, Currency: "EUR"}, "EUR 12.50"},
+		{wolt.Money{Amount: 5, Currency: "EUR"}, "EUR 0.05"},
+		{wolt.Money{Amount: -5, Currency: "SEK"}, "SEK -0.05"},
+		{wolt.Money{Amount: 1250, Currency: "ISK"}, "ISK 1250"},
+	} {
+		m, err := money(tc.in)
+		if err != nil || m.String() != tc.want {
+			t.Errorf("%+v gave %v, %v; want %s", tc.in, m, err, tc.want)
+		}
+	}
+	if _, err := money(wolt.Money{Amount: 1, Currency: "XXX"}); err == nil {
+		t.Error("an unknown currency was formatted")
+	}
+}
+
+func TestStoreTextIsCutAndLosesControlCharacters(t *testing.T) {
+	t.Parallel()
+	got := shortened("a\nb\x00" + strings.Repeat("é", 400))
+	if strings.ContainsAny(got, "\n\x00") || len([]rune(got)) > maxText+1 {
+		t.Errorf("not cleaned: %d runes, %q", len([]rune(got)), got[:10])
+	}
+}
+
+func TestAStoreWithOddPartsStillGetsALinkThatStaysOnWolt(t *testing.T) {
+	t.Parallel()
+	ok := wolt.Store{Slug: "corner-shop", Country: "IRL", City: "dublin"}
+	if got := storeLink("en", ok); !strings.HasPrefix(got, "https://wolt.com/en/") || !strings.HasSuffix(got, "/venue/corner-shop") {
+		t.Errorf("link %q", got)
+	}
+	bad := wolt.Store{Slug: "x/../evil?", Country: "IRL", City: "dublin"}
+	if got := storeLink("en", bad); got != "https://wolt.com/en/discovery" {
+		t.Errorf("odd store gave %q", got)
+	}
+}
+
+func TestSignedOutAnswersSayWhetherTheLinkIsMissingOrExpired(t *testing.T) {
+	t.Parallel()
+	const site = "https://wolt.example.test"
+	for err, want := range map[error]string{
+		accounts.ErrNotLinked: "Link your Wolt account at",
+		accounts.ErrExpired:   "sign-in has expired",
+		wolt.ErrSignedOut:     "not linked, or its sign-in expired",
+	} {
+		if got := problemText(err, site); !strings.Contains(got, want) || !strings.Contains(got, site) {
+			t.Errorf("%v: %q", err, got)
+		}
+	}
+}

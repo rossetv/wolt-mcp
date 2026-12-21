@@ -1,0 +1,198 @@
+// Package wolt is the client for Wolt's web API. It can only call the few addresses in the
+// allowlist, and one Client serves every account: each call brings the account's access token.
+package wolt
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"errors"
+	"io"
+	"net/http"
+	"net/url"
+	"strings"
+	"time"
+	"unicode"
+)
+
+const (
+	timeout     = 30 * time.Second
+	answerLimit = 8 << 20
+	// errorBodyLimit caps the part of a refused answer kept on the error.
+	errorBodyLimit = 4 << 10
+	maxWords       = 300
+)
+
+var errBadBase = errors.New("not a usable base address")
+
+// Client calls Wolt. It holds no state of any person.
+type Client struct {
+	bases    map[Host]string
+	ordering bool
+	lang     string
+	now      func() time.Time
+	limiter  *Limiter
+	http     *http.Client
+	err      error
+}
+
+// Option changes what only a test or the ordering build needs.
+type Option func(*Client)
+
+// WithBaseURL replaces the address of one host.
+func WithBaseURL(h Host, u string) Option { return func(c *Client) { c.bases[h] = u } }
+
+// WithClock replaces the clock.
+func WithClock(now func() time.Time) Option { return func(c *Client) { c.now = now } }
+
+// WithLanguage sets the Accept-Language the answers come in.
+func WithLanguage(lang string) Option { return func(c *Client) { c.lang = lang } }
+
+// WithLimiter replaces the shared rate limiter.
+func WithLimiter(l *Limiter) Option { return func(c *Client) { c.limiter = l } }
+
+// WithOrdering adds the calls that place an order to what the client may send.
+func WithOrdering() Option { return func(c *Client) { c.ordering = true } }
+
+// New makes a client. A base address that is not a URL makes every call fail.
+func New(opts ...Option) *Client {
+	c := &Client{bases: map[Host]string{}, lang: "en", now: time.Now}
+	for h, b := range defaultBases {
+		c.bases[h] = b
+	}
+	for _, o := range opts {
+		o(c)
+	}
+	if c.limiter == nil {
+		c.limiter = NewLimiter(5, 5, c.now)
+	}
+	at, err := newAllowTransport(&http.Transport{
+		Proxy:                 http.ProxyFromEnvironment,
+		MaxIdleConns:          2,
+		MaxIdleConnsPerHost:   2,
+		IdleConnTimeout:       90 * time.Second,
+		TLSHandshakeTimeout:   10 * time.Second,
+		ResponseHeaderTimeout: 20 * time.Second,
+	}, c.bases, c.ordering)
+	c.err = err
+	c.http = &http.Client{
+		Timeout:   timeout,
+		Transport: at,
+		// An answer that points elsewhere is never followed.
+		CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
+	}
+	return c
+}
+
+// Request is one call to Wolt.
+type Request struct {
+	Method string
+	Host   Host
+	Path   string
+	Query  url.Values
+	Body   any    // marshalled as JSON when not nil
+	Token  string // the account's access token; empty for calls that need none
+}
+
+// Do makes the call and decodes the JSON answer into out (when not nil). The errors it gives hold no
+// URL, token or body.
+func (c *Client) Do(ctx context.Context, r Request, out any) error {
+	if c.err != nil {
+		return c.err
+	}
+	var payload io.Reader
+	if r.Body != nil {
+		b, err := json.Marshal(r.Body)
+		if err != nil {
+			return errors.New("wolt: the request could not be written")
+		}
+		payload = bytes.NewReader(b)
+	}
+	u, err := url.Parse(c.bases[r.Host])
+	if err != nil {
+		return errBadBase
+	}
+	u.Path = r.Path
+	u.RawQuery = r.Query.Encode()
+	req, err := http.NewRequestWithContext(ctx, r.Method, u.String(), payload)
+	if err != nil {
+		return errors.New("wolt: the request could not be made")
+	}
+	req.Header.Set("Accept", "application/json")
+	req.Header.Set("Accept-Language", c.lang)
+	if r.Body != nil {
+		req.Header.Set("Content-Type", "application/json")
+	}
+	if r.Token != "" {
+		req.Header.Set("Authorization", "Bearer "+r.Token)
+	}
+	if err := c.limiter.Wait(ctx); err != nil {
+		return err
+	}
+	resp, err := c.http.Do(req)
+	if err != nil {
+		if ctx.Err() != nil {
+			return ctx.Err()
+		}
+		return cleanTransport(err)
+	}
+	defer func() { _ = resp.Body.Close() }()
+	raw, err := io.ReadAll(io.LimitReader(resp.Body, answerLimit+1))
+	if err != nil {
+		return &TransientError{Reason: "the answer could not be read"}
+	}
+	if resp.StatusCode/100 != 2 {
+		err := statusError(resp.StatusCode)
+		var se *StatusError
+		if errors.As(err, &se) {
+			se.Body = raw[:min(len(raw), errorBodyLimit)]
+		}
+		return err
+	}
+	if len(raw) > answerLimit {
+		return &TransientError{Reason: "the answer is too large"}
+	}
+	if out == nil {
+		return nil
+	}
+	if err := json.Unmarshal(raw, out); err != nil {
+		// A garbled or truncated body (usually an HTML page from the firewall)
+		// may pass on a retry; a well-formed answer of the wrong shape will not.
+		var syn *json.SyntaxError
+		if errors.As(err, &syn) {
+			return &TransientError{Reason: "the answer is not JSON"}
+		}
+		return errors.New("the answer has an unexpected shape")
+	}
+	return nil
+}
+
+// Words is the human message Wolt gave in a refused answer, cleaned and shortened, or "".
+func (e *StatusError) Words() string {
+	var m map[string]json.RawMessage
+	if json.Unmarshal(e.Body, &m) != nil {
+		return ""
+	}
+	for _, k := range []string{"msg", "message", "title", "description", "reason", "error"} {
+		var s string
+		if json.Unmarshal(m[k], &s) == nil {
+			if s = cleanWords(s); s != "" {
+				return s
+			}
+		}
+	}
+	return ""
+}
+
+func cleanWords(s string) string {
+	s = strings.TrimSpace(strings.Map(func(r rune) rune {
+		if unicode.IsControl(r) {
+			return ' '
+		}
+		return r
+	}, s))
+	if r := []rune(s); len(r) > maxWords {
+		return string(r[:maxWords]) + "…"
+	}
+	return s
+}

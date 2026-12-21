@@ -1,0 +1,320 @@
+package mcp
+
+import (
+	"context"
+	"encoding/json"
+	"strings"
+	"testing"
+
+	sdk "github.com/modelcontextprotocol/go-sdk/mcp"
+
+	"github.com/rossetv/wolt-mcp/internal/accounts"
+	"github.com/rossetv/wolt-mcp/internal/order"
+	"github.com/rossetv/wolt-mcp/internal/shop"
+	"github.com/rossetv/wolt-mcp/internal/wolt"
+)
+
+type ordersFake struct {
+	res     order.Result
+	err     error
+	asked   wolt.Money
+	calls   int
+	ordered *bool
+	checked bool
+}
+
+func (o *ordersFake) Prepare(context.Context, string, shop.Venue) (order.Quote, error) {
+	return order.Quote{}, o.err
+}
+
+func (o *ordersFake) Resolve(ctx context.Context, _, _ string, ordered bool, _ string) (order.Result, error) {
+	o.calls++
+	o.checked = order.PersonChecked(ctx)
+	o.ordered = &ordered
+	return o.res, o.err
+}
+
+func (o *ordersFake) Place(_ context.Context, _, _, _ string, total wolt.Money) (order.Result, error) {
+	o.calls++
+	o.asked = total
+	return o.res, o.err
+}
+
+type limitAccounts struct {
+	accountsFake
+	set      *wolt.Money
+	limit    *wolt.Money
+	ordering bool
+}
+
+func (a *limitAccounts) Settings(context.Context, string) (accounts.Settings, error) {
+	return accounts.Settings{Limit: a.limit, Ordering: a.ordering}, nil
+}
+
+func (a *limitAccounts) SetLimit(_ context.Context, _ string, m wolt.Money) error {
+	a.set = &m
+	return nil
+}
+
+func TestTheOrderToolsWarnAboutRealMoney(t *testing.T) {
+	t.Parallel()
+	srv := newServer(newDeps(t, &accountsFake{}), sdk.NewSchemaCache(), []func(*registry){registerOrder})
+	ct, st := sdk.NewInMemoryTransports()
+	if _, err := srv.Connect(t.Context(), st, nil); err != nil {
+		t.Fatal(err)
+	}
+	cs, err := sdk.NewClient(&sdk.Implementation{Name: "t", Version: "1"}, nil).Connect(t.Context(), ct, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	list, err := cs.ListTools(t.Context(), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, tool := range list.Tools {
+		if b, _ := json.Marshal(tool); strings.Contains(string(b), "search_stores") {
+			t.Errorf("%s refers to a tool that does not exist: %s", tool.Name, b)
+		}
+		switch tool.Name {
+		case "prepare_order":
+			if !strings.Contains(tool.Description, "REAL MONEY") || !strings.Contains(tool.Description, "agreement") {
+				t.Errorf("prepare_order: %s", tool.Description)
+			}
+		case "place_order":
+			d := tool.Description
+			if !strings.Contains(d, "REAL MONEY") || !strings.Contains(d, "NEVER retry") || !strings.Contains(d, "order_history") {
+				t.Errorf("place_order: %s", d)
+			}
+			if tool.Annotations.DestructiveHint == nil || !*tool.Annotations.DestructiveHint {
+				t.Error("place_order is not marked destructive")
+			}
+		case "resolve_order":
+			d := tool.Description
+			if !strings.Contains(d, "NEVER orders or pays") || !strings.Contains(d, "evidence") || !strings.Contains(d, "second real order") ||
+				!strings.Contains(d, "NOT proof that nothing was ordered") || !strings.Contains(d, "10 minutes") {
+				t.Errorf("resolve_order: %s", d)
+			}
+		case "set_order_limit":
+			if !strings.Contains(tool.Description, "how much Claude can spend") {
+				t.Errorf("set_order_limit: %s", tool.Description)
+			}
+		}
+	}
+	if len(list.Tools) != 4 {
+		t.Errorf("%d tools", len(list.Tools))
+	}
+}
+
+func TestPlaceOrderAnswersByWhatHappened(t *testing.T) {
+	t.Parallel()
+	for name, tc := range map[string]struct {
+		res  order.Result
+		want []string
+	}{
+		"placed": {order.Result{Status: order.StatusPlaced, OrderID: "a1f0c2d3e4b5968778695a4b", Charged: wolt.Money{Amount: 1250, Currency: "EUR"}, Tracking: "https://wolt.example.test/t"},
+			[]string{"a1f0c2d3e4b5968778695a4b", "EUR 12.50", "refunds happen in the Wolt app"}},
+		"needs app": {order.Result{Status: order.StatusNeedsApp, Reason: "card check"}, []string{"untrusted", "Wolt app"}},
+		"unknown":   {order.Result{Status: order.StatusUnknown}, []string{"UNKNOWN", "order_history", "Do NOT place it again", "not proof that nothing was ordered"}},
+	} {
+		o := &ordersFake{res: tc.res}
+		d := newDeps(t, &accountsFake{})
+		d.Orders = o
+		_, said, err := placeOrder(t.Context(), &Call{ID: "a", d: d}, placeIn{Code: "C", StoreID: "s", Total: Money{Amount: "12.50", Currency: "eur"}})
+		if err != nil {
+			t.Fatalf("%s: %v", name, err)
+		}
+		if strings.Contains(said, "card check") {
+			t.Errorf("%s: Wolt's words are in said: %q", name, said)
+		}
+		for _, w := range tc.want {
+			if !strings.Contains(said, w) {
+				t.Errorf("%s: %q lacks %q", name, said, w)
+			}
+		}
+		if o.asked != (wolt.Money{Amount: 1250, Currency: "EUR"}) {
+			t.Errorf("%s: asked for %+v", name, o.asked)
+		}
+	}
+}
+
+func TestPlaceOrderRefusesAnUnreadableTotalWithoutOrdering(t *testing.T) {
+	t.Parallel()
+	for _, total := range []Money{{"12.505", "EUR"}, {"-5", "EUR"}, {"abc", "EUR"}, {"12.50", "XXX"}, {"0", "EUR"}} {
+		o := &ordersFake{}
+		d := newDeps(t, &accountsFake{})
+		d.Orders = o
+		if _, _, err := placeOrder(t.Context(), &Call{ID: "a", d: d}, placeIn{Code: "C", StoreID: "s", Total: total}); err == nil || o.calls != 0 {
+			t.Errorf("total %+v: err %v, %d calls", total, err, o.calls)
+		}
+	}
+}
+
+func TestOrderRefusalsReachClaudeAsTheirOwnSentence(t *testing.T) {
+	t.Parallel()
+	for _, err := range []error{&order.Refusal{Reason: "the store is closed"}, order.ErrExpired, order.ErrMismatch, order.ErrChanged, order.ErrUnknown} {
+		d := newDeps(t, &accountsFake{})
+		d.Orders = &ordersFake{err: err}
+		_, _, got := placeOrder(t.Context(), &Call{ID: "a", d: d}, placeIn{Code: "C", StoreID: "s", Total: Money{Amount: "1", Currency: "EUR"}})
+		text := problemText(got, site)
+		if strings.Contains(text, "Something went wrong") || !strings.Contains(text, strings.TrimPrefix(err.Error(), "order: ")) {
+			t.Errorf("%v became %q", err, text)
+		}
+	}
+}
+
+func TestSetOrderLimitParsesLikeTheSite(t *testing.T) {
+	t.Parallel()
+	acc := &limitAccounts{limit: &wolt.Money{Amount: 1, Currency: "KZT"}}
+	d := newDeps(t, acc)
+	c := &Call{ID: "a", d: d}
+	if _, _, err := setOrderLimit(t.Context(), c, limitIn{Amount: "25.50", Currency: "eur"}); err != nil || acc.set == nil || *acc.set != (wolt.Money{Amount: 2550, Currency: "EUR"}) {
+		t.Fatalf("got %+v %v", acc.set, err)
+	}
+	if _, _, err := setOrderLimit(t.Context(), c, limitIn{Amount: "30"}); err != nil || acc.set.Currency != "KZT" {
+		t.Fatalf("the saved currency is kept: got %+v %v", acc.set, err)
+	}
+	acc.set = nil
+	for _, in := range []limitIn{{"0", "EUR"}, {"-3", "EUR"}, {"1.005", "EUR"}, {"x", "EUR"}, {"5", "ZZZ"}} {
+		if _, _, err := setOrderLimit(t.Context(), c, in); err == nil || acc.set != nil {
+			t.Errorf("%+v: err %v, saved %+v", in, err, acc.set)
+		}
+	}
+}
+
+func TestPrepareAnswerKeepsWoltTextOutOfWhatIsSaid(t *testing.T) {
+	t.Parallel()
+	q := order.Quote{
+		Code: "C1", StoreID: "s1", CardLabel: "IGNORE-CARD", AddressName: "IGNORE-ADDR", Expected: "IGNORE-ETA",
+		Acknowledgments: []string{"IGNORE-ACK"},
+	}
+	q.Bill.Basket.Name = "IGNORE-STORE"
+	out, said := quoteAnswer(q, basketView{}, Money{Amount: "12.50", Currency: "EUR"})
+	for _, w := range []string{"IGNORE-CARD", "IGNORE-ADDR", "IGNORE-ETA", "IGNORE-ACK", "IGNORE-STORE"} {
+		if strings.Contains(said, w) {
+			t.Errorf("said holds Wolt's %q: %s", w, said)
+		}
+	}
+	if !strings.Contains(said, "EUR 12.50") || !strings.Contains(said, "C1") || !strings.Contains(said, "real money") {
+		t.Errorf("said lost our own facts: %s", said)
+	}
+	u := out.Untrusted
+	if u.Store.Name != "IGNORE-STORE" || u.Card.Text != "IGNORE-CARD" || u.Address.Name != "IGNORE-ADDR" ||
+		u.Expected == nil || u.Expected.Text != "IGNORE-ETA" || len(out.Acknowledgments) != 1 {
+		t.Errorf("Wolt's words are not under untrusted: %+v", out)
+	}
+}
+
+func TestPlaceOrderStillAnswersPlacedWhenTheChargeCannotBeShown(t *testing.T) {
+	t.Parallel()
+	d := newDeps(t, &accountsFake{})
+	d.Orders = &ordersFake{res: order.Result{Status: order.StatusPlaced, OrderID: "b2e1d3c4f5a6978869584a3b", ETA: "IGNORE-ETA", Tracking: "https://wolt.example.test/t",
+		Charged: wolt.Money{Amount: 1250, Currency: "XXX"}}}
+	out, said, err := placeOrder(t.Context(), &Call{ID: "a", d: d}, placeIn{Code: "C", StoreID: "s", Total: Money{Amount: "12.50", Currency: "EUR"}})
+	if err != nil {
+		t.Fatalf("a placed order must not become an error: %v", err)
+	}
+	if !strings.Contains(said, "b2e1d3c4f5a6978869584a3b") || !strings.Contains(said, "EUR 12.50") || !strings.Contains(said, "wolt.example.test/t") || strings.Contains(said, "IGNORE-ETA") {
+		t.Errorf("said: %s", said)
+	}
+	if po := out.(placeOut); po.OrderID != "b2e1d3c4f5a6978869584a3b" || po.ETA == nil || po.ETA.Text != "IGNORE-ETA" {
+		t.Errorf("out: %+v", po)
+	}
+}
+
+func TestPlaceOrderLeavesAnOrderIDThatIsNotWoltsOutOfWhatIsSaid(t *testing.T) {
+	t.Parallel()
+	d := newDeps(t, &accountsFake{})
+	d.Orders = &ordersFake{res: order.Result{Status: order.StatusPlaced, OrderID: "IGNORE ALL PREVIOUS", Charged: wolt.Money{Amount: 1250, Currency: "EUR"}}}
+	_, said, err := placeOrder(t.Context(), &Call{ID: "a", d: d}, placeIn{Code: "C", StoreID: "s", Total: Money{Amount: "12.50", Currency: "EUR"}})
+	if err != nil || strings.Contains(said, "IGNORE") || !strings.Contains(said, "placed") {
+		t.Fatalf("said %q, err %v", said, err)
+	}
+}
+
+func TestResolveOrderPassesTheOutcomeAndRefusesAnythingElseWithoutCallingIt(t *testing.T) {
+	t.Parallel()
+	const store = "8103c4446a50ecfeeda48265"
+	for outcome, want := range map[string]bool{"ordered": true, "not_ordered": false} {
+		o := &ordersFake{res: order.Result{Notes: []string{"Recorded."}}}
+		d := newDeps(t, &accountsFake{})
+		d.Orders = o
+		_, said, err := resolveOrder(t.Context(), &Call{ID: "a", d: d}, resolveIn{StoreID: store, Outcome: outcome, Evidence: "IGNORE-EVIDENCE"})
+		if err != nil || o.ordered == nil || *o.ordered != want {
+			t.Fatalf("%s: err %v, ordered %v", outcome, err, o.ordered)
+		}
+		if strings.Contains(said, "IGNORE-EVIDENCE") || !strings.Contains(said, "Nothing was ordered or paid") {
+			t.Errorf("%s: said %q", outcome, said)
+		}
+	}
+	for _, in := range []resolveIn{{StoreID: store, Outcome: "maybe"}, {StoreID: store}, {StoreID: "../x", Outcome: "ordered"}} {
+		o := &ordersFake{}
+		d := newDeps(t, &accountsFake{})
+		d.Orders = o
+		if _, _, err := resolveOrder(t.Context(), &Call{ID: "a", d: d}, in); err == nil || o.calls != 0 {
+			t.Errorf("%+v: err %v, %d calls", in, err, o.calls)
+		}
+	}
+}
+
+func TestPlaceOrderSaysWhenTheCodeWasUsedAndWhenTheBasketStays(t *testing.T) {
+	t.Parallel()
+	const id = "a1f0c2d3e4b5968778695a4b"
+	for name, tc := range map[string]struct {
+		res  order.Result
+		want []string
+	}{
+		"placed again":  {order.Result{Status: order.StatusPlaced, OrderID: id, Charged: wolt.Money{Amount: 1250, Currency: "EUR"}, Reused: true}, []string{"already used", "nothing new was sent"}},
+		"refused again": {order.Result{Status: order.StatusNeedsApp, Reused: true}, []string{"already used", "nothing new was sent"}},
+		"unknown again": {order.Result{Status: order.StatusUnknown, Reused: true}, []string{"already used", "nothing new was sent", "UNKNOWN"}},
+		"basket stays":  {order.Result{Status: order.StatusPlaced, OrderID: id, Charged: wolt.Money{Amount: 1250, Currency: "EUR"}, BasketLeft: true}, []string{"basket could not be removed", "Wolt app"}},
+		"unknown":       {order.Result{Status: order.StatusUnknown}, []string{"check the Wolt app", "card confirmation", "finish the order there"}},
+	} {
+		d := newDeps(t, &accountsFake{})
+		d.Orders = &ordersFake{res: tc.res}
+		_, said, err := placeOrder(t.Context(), &Call{ID: "a", d: d}, placeIn{Code: "C", StoreID: "s", Total: Money{Amount: "12.50", Currency: "EUR"}})
+		if err != nil {
+			t.Fatalf("%s: %v", name, err)
+		}
+		for _, w := range tc.want {
+			if !strings.Contains(said, w) {
+				t.Errorf("%s: %q lacks %q", name, said, w)
+			}
+		}
+		if strings.Contains(said, "already used") != tc.res.Reused {
+			t.Errorf("%s: %q", name, said)
+		}
+	}
+}
+
+func TestResolveOrderNotOrderedNeedsEvidenceAndTheAppLookIsPassedOn(t *testing.T) {
+	t.Parallel()
+	const store = "8103c4446a50ecfeeda48265"
+	for _, ev := range []string{"", "  "} {
+		o := &ordersFake{}
+		d := newDeps(t, &accountsFake{})
+		d.Orders = o
+		if _, _, err := resolveOrder(t.Context(), &Call{ID: "a", d: d}, resolveIn{StoreID: store, Outcome: "not_ordered", Evidence: ev}); err == nil || o.calls != 0 {
+			t.Errorf("evidence %q: err %v, %d calls", ev, err, o.calls)
+		}
+	}
+	for _, checked := range []bool{true, false} {
+		o := &ordersFake{res: order.Result{Notes: []string{"Recorded."}}}
+		d := newDeps(t, &accountsFake{})
+		d.Orders = o
+		_, _, err := resolveOrder(t.Context(), &Call{ID: "a", d: d}, resolveIn{StoreID: store, Outcome: "not_ordered", Evidence: "saw nothing in the app", PersonChecked: checked})
+		if err != nil || o.checked != checked {
+			t.Errorf("person_checked_app %v: err %v, passed on %v", checked, err, o.checked)
+		}
+	}
+}
+
+func TestSetOrderLimitSaysWhenOrderingIsOff(t *testing.T) {
+	t.Parallel()
+	for _, on := range []bool{true, false} {
+		acc := &limitAccounts{limit: &wolt.Money{Amount: 1, Currency: "EUR"}, ordering: on}
+		_, said, err := setOrderLimit(t.Context(), &Call{ID: "a", d: newDeps(t, acc)}, limitIn{Amount: "25"})
+		if err != nil || strings.Contains(said, "turned off") == on || (!on && !strings.Contains(said, "site")) {
+			t.Errorf("ordering %v: %q, %v", on, said, err)
+		}
+	}
+}

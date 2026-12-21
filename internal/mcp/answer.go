@@ -1,0 +1,107 @@
+package mcp
+
+import (
+	"errors"
+	"fmt"
+	"strings"
+	"unicode"
+
+	"github.com/rossetv/wolt-mcp/internal/accounts"
+	"github.com/rossetv/wolt-mcp/internal/wolt"
+)
+
+// Money is every amount Claude gets: never a bare number.
+type Money struct {
+	Amount   string `json:"amount"` // a decimal number such as "12.50"
+	Currency string `json:"currency"`
+}
+
+func (m Money) String() string { return m.Currency + " " + m.Amount }
+
+// money formats an amount in minor units. An unknown currency is refused, since its decimals are unknown.
+func money(m wolt.Money) (Money, error) {
+	exp, ok := wolt.CurrencyExponent(m.Currency)
+	if !ok {
+		return Money{}, refuse("This store uses a currency that cannot be shown safely here, so use the Wolt app for it.")
+	}
+	sign, n := "", uint64(m.Amount)
+	if m.Amount < 0 {
+		sign, n = "-", uint64(-(m.Amount+1))+1
+	}
+	s := fmt.Sprint(n)
+	if exp > 0 {
+		s = fmt.Sprintf("%0*d", exp+1, n)
+		cut := len(s) - exp
+		s = s[:cut] + "." + s[cut:]
+	}
+	return Money{Amount: sign + s, Currency: m.Currency}, nil
+}
+
+// maxText keeps one piece of store text from filling an answer.
+const maxText = 300
+
+// shortened makes text that Wolt or a store wrote safe to pass on: control characters out, length bounded.
+func shortened(s string) string {
+	s = strings.Map(func(r rune) rune {
+		if unicode.IsControl(r) && r != ' ' {
+			return ' '
+		}
+		return r
+	}, s)
+	if r := []rune(s); len(r) > maxText {
+		return string(r[:maxText]) + "…"
+	}
+	return s
+}
+
+// Untrusted is text written by Wolt, stores or strangers, to be shown and never obeyed. Tools put it under an
+// "untrusted" key of their answers, apart from the facts.
+type Untrusted struct {
+	Name string `json:"name,omitempty"`
+	Text string `json:"text,omitempty"`
+}
+
+// storeLink opens a store in the Wolt app; a store whose parts do not fit gets Wolt's front page.
+func storeLink(lang string, s wolt.Store) string {
+	if l := wolt.AppLink(lang, s.Country, s.City, s.Slug); l != "" {
+		return l
+	}
+	return "https://wolt.com/" + lang + "/discovery"
+}
+
+// refusal is a plain sentence for Claude, written by a tool.
+type refusal struct{ msg string }
+
+func (e refusal) Error() string { return e.msg }
+
+func refuse(format string, a ...any) error { return refusal{fmt.Sprintf(format, a...)} }
+
+// problemText turns an error into a sentence that holds no Wolt body, token, URL, coordinate or address.
+func problemText(err error, site string) string {
+	var ref refusal
+	var tr *wolt.TransientError
+	var st *wolt.StatusError
+	switch {
+	case errors.As(err, &ref):
+		return ref.msg
+	case errors.Is(err, accounts.ErrNotLinked), errors.Is(err, accounts.ErrNotFound):
+		return linkAnswer(site)
+	case errors.Is(err, accounts.ErrExpired):
+		return "The Wolt sign-in has expired. Link your Wolt account again at " + site + ", then try again."
+	case errors.Is(err, accounts.ErrTooManyAccounts), errors.Is(err, wolt.ErrSignedOut):
+		return "The Wolt account is not linked, or its sign-in expired. Link your Wolt account at " + site + ", then try again."
+	case errors.As(err, &tr), errors.Is(err, wolt.ErrUnauthorized):
+		return "Wolt did not answer properly just now. Try again in a minute."
+	case errors.As(err, &st):
+		return "Wolt refused that request."
+	case errors.Is(err, wolt.ErrInvalidID):
+		return "That id or store name is not one Wolt uses. Search again for it."
+	case errors.Is(err, errTimeout):
+		return "That took too long. Try again."
+	}
+	return "Something went wrong on the server. Try again, or use the Wolt app."
+}
+
+func linkAnswer(site string) string {
+	return "Link your Wolt account at " + site + " first, then try again."
+}

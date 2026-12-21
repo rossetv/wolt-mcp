@@ -1,0 +1,131 @@
+package shop
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+
+	"github.com/rossetv/wolt-mcp/internal/wolt"
+)
+
+// Bill is a basket with what Wolt says it costs to deliver to an address.
+type Bill struct {
+	Basket wolt.Basket
+	// Priced is false when Wolt would not give the bill: the fees are then shown in the app, and
+	// Checkout is empty.
+	Priced   bool
+	Checkout wolt.Checkout // Wolt's rows, notes and total, as Wolt labels them
+	// Subtotal is the sum of the basket's line prices.
+	Subtotal wolt.Money
+	// MinKnown is true when the store's minimum order was read. Short is how far Subtotal is
+	// below it, zero when the minimum is met.
+	MinKnown bool
+	Minimum  wolt.Money
+	Short    wolt.Money
+}
+
+// Quote prices the basket for delivery to addr, with no payment method. A failure of Wolt to give
+// the bill or the minimum order leaves those parts unset and is not an error; a refused token or a
+// cancelled context is returned, so the caller can refresh and try again.
+func Quote(ctx context.Context, c *wolt.Client, tok string, b wolt.Basket, addr wolt.Address) (Bill, error) {
+	var sum int64
+	for _, l := range b.Items {
+		sum += l.Price
+	}
+	bill := Bill{Basket: b, Subtotal: wolt.Money{Amount: sum, Currency: b.Currency}}
+	if b.Currency == "" || b.Slug == "" {
+		return bill, nil
+	}
+
+	info, err := c.VenueDynamic(ctx, tok, b.Slug, addr.Lat, addr.Lon)
+	if err != nil {
+		if fatal(ctx, err) {
+			return bill, err
+		}
+	} else if info.OrderMinimum.Currency == b.Currency {
+		bill.MinKnown, bill.Minimum = true, info.OrderMinimum
+		bill.Short = wolt.Money{Currency: b.Currency}
+		if gap := info.OrderMinimum.Amount - sum; gap > 0 {
+			bill.Short.Amount = gap
+		}
+	}
+
+	if len(b.Items) == 0 {
+		return bill, nil
+	}
+	ids := make([]string, 0, len(b.Items))
+	for _, l := range b.Items {
+		ids = append(ids, l.ID)
+	}
+	items, err := c.ItemsByID(ctx, tok, b.Slug, b.Currency, ids)
+	if err != nil {
+		if fatal(ctx, err) {
+			return bill, err
+		}
+		return bill, nil
+	}
+	byID := make(map[string]wolt.Item, len(items))
+	for _, it := range items {
+		byID[it.ID] = it
+	}
+	req := wolt.CheckoutRequest{
+		Venue:          wolt.CheckoutVenue{ID: b.VenueID, Country: b.Country, Currency: b.Currency},
+		Lat:            addr.Lat,
+		Lon:            addr.Lon,
+		DeliveryInfoID: addr.ID,
+	}
+	for _, l := range b.Items {
+		it, ok := byID[l.ID]
+		if !ok {
+			return bill, nil // Wolt no longer lists a line, so it cannot price the basket
+		}
+		req.Items = append(req.Items, checkoutItem(l, it))
+	}
+	co, err := c.CheckoutPreview(ctx, tok, req)
+	if err != nil {
+		if fatal(ctx, err) {
+			return bill, err
+		}
+		return bill, nil
+	}
+	bill.Priced, bill.Checkout = true, co
+	return bill, nil
+}
+
+func checkoutItem(l wolt.BasketItem, it wolt.Item) wolt.CheckoutItem {
+	ci := wolt.CheckoutItem{
+		ID: l.ID, Count: l.Count,
+		BasePrice: it.Price.Amount, EndAmount: l.Price,
+		CategoryIDs: it.CategoryIDs, AlcoholPermille: it.AlcoholPermille,
+	}
+	if ci.CategoryIDs == nil {
+		ci.CategoryIDs = []string{}
+	}
+	if len(ci.CategoryIDs) > 0 {
+		ci.CategoryID = ci.CategoryIDs[0]
+	}
+	if it.OriginalPrice != nil {
+		ci.OriginalPrice = it.OriginalPrice.Amount
+	}
+	if len(it.Restrictions) > 0 {
+		var rs []json.RawMessage
+		if json.Unmarshal(it.Restrictions, &rs) == nil {
+			ci.Restrictions = rs
+		}
+	}
+	if len(l.Options) > 0 {
+		var os []json.RawMessage
+		if json.Unmarshal(l.Options, &os) == nil {
+			ci.Options = os
+		}
+	}
+	if l.Weighted != nil {
+		ci.WeightedItemInfo, _ = json.Marshal(l.Weighted)
+	}
+	return ci
+}
+
+// fatal reports an error the caller must see: a refused token or a stopped context.
+func fatal(ctx context.Context, err error) bool {
+	return errors.Is(err, wolt.ErrUnauthorized) || errors.Is(err, wolt.ErrSignedOut) || ctx.Err() != nil
+}

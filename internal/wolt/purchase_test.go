@@ -1,0 +1,294 @@
+package wolt
+
+import (
+	"context"
+	"encoding/json"
+	"io"
+	"net/http"
+	"reflect"
+	"strings"
+	"sync/atomic"
+	"testing"
+	"time"
+)
+
+func goldenRequest(t *testing.T) PurchaseRequest {
+	t.Helper()
+	var g struct {
+		Items []PurchaseItem `json:"items"`
+	}
+	if err := json.Unmarshal(fixtureBytes(t, "purchase_request.json"), &g); err != nil {
+		t.Fatal(err)
+	}
+	return PurchaseRequest{
+		VenueID: "ffeeddccbbaa998877665544", Country: "FIN", Currency: "EUR",
+		ReturnURL: "https://wolt.com/en/fin/helsinki/venue/example-store/checkout",
+		Items:     g.Items, CardID: "aabbccddeeff00112233445566778899", DeliveryInfoID: "123456789abcdef012345678",
+		Total: 3190, DeliveryPrice: 790, CheckoutID: "0123456789abcdef0123456789abcdef", PreEstimate: "25-35",
+		Nonce: "11111111-2222-4333-8444-555555555555", DeviceID: "rjs-66666666-7777-4888-9999-000000000000",
+		At: time.UnixMilli(1798000000000),
+	}
+}
+
+// buyer answers the consent check with none required and the purchase with answer, and counts both.
+func buyer(t *testing.T, status int, answer string, opts ...Option) (*Client, *atomic.Int32, *atomic.Int32) {
+	t.Helper()
+	var config, buys atomic.Int32
+	c := testClient(t, func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/v1/post-checkout-config":
+			config.Add(1)
+			_, _ = w.Write([]byte(`{"required_consents": []}`))
+		case "/v2/purchases":
+			buys.Add(1)
+			_, _ = io.Copy(io.Discard, r.Body)
+			w.WriteHeader(status)
+			_, _ = w.Write([]byte(answer))
+		default:
+			http.NotFound(w, r)
+		}
+	}, append([]Option{WithOrdering()}, opts...)...)
+	return c, &config, &buys
+}
+
+func TestPurchaseBodyIsTheWebAppsBody(t *testing.T) {
+	c := New()
+	got, err := c.PurchaseDryRun(goldenRequest(t))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var g, w map[string]any
+	_ = json.Unmarshal(got, &g)
+	_ = json.Unmarshal(fixtureBytes(t, "purchase_request.json"), &w)
+	if !reflect.DeepEqual(g, w) {
+		t.Fatalf("body differs from the golden one:\n got %s", got)
+	}
+}
+
+func TestPurchaseBodyShapeDiffNamesWhatDiffers(t *testing.T) {
+	want := fixtureBytes(t, "purchase_request.json")
+	got, _ := New().PurchaseDryRun(goldenRequest(t))
+	if d, err := ShapeDiff(got, want); err != nil || len(d) != 0 {
+		t.Fatalf("same shape reported different: %v %v", d, err)
+	}
+	var m map[string]any
+	_ = json.Unmarshal(got, &m)
+	delete(m, "checkout_id")
+	m["end_amount"] = "3190"
+	bad, _ := json.Marshal(m)
+	d, _ := ShapeDiff(bad, want)
+	if len(d) != 2 || !strings.Contains(d[0], "checkout_id") || !strings.Contains(d[1], "end_amount") {
+		t.Fatalf("diff = %v", d)
+	}
+}
+
+func TestPurchaseRefusesAnIncompleteRequestWithoutSending(t *testing.T) {
+	c, config, buys := buyer(t, 200, "{}")
+	r := goldenRequest(t)
+	r.CardID = "not-a-card"
+	if o := c.Purchase(context.Background(), "tok", r); o.Kind != OutcomeRefused {
+		t.Fatalf("outcome = %+v", o)
+	}
+	if config.Load()+buys.Load() != 0 {
+		t.Fatal("something was sent")
+	}
+}
+
+func TestPurchaseWithOrderingOffSendsNothing(t *testing.T) {
+	var n atomic.Int32
+	c := testClient(t, func(http.ResponseWriter, *http.Request) { n.Add(1) })
+	o := c.Purchase(context.Background(), "tok", goldenRequest(t))
+	if o.Kind != OutcomeRefused || n.Load() != 0 {
+		t.Fatalf("outcome %+v, %d requests", o, n.Load())
+	}
+}
+
+func TestPurchaseSuccess(t *testing.T) {
+	var body []byte
+	var auth string
+	c := testClient(t, func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/v2/purchases" {
+			body, _ = io.ReadAll(r.Body)
+			auth = r.Header.Get("Authorization")
+			_, _ = w.Write(fixtureBytes(t, "purchase_answer.json"))
+			return
+		}
+		_, _ = w.Write([]byte(`{"required_consents": []}`))
+	}, WithOrdering())
+	o := c.Purchase(context.Background(), "tok", goldenRequest(t))
+	want := Outcome{Kind: OutcomeSuccess, OrderID: "abcdef012345678901234567", Charged: Money{3190, "EUR"}, ETA: "25-35"}
+	if o != want {
+		t.Fatalf("outcome = %+v", o)
+	}
+	if auth != "Bearer tok" || !strings.Contains(string(body), `"checkout_id":"0123456789abcdef0123456789abcdef"`) {
+		t.Fatalf("the call was not the purchase: %s %s", auth, body)
+	}
+}
+
+func TestPurchaseKeepsTheOrderIdOfAnUnconfirmedOrder(t *testing.T) {
+	c, _, _ := buyer(t, 200, `{"results": {"id": {"$oid": "abcdef012345678901234567"}, "status": "pending"}}`)
+	o := c.Purchase(context.Background(), "tok", goldenRequest(t))
+	if o.Kind != OutcomeUnknown || o.OrderID != "abcdef012345678901234567" {
+		t.Fatalf("outcome = %+v", o)
+	}
+}
+
+func TestPurchaseChargesTheQuotedTotalWhenTheAnswerCurrencyDiffers(t *testing.T) {
+	for name, cur := range map[string]string{"another currency": `"USD"`, "no currency": `null`} {
+		t.Run(name, func(t *testing.T) {
+			c, _, _ := buyer(t, 200, `{"results": {"id": {"$oid": "abcdef012345678901234567"}, "status": "received", "amount": 5, "currency": `+cur+`}}`)
+			o := c.Purchase(context.Background(), "tok", goldenRequest(t))
+			if o.Kind != OutcomeSuccess || o.Charged != (Money{3190, "EUR"}) {
+				t.Fatalf("outcome = %+v", o)
+			}
+		})
+	}
+}
+
+func TestRealShapedItemRestrictionsReachThePurchaseBody(t *testing.T) {
+	c, _ := serve(t, "item_search.json")
+	items, err := c.ItemsByID(context.Background(), "tok", "example-store", "EUR", []string{"3067f7b51f1016be633e471e"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	r := goldenRequest(t)
+	for _, it := range items {
+		if it.ID == "3067f7b51f1016be633e471e" {
+			if err := json.Unmarshal(it.Restrictions, &r.Items[0].Restrictions); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+	body, err := New().PurchaseDryRun(r)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var sent struct {
+		Items []struct {
+			Restrictions []struct {
+				Type     string `json:"type"`
+				AgeLimit *int   `json:"age_limit"`
+			} `json:"restrictions"`
+		} `json:"items"`
+	}
+	if err := json.Unmarshal(body, &sent); err != nil {
+		t.Fatal(err)
+	}
+	rs := sent.Items[0].Restrictions
+	if len(rs) != 2 || rs[0].Type != "delivery_handshake" || rs[0].AgeLimit != nil || rs[1].Type != "alcohol" || rs[1].AgeLimit == nil || *rs[1].AgeLimit != 18 {
+		t.Fatalf("restrictions = %+v", rs)
+	}
+}
+
+func TestPurchaseOutcomes(t *testing.T) {
+	for name, tc := range map[string]struct {
+		status int
+		answer string
+		kind   OutcomeKind
+	}{
+		"a 2xx without results":         {200, `{"results": null, "message": "Confirm the payment with your bank"}`, OutcomeUnknown},
+		"an order that is not received": {200, `{"results": {"id": {"$oid": "abcdef012345678901234567"}, "status": "pending", "amount": 1, "currency": "EUR"}}`, OutcomeUnknown},
+		"results that cannot be read":   {200, `{"results": "x"}`, OutcomeUnknown},
+		"a 4xx":                         {422, `{"message": "no"}`, OutcomeNeedsApp},
+		"a 4xx without words":           {400, ``, OutcomeNeedsApp},
+		"a conflict":                    {409, ``, OutcomeUnknown},
+		"a 401":                         {401, ``, OutcomeRefused},
+		"a 5xx":                         {503, ``, OutcomeUnknown},
+		"a gateway block":               {403, ``, OutcomeUnknown},
+		"a page that is not JSON":       {200, `<html>`, OutcomeUnknown},
+	} {
+		t.Run(name, func(t *testing.T) {
+			c, _, buys := buyer(t, tc.status, tc.answer)
+			o := c.Purchase(context.Background(), "tok", goldenRequest(t))
+			if o.Kind != tc.kind {
+				t.Fatalf("outcome = %+v", o)
+			}
+			if buys.Load() != 1 {
+				t.Fatalf("%d purchase requests, want exactly 1", buys.Load())
+			}
+			if o.Kind == OutcomeNeedsApp && name == "a card confirmation request" && o.Reason != "Confirm the payment with your bank" {
+				t.Fatalf("reason = %q", o.Reason)
+			}
+		})
+	}
+}
+
+func TestPurchaseNeverRetriesAfterACutConnection(t *testing.T) {
+	var buys atomic.Int32
+	c := testClient(t, func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/v1/post-checkout-config" {
+			_, _ = w.Write([]byte(`{"required_consents": []}`))
+			return
+		}
+		buys.Add(1)
+		conn, _, _ := w.(http.Hijacker).Hijack()
+		_ = conn.Close()
+	}, WithOrdering())
+	if o := c.Purchase(context.Background(), "tok", goldenRequest(t)); o.Kind != OutcomeUnknown {
+		t.Fatalf("outcome = %+v", o)
+	}
+	if buys.Load() != 1 {
+		t.Fatalf("%d purchase requests, want 1", buys.Load())
+	}
+}
+
+func TestPurchaseTimeoutIsUnknownAndNotRetried(t *testing.T) {
+	var buys atomic.Int32
+	c := testClient(t, func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/v1/post-checkout-config" {
+			_, _ = w.Write([]byte(`{"required_consents": []}`))
+			return
+		}
+		buys.Add(1)
+		_, _ = io.Copy(io.Discard, r.Body) // so the server notices the client leaving
+		<-r.Context().Done()
+	}, WithOrdering())
+	ctx, cancel := context.WithTimeout(context.Background(), 200*time.Millisecond)
+	defer cancel()
+	if o := c.Purchase(ctx, "tok", goldenRequest(t)); o.Kind != OutcomeUnknown {
+		t.Fatalf("outcome = %+v", o)
+	}
+	if buys.Load() != 1 {
+		t.Fatalf("%d purchase requests, want 1", buys.Load())
+	}
+}
+
+func TestPurchaseStopsWhenWoltStillWantsAConsent(t *testing.T) {
+	var buys atomic.Int32
+	c := testClient(t, func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/v2/purchases" {
+			buys.Add(1)
+			return
+		}
+		_, _ = w.Write([]byte(`{"required_consents": [{"title": "Accept the terms"}]}`))
+	}, WithOrdering())
+	o := c.Purchase(context.Background(), "tok", goldenRequest(t))
+	if o.Kind != OutcomeNeedsApp || !strings.Contains(o.Reason, "Accept the terms") || buys.Load() != 0 {
+		t.Fatalf("outcome %+v, %d purchases", o, buys.Load())
+	}
+}
+
+func TestPurchaseRefusesWhenTheConsentCheckFails(t *testing.T) {
+	var buys atomic.Int32
+	c := testClient(t, func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/v2/purchases" {
+			buys.Add(1)
+			return
+		}
+		w.WriteHeader(500)
+	}, WithOrdering())
+	if o := c.Purchase(context.Background(), "tok", goldenRequest(t)); o.Kind != OutcomeRefused || buys.Load() != 0 {
+		t.Fatalf("outcome %+v, %d purchases", o, buys.Load())
+	}
+}
+
+func TestPurchaseRefusalKeepsWoltsWordsCleaned(t *testing.T) {
+	c, _, _ := buyer(t, 402, `{"msg": "Confirm with 3-D Secure\u0007`+strings.Repeat("x", 500)+`", "error_code": "SCA"}`)
+	o := c.Purchase(context.Background(), "tok", goldenRequest(t))
+	if o.Kind != OutcomeNeedsApp || !strings.HasPrefix(o.Reason, "Confirm with 3-D Secure ") {
+		t.Fatalf("outcome = %+v", o)
+	}
+	if strings.ContainsRune(o.Reason, 7) || len([]rune(o.Reason)) > 350 {
+		t.Fatalf("reason not cleaned or capped: %q", o.Reason)
+	}
+}

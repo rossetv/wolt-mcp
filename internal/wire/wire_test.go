@@ -1,0 +1,263 @@
+package wire
+
+import (
+	"encoding/json"
+	"io"
+	"log/slog"
+	"net/http"
+	"net/http/httptest"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/rossetv/wolt-mcp/internal/access"
+	"github.com/rossetv/wolt-mcp/internal/accounts"
+	"github.com/rossetv/wolt-mcp/internal/config"
+	"github.com/rossetv/wolt-mcp/internal/devaccess"
+	"github.com/rossetv/wolt-mcp/internal/devwolt"
+	"github.com/rossetv/wolt-mcp/internal/vault"
+	"github.com/rossetv/wolt-mcp/internal/wolt"
+)
+
+const team = "example.cloudflareaccess.com"
+
+var (
+	audiences = map[access.Part]string{access.Site: strings.Repeat("a", 64), access.MCP: strings.Repeat("c", 64)}
+	pretend   *devaccess.Access
+)
+
+func TestMain(m *testing.M) {
+	var err error
+	if pretend, err = devaccess.New(team, audiences); err != nil {
+		panic(err)
+	}
+	http.DefaultTransport = pretend
+	os.Exit(m.Run())
+}
+
+func newApp(t *testing.T) *App {
+	t.Helper()
+	app, _ := newOrderingApp(t, false)
+	return app
+}
+
+func newOrderingApp(t *testing.T, ordering bool) (*App, *devwolt.Server) {
+	t.Helper()
+	dir := t.TempDir()
+	key := filepath.Join(dir, "key")
+	if err := vault.GenerateKeyFile(key); err != nil {
+		t.Fatal(err)
+	}
+	pretendWolt := devwolt.New(devwolt.Options{})
+	fake := httptest.NewServer(pretendWolt)
+	t.Cleanup(fake.Close)
+	cfg := config.Config{Mode: config.Web, Site: "https://wolt.example.test", Team: team,
+		AudienceSite: audiences[access.Site], AudienceMCP: audiences[access.MCP], Language: "en", MaxAccounts: 5,
+		IdleAfter: time.Hour, PurgeAfter: 2 * time.Hour, DataDir: dir, KeyFile: key, Ordering: ordering, QuoteTTL: 5 * time.Minute}
+	var opts []wolt.Option
+	for _, h := range []wolt.Host{wolt.HostRestaurant, wolt.HostConsumer, wolt.HostAuth, wolt.HostPayment} {
+		opts = append(opts, wolt.WithBaseURL(h, fake.URL))
+	}
+	app, err := New(cfg, Options{Log: slog.New(slog.NewTextHandler(io.Discard, nil)), Wolt: opts})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return app, pretendWolt
+}
+
+func do(t *testing.T, h http.Handler, method, path, body, proof string) *httptest.ResponseRecorder {
+	t.Helper()
+	req := httptest.NewRequestWithContext(t.Context(), method, path, strings.NewReader(body))
+	req.Header.Set("Content-Type", "application/json")
+	req.Header.Set("Accept", "application/json, text/event-stream")
+	if proof != "" {
+		req.Header.Set(access.Header, proof)
+	}
+	w := httptest.NewRecorder()
+	h.ServeHTTP(w, req)
+	return w
+}
+
+func TestHealthGivesCountsOnly(t *testing.T) {
+	app := newApp(t)
+	if err := app.Store.Create(app.Vault.AccountID("ann@example.test"), time.Now()); err != nil {
+		t.Fatal(err)
+	}
+	w := do(t, app.Health(), "GET", "/health", "", "")
+	if w.Code != 200 || strings.TrimSpace(w.Body.String()) != `{"accounts":1,"linked":0,"expired":0}` {
+		t.Fatalf("got %d %s", w.Code, w.Body)
+	}
+}
+
+func TestMCPRefusesWithoutAProofAndServesToolsWithOne(t *testing.T) {
+	app := newApp(t)
+	web, err := app.Web()
+	if err != nil {
+		t.Fatal(err)
+	}
+	const list = `{"jsonrpc":"2.0","id":1,"method":"tools/list"}`
+	if w := do(t, web, "POST", "/mcp", list, ""); w.Code != http.StatusForbidden {
+		t.Fatalf("no proof: got %d", w.Code)
+	}
+	p, err := pretend.Proof("ann@example.test", access.MCP)
+	if err != nil {
+		t.Fatal(err)
+	}
+	w := do(t, web, "POST", "/mcp", list, p)
+	if w.Code != 200 || !strings.Contains(w.Body.String(), "search") {
+		t.Fatalf("with proof: got %d %.200s", w.Code, w.Body)
+	}
+}
+
+func TestSiteRendersForASignedInPerson(t *testing.T) {
+	app := newApp(t)
+	web, err := app.Web()
+	if err != nil {
+		t.Fatal(err)
+	}
+	p, err := pretend.Proof("ann@example.test", access.Site)
+	if err != nil {
+		t.Fatal(err)
+	}
+	w := do(t, web, "GET", "/", "", p)
+	if w.Code != 200 || !strings.Contains(w.Body.String(), "<html") {
+		t.Fatalf("got %d %.200s", w.Code, w.Body)
+	}
+	if n, _ := app.Store.Counts(); n.Accounts != 1 {
+		t.Fatalf("the first visit should make the account: %+v", n)
+	}
+}
+
+func TestSettingsAndLimitAreSavedAndChecked(t *testing.T) {
+	app := newApp(t)
+	id := app.Vault.AccountID("ann@example.test")
+	if err := app.Store.Create(id, time.Now()); err != nil {
+		t.Fatal(err)
+	}
+	if err := app.Deps.Accounts.SetLimit(t.Context(), id, wolt.Money{Amount: 0, Currency: "EUR"}); err == nil {
+		t.Fatal("a zero limit must be refused")
+	}
+	if err := app.Deps.Accounts.SetLimit(t.Context(), id, wolt.Money{Amount: 2500, Currency: "EUR"}); err != nil {
+		t.Fatal(err)
+	}
+	s, err := app.Deps.Accounts.Settings(t.Context(), id)
+	if err != nil || s.Limit == nil || s.Limit.Amount != 2500 {
+		t.Fatalf("got %+v %v", s, err)
+	}
+}
+
+func TestAMissingKeyFileStopsTheStart(t *testing.T) {
+	_, err := New(config.Config{Mode: config.Web, KeyFile: filepath.Join(t.TempDir(), "none")}, Options{})
+	if err == nil {
+		t.Fatal("expected an error")
+	}
+}
+
+func TestRecordsThatWillNotOpenAreLoggedByCountAndShortIdAtStart(t *testing.T) {
+	dir := t.TempDir()
+	key := filepath.Join(dir, "key")
+	if err := vault.GenerateKeyFile(key); err != nil {
+		t.Fatal(err)
+	}
+	other, _ := vault.New([]byte("0123456789abcdef0123456789abcdef"))
+	const id = "0123456789abcdef"
+	sealed, _ := other.Seal([]byte(`{}`), []byte(id))
+	if err := vault.WriteFileAtomic(filepath.Join(dir, "accounts", id+".json"), sealed); err != nil {
+		t.Fatal(err)
+	}
+	var logs strings.Builder
+	cfg := config.Config{Mode: config.Local, Language: "en", MaxAccounts: 5, DataDir: dir, KeyFile: key}
+	if _, err := New(cfg, Options{Log: slog.New(slog.NewTextHandler(&logs, nil))}); err != nil {
+		t.Fatal(err)
+	}
+	got := logs.String()
+	if !strings.Contains(got, "level=ERROR") || !strings.Contains(got, "count=1") || !strings.Contains(got, "012345") || strings.Contains(got, id) {
+		t.Fatalf("log: %s", got)
+	}
+}
+
+// tool calls one tool as ann and gives the structured answer and whether it was an error.
+func tool(t *testing.T, web http.Handler, name, args string) (map[string]any, bool) {
+	t.Helper()
+	p, err := pretend.Proof("ann@example.test", access.MCP)
+	if err != nil {
+		t.Fatal(err)
+	}
+	body := `{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"` + name + `","arguments":` + args + `}}`
+	w := do(t, web, "POST", "/mcp", body, p)
+	var r struct {
+		Result struct {
+			IsError    bool           `json:"isError"`
+			Structured map[string]any `json:"structuredContent"`
+		} `json:"result"`
+	}
+	if err := json.Unmarshal(w.Body.Bytes(), &r); err != nil {
+		t.Fatalf("%s: %v: %.300s", name, err, w.Body)
+	}
+	return r.Result.Structured, r.Result.IsError
+}
+
+func TestOrderingToolsAreListedOnlyWhenTheServerHasOrderingOn(t *testing.T) {
+	for _, ordering := range []bool{false, true} {
+		app, _ := newOrderingApp(t, ordering)
+		web, err := app.Web()
+		if err != nil {
+			t.Fatal(err)
+		}
+		p, _ := pretend.Proof("ann@example.test", access.MCP)
+		w := do(t, web, "POST", "/mcp", `{"jsonrpc":"2.0","id":1,"method":"tools/list"}`, p)
+		for _, name := range []string{"prepare_order", "place_order", "set_order_limit"} {
+			if got := strings.Contains(w.Body.String(), `"`+name+`"`); got != ordering {
+				t.Errorf("ordering %v: %s listed = %v", ordering, name, got)
+			}
+		}
+	}
+}
+
+func TestAPreparedOrderIsPlacedOnceEvenWhenAskedTwice(t *testing.T) {
+	app, pretendWolt := newOrderingApp(t, true)
+	web, err := app.Web()
+	if err != nil {
+		t.Fatal(err)
+	}
+	id := app.Vault.AccountID("ann@example.test")
+	if err := app.Store.Create(id, time.Now()); err != nil {
+		t.Fatal(err)
+	}
+	if err := app.Sessions.LinkWithCookie(t.Context(), id, devwolt.DevRefreshToken); err != nil {
+		t.Fatal(err)
+	}
+
+	if out, failed := tool(t, web, "prepare_order", `{"store":"northside-market"}`); !failed {
+		t.Fatalf("a person who has not turned ordering on got a quote: %v", out)
+	}
+	if out, failed := tool(t, web, "set_order_limit", `{"amount":"100","currency":"eur"}`); failed {
+		t.Fatalf("limit: %v", out)
+	}
+	if err := app.Store.Update(id, func(r *accounts.Record) error {
+		r.Settings.Ordering, r.Settings.AddressID = true, "927c76a4ada7c8ed0fa75d89"
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if out, failed := tool(t, web, "update_basket", `{"store":"northside-market","lines":[{"item_id":"8d3adf81d8bd50a1bfaf646f","quantity":8}]}`); failed {
+		t.Fatalf("basket: %v", out)
+	}
+
+	q, failed := tool(t, web, "prepare_order", `{"store":"northside-market"}`)
+	if failed {
+		t.Fatalf("prepare: %v", q)
+	}
+	args, _ := json.Marshal(map[string]any{"code": q["code"], "store_id": q["store_id"], "total": q["total"]})
+	for i := range 2 {
+		out, failed := tool(t, web, "place_order", string(args))
+		if failed || out["status"] != "placed" || out["order_id"] == "" {
+			t.Fatalf("place %d: %v %v", i, failed, out)
+		}
+	}
+	if n := len(pretendWolt.Purchases()); n != 1 {
+		t.Fatalf("%d purchases were sent, want 1", n)
+	}
+}
