@@ -153,6 +153,10 @@ func (s *Store) Update(id string, fn func(*Record) error) error {
 	if !validID(id) {
 		return ErrBadID
 	}
+	// A lock file is made only for a record that exists; the re-read below settles a race.
+	if _, err := os.Stat(s.path(id)); errors.Is(err, os.ErrNotExist) {
+		return ErrNotFound
+	}
 	defer s.lockID(id)()
 	unlock, err := vault.Lock(s.path(id))
 	if err != nil {
@@ -239,6 +243,9 @@ func (s *Store) Delete(id string) error {
 	if !validID(id) {
 		return ErrBadID
 	}
+	if _, err := os.Stat(s.path(id)); errors.Is(err, os.ErrNotExist) {
+		return nil
+	}
 	defer s.lockID(id)()
 	unlock, err := vault.Lock(s.path(id))
 	if err != nil {
@@ -323,6 +330,7 @@ func (s *Store) PurgeDue(now time.Time, purgeAfter time.Duration) ([]string, err
 // MarkStaleSending runs at startup: any Sending attempt on disk is from a
 // process that is gone, so it becomes Unknown. Records that will not open are
 // skipped (logged by a short id), and only records that change are written.
+// A failure to lock or write a record is returned.
 func (s *Store) MarkStaleSending(now time.Time) error {
 	ids, err := s.List()
 	if err != nil {
@@ -330,16 +338,20 @@ func (s *Store) MarkStaleSending(now time.Time) error {
 	}
 	errNoChange := errors.New("no change")
 	for _, id := range ids {
+		if _, err := s.read(id); err != nil {
+			if !errors.Is(err, ErrNotFound) {
+				log.Printf("accounts: skipping record %.4s at startup", id)
+			}
+			continue
+		}
 		err := s.Update(id, func(r *Record) error {
 			if !MarkStaleSending(r, now) {
 				return errNoChange
 			}
 			return nil
 		})
-		switch {
-		case err == nil, errors.Is(err, errNoChange), errors.Is(err, ErrNotFound):
-		default:
-			log.Printf("accounts: skipping record %.4s at startup", id)
+		if err != nil && !errors.Is(err, errNoChange) && !errors.Is(err, ErrNotFound) {
+			return err
 		}
 	}
 	return nil

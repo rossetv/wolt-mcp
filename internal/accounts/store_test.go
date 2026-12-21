@@ -291,3 +291,36 @@ func TestDeleteLeavesNoMutexBehind(t *testing.T) {
 		t.Fatalf("%d mutexes kept", n)
 	}
 }
+
+func TestMarkStaleSendingReturnsAWriteFailure(t *testing.T) {
+	if os.Getuid() == 0 {
+		t.Skip("root writes anywhere")
+	}
+	s, dir := newStore(t)
+	_ = s.Create("cc", noon)
+	_ = s.Update("cc", func(r *Record) error {
+		r.Attempts = []Attempt{{Key: "k", Store: "s", State: AttemptSending, StartedAt: noon}}
+		return nil
+	})
+	accDir := filepath.Join(dir, "accounts")
+	if err := os.Chmod(accDir, 0o500); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.Chmod(accDir, 0o700) })
+	if err := s.MarkStaleSending(noon.Add(time.Minute)); err == nil {
+		t.Fatal("a failed write was swallowed")
+	}
+}
+
+func TestUpdateAndDeleteOfAMissingRecordLeaveNoLockFile(t *testing.T) {
+	s, dir := newStore(t)
+	if err := s.Update("zz", func(*Record) error { return nil }); !errors.Is(err, ErrNotFound) {
+		t.Fatalf("got %v", err)
+	}
+	if err := s.Delete("zz"); err != nil {
+		t.Fatal(err)
+	}
+	if ents, _ := os.ReadDir(filepath.Join(dir, "accounts")); len(ents) != 0 {
+		t.Fatalf("left behind: %v", ents)
+	}
+}
