@@ -33,7 +33,8 @@ var (
 	ErrUnknown = errors.New("order: that code is not known; prepare the order again")
 	// ErrExpired means the code is too old.
 	ErrExpired = errors.New("order: that code has expired; prepare the order again")
-	// ErrMismatch means the store or total is not what the code was made for. The code stays usable.
+	// ErrMismatch means the store or total is not what the code was made for. The code is not spent, so it still works
+	// with the right store and total; the message tells the person to prepare again, which is also safe.
 	ErrMismatch = errors.New("order: the store or total is not the one that was shown; prepare the order again")
 	// ErrChanged means the basket, fees, card or address are no longer what was shown. The code is spent.
 	ErrChanged = errors.New("order: " + changedReason + "; prepare the order again")
@@ -47,6 +48,7 @@ type Quote struct {
 	Code            string
 	Account         string
 	StoreID         string
+	StoreName       string
 	Bill            shop.Bill // the priced basket; Bill.Checkout is Wolt's preview, with its id and validation
 	Total           wolt.Money
 	Card            wolt.Card

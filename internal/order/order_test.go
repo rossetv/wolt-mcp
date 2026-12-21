@@ -135,7 +135,7 @@ func TestPrepareRefuses(t *testing.T) {
 			if !ok || !strings.Contains(r.Error(), "Wolt app") {
 				t.Fatalf("want a refusal, got %v", err)
 			}
-			if strings.Contains(r.Error(), "Milk") {
+			if strings.Contains(r.Error(), "Milk") && !strings.Contains(r.Error(), "sold by weight") {
 				t.Fatalf("a refusal carries a Wolt item name: %v", r)
 			}
 			if qs.Len() != 0 {
@@ -155,14 +155,15 @@ func TestTheOnlySavedAddressIsUsedWhenNoneIsChosen(t *testing.T) {
 	}
 }
 
-func TestAWeightedBasketIsRefusedNamingTheLineByItsCheckedID(t *testing.T) {
+func TestAWeightedBasketIsRefusedNamingTheLineByItsName(t *testing.T) {
 	f := happy()
 	f.baskets[0].Items[0].ID = "8d3adf81d8bd50a1bfaf646f"
+	f.baskets[0].Items[0].Name = "Bananas"
 	f.baskets[0].Items[0].Weighted = &wolt.WeightedInfo{Count: 1, PurchasedGrams: 500}
 	p, _ := prep(f)
 	_, err := p.Prepare(context.Background(), "acc", venue)
 	r, ok := IsRefusal(err)
-	if !ok || !strings.Contains(r.Error(), "sold by weight") || !strings.Contains(r.Error(), "8d3adf81d8bd50a1bfaf646f") || !strings.Contains(r.Error(), "Wolt app") {
+	if !ok || !strings.Contains(r.Error(), "sold by weight") || !strings.Contains(r.Error(), f.baskets[0].Items[0].Name) || strings.Contains(r.Error(), "8d3adf81d8bd50a1bfaf646f") || !strings.Contains(r.Error(), "Wolt app") {
 		t.Fatalf("err = %v", err)
 	}
 }
@@ -186,6 +187,23 @@ func TestTheItemsCarryWhatWoltGaveAndTheMenusLanguage(t *testing.T) {
 	}
 	if q.PreEstimate != "30-40" || p.purchaseRequest(q).PreEstimate != "30-40" {
 		t.Fatalf("estimate = %q", q.PreEstimate)
+	}
+}
+
+func TestItemNamesAreTaggedWithTheMenusLanguageNotTheConfiguredOne(t *testing.T) {
+	f := happy()
+	f.baskets[0].Language = "ru"
+	p, _ := prep(f)
+	p.Lang = "en"
+	q, err := p.Prepare(context.Background(), "acc", venue)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := q.Items[0].Name[0].Lang; got != "ru" {
+		t.Fatalf("name lang = %q, want the menu's", got)
+	}
+	if q.StoreName != f.baskets[0].Name {
+		t.Fatalf("store name = %q", q.StoreName)
 	}
 }
 

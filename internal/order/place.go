@@ -4,7 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"log"
+	"log/slog"
 	"strconv"
 	"strings"
 	"time"
@@ -463,7 +463,7 @@ func (p *Placer) send(ctx context.Context, account, code string, q Quote) (Resul
 	err := p.Attempts.Update(account, func(r *accounts.Record) error {
 		accounts.PruneAttempts(r, started, attemptsKeptFor)
 		return accounts.BeginAttempt(r, accounts.Attempt{
-			Key: key, Store: q.StoreID, Total: q.Total, BasketID: q.Bill.Basket.ID, StartedAt: started})
+			Key: key, Store: q.StoreID, Total: q.Total, StoreName: q.StoreName, BasketID: q.Bill.Basket.ID, StartedAt: started})
 	})
 	switch {
 	case errors.Is(err, accounts.ErrBasketOrdered):
@@ -581,7 +581,7 @@ func (p *Placer) removeBasket(ctx context.Context, account string, a accounts.At
 		return nil
 	})
 	if err != nil {
-		log.Printf("order: could not record that a basket is gone")
+		slog.Error("order: could not record that a basket is gone", "account", accounts.ShortID(account), "error", err)
 	}
 	return nil
 }
@@ -619,7 +619,7 @@ func (p *Placer) finish(account, key string, state accounts.AttemptState, orderI
 		return nil
 	})
 	if err != nil {
-		log.Printf("order: could not record the end of an attempt")
+		slog.Error("order: could not record the end of an attempt", "account", accounts.ShortID(account), "error", err)
 	}
 }
 

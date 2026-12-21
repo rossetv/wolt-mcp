@@ -79,8 +79,8 @@ type Preparer struct {
 	Quotes   *Quotes
 }
 
-// Preview is the quote as the basket stands now, with item names in lang (the language the menu was
-// read in), or a *Refusal when the order cannot be placed safely. It keeps no code.
+// Preview is the quote as the basket stands now, with item names in the store's menu language (lang
+// when Wolt gives none), or a *Refusal when the order cannot be placed safely. It keeps no code.
 func (p *Preparer) Preview(ctx context.Context, account string, v shop.Venue, lang string) (Quote, error) {
 	set, err := p.Accounts.Settings(ctx, account)
 	if err != nil {
@@ -116,12 +116,15 @@ func (p *Preparer) build(ctx context.Context, tok, account string, v shop.Venue,
 	if wolt.CheckID(b.ID) != nil {
 		return Quote{}, refuse("Wolt gave this basket no usable id")
 	}
+	if b.Language != "" {
+		lang = b.Language
+	}
 	for _, l := range b.Items {
 		if !l.Available {
 			return Quote{}, refuse("%s is not available", named("item", l.ID))
 		}
 		if l.Weighted != nil {
-			return Quote{}, byWeight(l.ID)
+			return Quote{}, byWeight(l.Name, l.ID)
 		}
 	}
 
@@ -200,7 +203,7 @@ func (p *Preparer) build(ctx context.Context, tok, account string, v shop.Venue,
 		expected = fmt.Sprintf("about %d minutes", info.EstimateMinutes)
 	}
 	return Quote{
-		Account: account, StoreID: v.ID, Bill: bill, Total: co.Total,
+		Account: account, StoreID: v.ID, StoreName: b.Name, Bill: bill, Total: co.Total,
 		Card: card, CardLabel: card.Label(), Address: addr, AddressName: addr.Name,
 		Expected: expected, Acknowledgments: acks,
 		Items: lines, DeliveryPrice: deliveryPrice(co, info.DeliveryFee.Amount), PreEstimate: preEstimate(info.EstimateLabel),
@@ -230,7 +233,7 @@ func (p *Preparer) purchaseItems(ctx context.Context, tok string, b wolt.Basket,
 			return nil, refuse("Wolt no longer lists %s", named("item", l.ID))
 		}
 		if it.ByWeight {
-			return nil, byWeight(l.ID)
+			return nil, byWeight(l.Name, l.ID)
 		}
 		pi := wolt.PurchaseItem{
 			ID: l.ID, Count: l.Count, Name: []wolt.LocalName{{Value: l.Name, Lang: lang}},
@@ -271,8 +274,12 @@ func deliveryPrice(co wolt.Checkout, fallback int64) int64 {
 }
 
 // byWeight refuses a basket with a line sold by weight: how such a line is ordered has not been seen.
-func byWeight(id string) error {
-	return &Refusal{Reason: "this basket has items sold by weight (" + named("item", id) + ")", Advice: "Order it in the Wolt app."}
+func byWeight(name, id string) error {
+	what := named("item", id)
+	if name != "" {
+		what = name
+	}
+	return &Refusal{Reason: "this basket has items sold by weight (" + what + ")", Advice: "Order it in the Wolt app."}
 }
 
 // preEstimate is the bare range of a delivery estimate label, such as "30-40" from "30-40 min", as
