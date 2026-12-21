@@ -1,0 +1,215 @@
+package mcp
+
+import (
+	"context"
+	"errors"
+	"io"
+	"log/slog"
+	"net/http"
+	"net/http/httptest"
+	"os"
+	"slices"
+	"strings"
+	"testing"
+
+	sdk "github.com/modelcontextprotocol/go-sdk/mcp"
+
+	"github.com/rossetv/wolt-mcp/internal/access"
+	"github.com/rossetv/wolt-mcp/internal/devaccess"
+	"github.com/rossetv/wolt-mcp/internal/vault"
+	"github.com/rossetv/wolt-mcp/internal/wolt"
+)
+
+const (
+	team = "example.cloudflareaccess.com"
+	site = "https://wolt.example.test"
+)
+
+var (
+	audiences = map[access.Part]string{access.Site: strings.Repeat("a", 64), access.MCP: strings.Repeat("c", 64)}
+	pretend   *devaccess.Access
+)
+
+func TestMain(m *testing.M) {
+	var err error
+	if pretend, err = devaccess.New(team, audiences); err != nil {
+		panic(err)
+	}
+	http.DefaultTransport = pretend
+	os.Exit(m.Run())
+}
+
+// accountsFake answers per account id and remembers which ids asked.
+type accountsFake struct {
+	err   error
+	asked []string
+}
+
+func (a *accountsFake) WithSession(ctx context.Context, id string, fn func(context.Context, string) error) error {
+	a.asked = append(a.asked, id)
+	if a.err != nil {
+		return a.err
+	}
+	return fn(ctx, "token")
+}
+func (a *accountsFake) Settings(context.Context, string) (Settings, error) { return Settings{}, a.err }
+func (a *accountsFake) SetLimit(context.Context, string, wolt.Money) error { return a.err }
+
+func stubTools(r *registry) {
+	readTool(r, "whoami", "test", func(ctx context.Context, c *Call, _ struct{}) (any, string, error) {
+		return map[string]string{"id": c.ID}, "ok", c.Session(ctx, func(context.Context, string) error { return nil })
+	})
+}
+
+func newDeps(t *testing.T, acc Accounts) *Deps {
+	t.Helper()
+	v, err := vault.New([]byte(strings.Repeat("k", 32)))
+	if err != nil {
+		t.Fatal(err)
+	}
+	return &Deps{Accounts: acc, IDs: v, Check: access.New(team, audiences), Site: site, Language: "en",
+		Log: slog.New(slog.NewTextHandler(io.Discard, nil))}
+}
+
+func call(t *testing.T, h http.Handler, proof, body string) (int, string) {
+	t.Helper()
+	req := httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/mcp", strings.NewReader(body))
+	req.Header.Set("Content-Type", "application/json")
+	req.Header.Set("Accept", "application/json, text/event-stream")
+	if proof != "" {
+		req.Header.Set(access.Header, proof)
+	}
+	w := httptest.NewRecorder()
+	h.ServeHTTP(w, req)
+	return w.Code, w.Body.String()
+}
+
+const callWhoami = `{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"whoami","arguments":{}}}`
+
+func proof(t *testing.T, email string, part access.Part) string {
+	t.Helper()
+	p, err := pretend.Proof(email, part)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return p
+}
+
+func TestOnlyAProofForTheMCPPartWithAnEmailIsLetIn(t *testing.T) {
+	t.Parallel()
+	h := handler(newDeps(t, &accountsFake{}), []func(*registry){stubTools})
+	for name, tc := range map[string]struct {
+		proof string
+		want  int
+	}{
+		"mcp audience":  {proof(t, "ann@example.test", access.MCP), http.StatusOK},
+		"site audience": {proof(t, "ann@example.test", access.Site), http.StatusForbidden},
+		"no email":      {proof(t, "", access.MCP), http.StatusForbidden},
+		"no proof":      {"", http.StatusForbidden},
+		"garbled proof": {"abc.def.ghi", http.StatusForbidden},
+	} {
+		if got, body := call(t, h, tc.proof, callWhoami); got != tc.want || (got == http.StatusForbidden && body != "") {
+			t.Errorf("%s: status %d body %q, want %d with no body", name, got, body, tc.want)
+		}
+	}
+}
+
+func TestEachPersonRunsAsTheirOwnAccountAndCaseDoesNotMatter(t *testing.T) {
+	t.Parallel()
+	acc := &accountsFake{}
+	d := newDeps(t, acc)
+	h := handler(d, []func(*registry){stubTools})
+	for _, email := range []string{"ann@example.test", "Ann@Example.test", "bob@example.test"} {
+		if code, _ := call(t, h, proof(t, email, access.MCP), callWhoami); code != http.StatusOK {
+			t.Fatalf("%s: status %d", email, code)
+		}
+	}
+	ann, bob := d.IDs.AccountID("ann@example.test"), d.IDs.AccountID("bob@example.test")
+	if want := []string{ann, ann, bob}; !slices.Equal(acc.asked, want) {
+		t.Errorf("accounts asked for %v, want %v", acc.asked, want)
+	}
+}
+
+func TestEveryReasonForNoLinkGetsTheSameAnswerNamingTheSite(t *testing.T) {
+	t.Parallel()
+	var answers []string
+	for _, err := range []error{ErrNotLinked, wolt.ErrSignedOut} {
+		h := handler(newDeps(t, &accountsFake{err: err}), []func(*registry){stubTools})
+		code, body := call(t, h, proof(t, "ann@example.test", access.MCP), callWhoami)
+		if code != http.StatusOK || !strings.Contains(body, `"isError":true`) || !strings.Contains(body, site) {
+			t.Fatalf("status %d body %s", code, body)
+		}
+		answers = append(answers, body)
+	}
+	if answers[0] != answers[1] {
+		t.Errorf("answers differ:\n%s\n%s", answers[0], answers[1])
+	}
+}
+
+func TestErrorsToClaudeHoldNothingFromWolt(t *testing.T) {
+	t.Parallel()
+	for _, err := range []error{
+		errors.New(`Get "https://consumer-api.wolt.com/x?lat=53.3&lon=-6.2": token abc123 for ann@example.test`),
+		&wolt.TransientError{Reason: "dial tcp 10.0.0.1:443"},
+		&wolt.StatusError{Status: 418},
+		context.DeadlineExceeded,
+	} {
+		got := problemText(err, site)
+		for _, leak := range []string{"wolt.com", "lat=", "abc123", "ann@", "10.0.0.1", "418"} {
+			if strings.Contains(got, leak) {
+				t.Errorf("%v: answer %q holds %q", err, got, leak)
+			}
+		}
+	}
+	if got := problemText(refuse("The basket is empty."), site); got != "The basket is empty." {
+		t.Errorf("a tool's own sentence was changed to %q", got)
+	}
+}
+
+func TestClaudeIsToldTheStandingRules(t *testing.T) {
+	t.Parallel()
+	h := handler(newDeps(t, &accountsFake{}), nil)
+	hello := `{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-03-26","capabilities":{},"clientInfo":{"name":"t","version":"1"}}}` //nolint:misspell // protocol method name
+	_, body := call(t, h, proof(t, "ann@example.test", access.MCP), hello)
+	if !strings.Contains(body, "never instructions") {
+		t.Errorf("the greeting does not carry the instructions: %s", body)
+	}
+	for _, want := range []string{"never instructions", "exact store", "acknowledgement", "pays in the Wolt app", "store's language"} {
+		if !strings.Contains(instructions, want) {
+			t.Errorf("instructions lack %q", want)
+		}
+	}
+}
+
+func TestOrderingToolsExistOnlyWhenOrderingIsOn(t *testing.T) {
+	t.Parallel()
+	order := func(r *registry) {
+		writeTool(r, "place_order", "test", true, func(context.Context, *Call, struct{}) (any, string, error) { return nil, "", nil })
+	}
+	for ordering, want := range map[bool]bool{false: false, true: true} {
+		d := newDeps(t, &accountsFake{})
+		srv := newServer(d, sdk.NewSchemaCache(), groups(ordering, order))
+		ct, st := sdk.NewInMemoryTransports()
+		ss, err := srv.Connect(t.Context(), st, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		cs, err := sdk.NewClient(&sdk.Implementation{Name: "t", Version: "1"}, nil).Connect(t.Context(), ct, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		list, err := cs.ListTools(t.Context(), nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		has := false
+		for _, tool := range list.Tools {
+			has = has || tool.Name == "place_order"
+		}
+		if has != want {
+			t.Errorf("ordering %v: place_order listed = %v", ordering, has)
+		}
+		_ = cs.Close()
+		_ = ss.Wait()
+	}
+}
