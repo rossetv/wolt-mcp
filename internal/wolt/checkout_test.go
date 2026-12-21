@@ -165,3 +165,24 @@ func TestCheckoutPreviewZeroCreditsAndFalseDisabledMeanNothing(t *testing.T) {
 		t.Fatalf("%+v", co)
 	}
 }
+
+func TestCheckoutPreviewAbsentOrNullCreditsMeanNoCredits(t *testing.T) {
+	for name, validation := range map[string]string{
+		"absent":   `{"use_token":null}`,
+		"null":     `{"credits_amount":null,"use_token":null}`,
+		"zero":     `{"credits_amount":0}`,
+		"positive": `{"credits_amount":300}`,
+	} {
+		answer := `{"payable_amount":500,"purchase_validation":` + validation + `,
+		 "payment_breakdown":{"total":{"amount":500},"unallocated":{"amount":0},"parts":[]},
+		 "call_to_action":{"enabled":true}}`
+		c := testClient(t, func(w http.ResponseWriter, r *http.Request) { _, _ = w.Write([]byte(answer)) })
+		co, err := c.CheckoutPreview(context.Background(), "tok", fixtureRequest(t))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if want := name == "positive"; co.CreditsApplied != want {
+			t.Errorf("%s: CreditsApplied = %v, want %v", name, co.CreditsApplied, want)
+		}
+	}
+}

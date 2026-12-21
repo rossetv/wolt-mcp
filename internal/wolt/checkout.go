@@ -275,6 +275,6 @@ func creditsInValidation(raw json.RawMessage) bool {
 		return false
 	}
 	var n float64
-	zero := json.Unmarshal(v.Credits, &n) == nil && n == 0 // null decodes to 0 too
+	zero := isNull(v.Credits) || json.Unmarshal(v.Credits, &n) == nil && n == 0
 	return !zero || !isNull(v.UseToken)
 }
