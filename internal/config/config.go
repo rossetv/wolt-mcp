@@ -1,0 +1,156 @@
+// Package config reads the settings of the installation and refuses to go on without valid ones.
+// It reads no secret: only the path of the key file.
+package config
+
+import (
+	"errors"
+	"fmt"
+	"net/url"
+	"os"
+	"path/filepath"
+	"regexp"
+	"strconv"
+	"strings"
+	"time"
+)
+
+// Mode is how the server runs.
+type Mode int
+
+const (
+	// Web serves many people behind Cloudflare Access.
+	Web Mode = iota
+	// Local serves one person on their own machine over stdio.
+	Local
+)
+
+var (
+	teamForm     = regexp.MustCompile(`^([a-z0-9-]+\.)+cloudflareaccess\.com$`)
+	audienceForm = regexp.MustCompile(`^[0-9a-f]{64}$`)
+	languageForm = regexp.MustCompile(`^[a-z]{2,3}$`)
+)
+
+// Config holds every setting. Access fields are empty in local mode.
+type Config struct {
+	Mode         Mode
+	Site         string // such as https://wolt.example.test, no slash at the end
+	Team         string // the Access team's host
+	AudienceSite string
+	AudienceMCP  string
+
+	Language     string
+	MaxAccounts  int
+	IdleAfter    time.Duration
+	PurgeAfter   time.Duration
+	DataDir      string
+	KeyFile      string
+	Listen       string
+	HealthListen string
+	Ordering     bool
+	LockFor      time.Duration
+	QuoteTTL     time.Duration
+}
+
+// Load reads the settings from the environment. The error names everything wrong, one to a line, and never a value.
+func Load(mode Mode) (Config, error) {
+	return load(os.Getenv, os.UserConfigDir, mode)
+}
+
+func load(getenv func(string) string, userConfigDir func() (string, error), mode Mode) (Config, error) {
+	var problems []error
+	bad := func(format string, args ...any) { problems = append(problems, fmt.Errorf(format, args...)) }
+	get := func(name string) string { return getenv("WOLT_MCP_" + name) }
+
+	text := func(name string, good func(string) bool, want string) string {
+		v := get(name)
+		switch {
+		case v == "":
+			bad("WOLT_MCP_%s is missing: it must be %s", name, want)
+		case !good(v):
+			bad("WOLT_MCP_%s is wrong: it must be %s", name, want)
+		default:
+			return v
+		}
+		return ""
+	}
+	number := func(name string, def, min, max int) int {
+		v := get(name)
+		if v == "" {
+			return def
+		}
+		n, err := strconv.Atoi(v)
+		if err != nil || n < min || n > max {
+			bad("WOLT_MCP_%s is wrong: it must be a whole number from %d to %d", name, min, max)
+			return def
+		}
+		return n
+	}
+	str := func(name, def string) string {
+		if v := get(name); v != "" {
+			return v
+		}
+		return def
+	}
+
+	c := Config{Mode: mode}
+
+	if mode == Web {
+		c.Site = text("SITE_URL", isSite, "the site's address in lower case, such as https://wolt.example.test, with nothing after the host")
+		c.Team = text("ACCESS_TEAM", teamForm.MatchString, "the Access team's host, such as example.cloudflareaccess.com")
+		c.AudienceSite = text("ACCESS_AUD_SITE", audienceForm.MatchString, "the audience tag of its Access application, 64 characters from 0-9 and a-f")
+		c.AudienceMCP = text("ACCESS_AUD_MCP", audienceForm.MatchString, "the audience tag of its Access application, 64 characters from 0-9 and a-f")
+		if c.AudienceSite != "" && c.AudienceSite == c.AudienceMCP {
+			bad("WOLT_MCP_ACCESS_AUD_SITE is the same as WOLT_MCP_ACCESS_AUD_MCP: each part needs an Access application of its own, or a proof for one opens the other")
+		}
+	}
+
+	c.Language = str("LANGUAGE", "en")
+	if !languageForm.MatchString(c.Language) {
+		bad("WOLT_MCP_LANGUAGE is wrong: it must be a short lower-case language code, such as en")
+	}
+	c.MaxAccounts = number("MAX_ACCOUNTS", 5, 1, 1_000_000)
+	idle := number("IDLE_DAYS", 30, 1, 36500)
+	purge := number("PURGE_DAYS", 90, 1, 36500)
+	if purge <= idle {
+		bad("WOLT_MCP_PURGE_DAYS is wrong: it must be more than WOLT_MCP_IDLE_DAYS")
+	}
+	c.IdleAfter = time.Duration(idle) * 24 * time.Hour
+	c.PurgeAfter = time.Duration(purge) * 24 * time.Hour
+
+	dataDir, keyFile := "/data", "/run/secrets/wolt_mcp_key"
+	if mode == Local {
+		base, err := userConfigDir()
+		if err != nil || base == "" {
+			if get("DATA_DIR") == "" || get("KEY_FILE") == "" {
+				bad("the user config folder cannot be found: set WOLT_MCP_DATA_DIR and WOLT_MCP_KEY_FILE")
+			}
+		}
+		dataDir = filepath.Join(base, "wolt-mcp")
+		keyFile = filepath.Join(dataDir, "key")
+	}
+	c.DataDir = str("DATA_DIR", dataDir)
+	c.KeyFile = str("KEY_FILE", keyFile)
+	c.Listen = str("LISTEN", ":8080")
+	c.HealthListen = str("HEALTH_LISTEN", ":8081")
+
+	switch get("ORDERING") {
+	case "", "off":
+	case "on":
+		c.Ordering = true
+	default:
+		bad("WOLT_MCP_ORDERING is wrong: it must be on or off")
+	}
+
+	c.LockFor = time.Duration(number("LOCK_MINUTES", 30, 1, 1_000_000)) * time.Minute
+	c.QuoteTTL = time.Duration(number("QUOTE_SECONDS", 300, 30, 900)) * time.Second
+
+	if len(problems) > 0 {
+		return Config{}, errors.Join(problems...)
+	}
+	return c, nil
+}
+
+func isSite(value string) bool {
+	u, err := url.Parse(value)
+	return err == nil && u.Hostname() != "" && value == "https://"+strings.ToLower(u.Host)
+}
