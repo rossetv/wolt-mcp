@@ -534,13 +534,17 @@ func TestResolvingAsOrderedRecordsTheOrderAndRemovesTheBasket(t *testing.T) {
 	}
 }
 
-func TestResolvingAsNotOrderedIsRefusedWhenTheHistoryShowsALaterOrder(t *testing.T) {
+func TestResolvingAsNotOrderedLooksAtTheHistoryForALaterLiveOrder(t *testing.T) {
 	for name, tc := range map[string]struct {
 		placed  time.Time
+		status  string
 		refused bool
 	}{
-		"an order after the attempt started": {noon.Add(time.Minute), true},
-		"an order long before it":            {noon.Add(-time.Hour), false},
+		"a live order after the attempt started":    {noon.Add(time.Minute), devwolt.StatusReceived, true},
+		"an order long before it":                   {noon.Add(-time.Hour), devwolt.StatusReceived, false},
+		"a cancelled order after the attempt":       {noon.Add(time.Minute), "cancelled", false},
+		"a rejected order after the attempt":        {noon.Add(time.Minute), "rejected", false},
+		"a status that is not one Wolt is known by": {noon.Add(time.Minute), "mystery", true},
 	} {
 		t.Run(name, func(t *testing.T) {
 			w := newWorld(t)
@@ -548,7 +552,8 @@ func TestResolvingAsNotOrderedIsRefusedWhenTheHistoryShowsALaterOrder(t *testing
 			if _, err := w.place(w.milkOrder(t)); err != nil {
 				t.Fatal(err)
 			}
-			id := w.fake.AddOrder(northside, map[string]int{milk: 8}, devwolt.StatusReceived, tc.placed)
+			id := w.fake.AddOrder(northside, map[string]int{milk: 8}, tc.status, tc.placed)
+			w.now = noon.Add(notOrderedAfter)
 			_, err := w.resolve(false)
 			if !tc.refused {
 				if err != nil {
@@ -562,6 +567,84 @@ func TestResolvingAsNotOrderedIsRefusedWhenTheHistoryShowsALaterOrder(t *testing
 			}
 		})
 	}
+}
+
+func TestACancelledNewestOrderDoesNotHideALiveOneBeforeIt(t *testing.T) {
+	w := newWorld(t)
+	w.fake.SetPurchaseMode(devwolt.PurchaseCut)
+	if _, err := w.place(w.milkOrder(t)); err != nil {
+		t.Fatal(err)
+	}
+	live := w.fake.AddOrder(northside, map[string]int{milk: 8}, devwolt.StatusReceived, noon.Add(time.Minute))
+	w.fake.AddOrder(northside, map[string]int{milk: 8}, "cancelled", noon.Add(2*time.Minute))
+	w.now = noon.Add(notOrderedAfter)
+	_, err := w.resolve(false)
+	refusedAs(t, err, VerbResolve, live)
+}
+
+func TestALaterOrderIsHandedBackToThePersonWithTheSafeChoice(t *testing.T) {
+	w := newWorld(t)
+	w.fake.SetPurchaseMode(devwolt.PurchaseCut)
+	if _, err := w.place(w.milkOrder(t)); err != nil {
+		t.Fatal(err)
+	}
+	w.fake.AddOrder(northside, map[string]int{milk: 8}, devwolt.StatusReceived, noon.Add(time.Minute))
+	w.now = noon.Add(notOrderedAfter)
+	_, err := w.resolve(false)
+	refusedAs(t, err, VerbResolve, "ask the person", "card transaction", "never sends anything", "safe choice")
+}
+
+func TestNotOrderedWaitsTenMinutesFromTheStartButOrderedDoesNot(t *testing.T) {
+	w := newWorld(t)
+	w.fake.SetPurchaseMode(devwolt.PurchaseCut)
+	if _, err := w.place(w.milkOrder(t)); err != nil {
+		t.Fatal(err)
+	}
+	w.now = noon.Add(notOrderedAfter - time.Second)
+	_, err := w.resolve(false)
+	refusedAs(t, err, VerbResolve, "12:10 UTC", "ordered at any time")
+	if a := w.acc.attempts(); a[0].State != accounts.AttemptUnknown {
+		t.Fatalf("attempts = %+v", a)
+	}
+
+	w.now = noon.Add(notOrderedAfter)
+	if _, err := w.resolve(false); err != nil {
+		t.Fatalf("at ten minutes: %v", err)
+	}
+
+	// An order that went through is recorded at once.
+	w.fake.SetPurchaseMode(devwolt.PurchaseCut)
+	if _, err := w.place(w.milkOrder(t)); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := w.resolve(true); err != nil {
+		t.Fatalf("ordered at once: %v", err)
+	}
+}
+
+func TestABasketIdOfAnOrderedBasketThatIsGoneIsANewBasket(t *testing.T) {
+	s := newSim()
+	st := s.shops[0]
+	ctx := context.Background()
+	s.placeNew(t, ctx, st)
+	if s.purchases != 1 || len(s.baskets) != 1 {
+		t.Fatalf("purchases = %d, baskets = %d", s.purchases, len(s.baskets))
+	}
+	s.refill(st, true)
+	s.placeNew(t, ctx, st)
+	if s.purchases != 2 {
+		t.Fatalf("%d purchases: the new basket with the old id was not ordered", s.purchases)
+	}
+}
+
+func TestABasketOrderedAtAnotherStoreThatMayStillBeThereRefusesAtPrepare(t *testing.T) {
+	s := newSim()
+	other := s.shops[1]
+	st := s.shops[0]
+	s.acc.rec.Attempts = append(s.acc.rec.Attempts, accounts.Attempt{Key: "k", Store: other.id, BasketID: s.baskets[0].ID,
+		State: accounts.AttemptPlaced, BasketPending: true, StartedAt: noon, FinishedAt: noon})
+	_, err := s.p.Prepare(context.Background(), "acc", shop.Venue{ID: st.id})
+	refusedAs(t, err, VerbPrepare, "already placed", "clear that basket in the Wolt app")
 }
 
 func TestResolvingWithNothingUnclearIsRefused(t *testing.T) {

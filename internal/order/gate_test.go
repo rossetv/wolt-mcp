@@ -2,36 +2,99 @@ package order
 
 import (
 	"context"
+	"errors"
 	"fmt"
+	"io"
+	"log"
 	"math/rand/v2"
+	"os"
 	"slices"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
 	"github.com/rossetv/wolt-mcp/internal/accounts"
+	"github.com/rossetv/wolt-mcp/internal/shop"
 	"github.com/rossetv/wolt-mcp/internal/wolt"
 )
 
-// sim is Wolt and the account store in memory, scripted step by step, with a model of when a
-// purchase may go out: once one went out, no other may until Wolt refused it, Wolt's details showed
-// the order cancelled, or resolve_order recorded that nothing was ordered.
+const simAccount = "acc"
+
+// maxHistoryLag is the longest Wolt takes to list a new order in the history, in the model. It is
+// shorter than the wait before an order may be recorded as not made, which is what makes that wait
+// enough.
+const maxHistoryLag = notOrderedAfter - time.Minute
+
+// flakyStore is the account store whose next write can be made to fail, as a full disk would.
+type flakyStore struct {
+	*memAccounts
+	mu   sync.Mutex
+	fail bool
+}
+
+func (k *flakyStore) arm() {
+	k.mu.Lock()
+	k.fail = true
+	k.mu.Unlock()
+}
+
+func (k *flakyStore) Update(id string, fn func(*accounts.Record) error) error {
+	k.mu.Lock()
+	failed := k.fail
+	k.fail = false
+	k.mu.Unlock()
+	if failed {
+		return errors.New("disk full")
+	}
+	return k.memAccounts.Update(id, fn)
+}
+
+// shopSim is what the model knows about one store.
+type shopSim struct {
+	id         string
+	next       string // what the next purchase does
+	failEnd    bool   // the write that ends the next purchase's attempt fails
+	unsure     bool   // the latest purchase may have made an order the record does not show
+	blind      bool   // ... and the record cannot find it out by Wolt's id either
+	pending    string // the order Wolt named for the latest purchase
+	last       string // the order the latest purchase really made
+	lastBasket string // the id of the basket the store had last
+}
+
+type basketKey struct {
+	id  string
+	gen int
+}
+
+type orderRec struct {
+	store  string
+	at     time.Time
+	lag    time.Duration // how long Wolt takes to list it in the history
+	status string
+	basket basketKey // zero for an order not made by a purchase of ours
+}
+
+// sim is Wolt and the account store in memory, scripted step by step, with a model of what Wolt
+// really holds, so that it can say when an order went out that should not have, or when an order
+// was recorded as not made that was. It is safe for one goroutine per store.
 type sim struct {
-	f   *fake
+	mu sync.Mutex // guards all that follows, and the baskets and bill of the fake
+	*fake
 	acc *memAccounts
+	end *flakyStore
 	now time.Time
 	p   *Placer
 
-	next        string // what the next purchase does
-	lookup      string // how an order is answered by id
+	shops       []*shopSim
+	lookup      string // how an order is answered by id: normal, error or not found
 	deleteFails bool
 
-	seq     int
-	pending string               // the order Wolt last named
-	made    map[string]time.Time // orders that exist, by id
-	order   []string             // their ids, oldest first
+	seq, basketSeq int
+	orders         map[string]*orderRec
+	order          []string // their ids, oldest first
+	gen            map[string]int
 
-	open      bool
 	purchases int
 	violation string
 }
@@ -39,96 +102,224 @@ type sim struct {
 func newSim() *sim {
 	f := happy()
 	f.bill.Checkout.Toasts = nil
-	s := &sim{f: f, acc: &memAccounts{}, now: noon, next: "ok", lookup: "live", made: map[string]time.Time{}, open: true}
+	f.baskets = nil
+	acc := &memAccounts{}
+	s := &sim{fake: f, acc: acc, end: &flakyStore{memAccounts: acc}, now: noon, lookup: "normal",
+		orders: map[string]*orderRec{}, gen: map[string]int{}}
+	for _, id := range []string{"v1", "v2"} {
+		st := &shopSim{id: id, next: "ok"}
+		s.shops = append(s.shops, st)
+		s.refill(st, false)
+	}
 	s.restart()
 	return s
 }
 
+func (s *sim) clock() time.Time {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.now
+}
+
 func (s *sim) restart() {
 	accounts.MarkStaleSending(&s.acc.rec, s.now)
-	clock := func() time.Time { return s.now }
-	s.p = &Placer{Preparer: &Preparer{Accounts: s.f, Wolt: s.f, Shop: s.f, Quotes: &Quotes{Now: clock}},
-		Wolt: s, Attempts: s.acc, Now: clock}
+	s.p = &Placer{Preparer: &Preparer{Accounts: s, Wolt: s, Shop: s, Quotes: &Quotes{Now: s.clock}},
+		Wolt: s, Attempts: s.end, Now: s.clock}
+}
+
+func (s *sim) flag(format string, a ...any) {
+	if s.violation == "" {
+		s.violation = fmt.Sprintf(format, a...)
+	}
+}
+
+func (s *sim) shop(id string) *shopSim {
+	for _, st := range s.shops {
+		if st.id == id {
+			return st
+		}
+	}
+	return nil
+}
+
+func (s *sim) otherShop(st *shopSim) *shopSim {
+	if s.shops[0] == st {
+		return s.shops[1]
+	}
+	return s.shops[0]
+}
+
+func (s *sim) basketAt(store string) (wolt.Basket, bool) {
+	return shop.FindBasket(s.baskets, store)
+}
+
+// refill puts a basket back at the store if it has none, with the id of the last one when same.
+func (s *sim) refill(st *shopSim, same bool) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if _, ok := s.basketAt(st.id); ok {
+		return
+	}
+	id := st.lastBasket
+	if id == "" || !same {
+		s.basketSeq++
+		id = fmt.Sprintf("b%023x", s.basketSeq)
+	}
+	st.lastBasket = id
+	s.gen[id]++
+	s.baskets = append(s.baskets, wolt.Basket{ID: id, VenueID: st.id, Slug: "shop", Currency: "EUR",
+		Items: []wolt.BasketItem{{ID: "i1", Name: "Milk", Count: 1, Price: 900, Available: true}}})
+}
+
+func (s *sim) Baskets(context.Context, string) ([]wolt.Basket, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return slices.Clone(s.baskets), nil
+}
+
+func (s *sim) Quote(_ context.Context, _ string, b wolt.Basket, _ wolt.Address) (shop.Bill, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.bill.Basket = b
+	return s.bill, nil
+}
+
+// newOrder makes an order at the store that really exists, from the basket when given.
+func (s *sim) newOrder(store string, basket basketKey) string {
+	s.seq++
+	id := fmt.Sprintf("%024x", s.seq)
+	s.orders[id] = &orderRec{store: store, at: s.now, lag: time.Duration(s.seq%10) * maxHistoryLag / 9, status: "received", basket: basket}
+	s.order = append(s.order, id)
+	return id
 }
 
 func (s *sim) Purchase(_ context.Context, _ string, r wolt.PurchaseRequest) wolt.Outcome {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	st := s.shop(r.VenueID)
 	s.purchases++
-	if !s.open {
-		s.violation = fmt.Sprintf("purchase %d went out while an earlier one may stand", s.purchases)
+	var from basketKey
+	if b, ok := s.basketAt(st.id); ok {
+		from = basketKey{b.ID, s.gen[b.ID]}
 	}
-	s.open = false
-	s.seq++
-	id := fmt.Sprintf("%024x", s.seq)
-	exists := func() {
-		s.made[id] = s.now
-		s.order = append(s.order, id)
+	if st.unsure {
+		s.flag("purchase %d at %s went out while an earlier one may stand", s.purchases, st.id)
 	}
-	switch s.next {
+	for _, id := range s.order {
+		if o := s.orders[id]; o.basket == from && o.status != "cancelled" {
+			s.flag("purchase %d at %s ordered a basket that was already ordered", s.purchases, st.id)
+		}
+	}
+	st.last, st.pending = "", ""
+	made := func() string {
+		st.last = s.newOrder(st.id, from)
+		return st.last
+	}
+	var out wolt.Outcome
+	switch st.next {
 	case "ok":
-		exists()
-		return wolt.Outcome{Kind: wolt.OutcomeSuccess, OrderID: id, Charged: wolt.Money{Amount: r.Total, Currency: r.Currency}}
+		out = wolt.Outcome{Kind: wolt.OutcomeSuccess, OrderID: made(), Charged: wolt.Money{Amount: r.Total, Currency: r.Currency}}
 	case "lost": // it went through and the answer was lost
-		exists()
-		return wolt.Outcome{Kind: wolt.OutcomeUnknown}
+		made()
+		out = wolt.Outcome{Kind: wolt.OutcomeUnknown}
 	case "cut": // it never reached Wolt
-		return wolt.Outcome{Kind: wolt.OutcomeUnknown}
+		out = wolt.Outcome{Kind: wolt.OutcomeUnknown}
 	case "named":
-		exists()
-		s.pending = id
-		return wolt.Outcome{Kind: wolt.OutcomeUnknown, OrderID: id}
-	case "named-not":
-		s.pending = id
-		return wolt.Outcome{Kind: wolt.OutcomeUnknown, OrderID: id}
+		st.pending = made()
+		out = wolt.Outcome{Kind: wolt.OutcomeUnknown, OrderID: st.pending}
+	case "named-not": // Wolt named an order that does not exist
+		s.seq++
+		st.pending = fmt.Sprintf("%024x", s.seq)
+		out = wolt.Outcome{Kind: wolt.OutcomeUnknown, OrderID: st.pending}
+	case "named-other": // it went through, and Wolt named an order at the other store
+		made()
+		other := s.otherShop(st)
+		if len(s.order) > 0 {
+			for _, id := range slices.Backward(s.order) {
+				if s.orders[id].store == other.id {
+					st.pending = id
+					break
+				}
+			}
+		}
+		if st.pending == "" {
+			st.pending = s.newOrder(other.id, basketKey{})
+		}
+		out = wolt.Outcome{Kind: wolt.OutcomeUnknown, OrderID: st.pending}
+	default:
+		out = wolt.Outcome{Kind: wolt.OutcomeNeedsApp, Reason: "refused"}
 	}
-	s.open = true
-	return wolt.Outcome{Kind: wolt.OutcomeNeedsApp, Reason: "refused"}
+	st.unsure = out.Kind == wolt.OutcomeUnknown
+	if st.failEnd {
+		st.failEnd = false
+		st.unsure, st.blind = true, true
+		s.end.arm()
+	}
+	return out
 }
 
 func (s *sim) OrderByID(_ context.Context, _, id string) (*wolt.Tracking, error) {
-	code := "received"
+	s.mu.Lock()
+	defer s.mu.Unlock()
 	switch s.lookup {
 	case "error":
 		return nil, &wolt.TransientError{Reason: "timeout"}
 	case "not found":
 		return nil, &wolt.StatusError{Status: 404}
-	case "cancelled":
-		code = "cancelled"
-		if id == s.pending {
-			s.open = true
+	}
+	o := s.orders[id]
+	if o == nil {
+		return nil, &wolt.StatusError{Status: 404}
+	}
+	// An order Wolt named, found at its own store, settles the attempt.
+	for _, st := range s.shops {
+		if st.pending == id && st.id == o.store && !st.blind {
+			st.unsure = false
 		}
 	}
-	return &wolt.Tracking{OrderID: id, StoreID: "v1", StatusCode: code, PlacedAt: s.made[id]}, nil
+	return &wolt.Tracking{OrderID: id, StoreID: o.store, StatusCode: o.status, PlacedAt: o.at}, nil
 }
 
 func (s *sim) OrderHistory(context.Context, string, int) ([]wolt.Order, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
 	var out []wolt.Order
 	for _, id := range slices.Backward(s.order) {
-		out = append(out, wolt.Order{ID: id, StoreID: "v1"})
+		if o := s.orders[id]; !s.now.Before(o.at.Add(o.lag)) {
+			out = append(out, wolt.Order{ID: id, StoreID: o.store})
+		}
 	}
 	return out, nil
 }
 
 func (s *sim) DeleteBaskets(_ context.Context, _ string, ids []string) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
 	if s.deleteFails {
 		return &wolt.TransientError{Reason: "status 503"}
 	}
-	s.f.baskets = slices.DeleteFunc(s.f.baskets, func(b wolt.Basket) bool { return slices.Contains(ids, b.ID) })
+	s.baskets = slices.DeleteFunc(s.baskets, func(b wolt.Basket) bool { return slices.Contains(ids, b.ID) })
 	return nil
 }
 
 // simSteps are the steps a run draws from; preparing and placing come up most, so runs reach far.
 var simSteps = []string{
-	"prepare", "prepare", "prepare", "place last", "place last", "place last", "place any", "restart", "later",
-	"next ok", "next lost", "next cut", "next named", "next named-not", "next refused",
-	"lookup live", "lookup cancelled", "lookup not found", "lookup error",
-	"delete fails", "delete works", "resolve ordered", "resolve not ordered",
+	"prepare", "prepare", "prepare", "place last", "place last", "place last", "place any", "later 1", "later 5", "later 11", "later 60",
+	"next ok", "next lost", "next cut", "next named", "next named-not", "next named-other", "next refused",
+	"lookup normal", "lookup cancelled", "lookup not found", "lookup error",
+	"delete fails", "delete works", "resolve ordered", "resolve not ordered", "resolve not ordered",
+	"refill new", "refill same", "refill same", "cancel",
+	"restart", "write fails",
 }
 
-func (s *sim) step(ctx context.Context, op string, codes *[]Quote, rng *rand.Rand) {
-	place := func(q Quote) { _, _ = s.p.Place(ctx, "acc", q.Code, q.StoreID, q.Total) }
+// concurrentSteps are those that do not need the whole server to stop.
+var concurrentSteps = slices.DeleteFunc(slices.Clone(simSteps), func(op string) bool { return op == "restart" || op == "write fails" })
+
+func (s *sim) step(ctx context.Context, op string, st *shopSim, codes *[]Quote, rng *rand.Rand) {
+	place := func(q Quote) { _, _ = s.p.Place(ctx, simAccount, q.Code, q.StoreID, q.Total) }
 	switch kind, arg, _ := strings.Cut(op, " "); kind {
 	case "prepare":
-		if q, err := s.p.Prepare(ctx, "acc", venue); err == nil {
+		if q, err := s.p.Prepare(ctx, simAccount, shop.Venue{ID: st.id}); err == nil {
 			*codes = append(*codes, q)
 		}
 	case "place":
@@ -143,35 +334,126 @@ func (s *sim) step(ctx context.Context, op string, codes *[]Quote, rng *rand.Ran
 	case "restart":
 		s.restart()
 	case "later":
-		s.now = s.now.Add(time.Hour)
+		// Time passes between the steps of a store, never inside one, as the clock of a purchase is read in it.
+		for _, other := range s.shops {
+			defer shop.Lock(simAccount, other.id)()
+		}
+		s.mu.Lock()
+		min := map[string]int{"1": 1, "5": 5, "11": 11, "60": 60}[arg]
+		s.now = s.now.Add(time.Duration(min) * time.Minute)
+		s.mu.Unlock()
 	case "next":
-		s.next = arg
+		s.mu.Lock()
+		st.next = arg
+		s.mu.Unlock()
+	case "write":
+		s.mu.Lock()
+		st.failEnd = true
+		s.mu.Unlock()
 	case "lookup":
+		s.mu.Lock()
 		s.lookup = arg
+		if arg == "cancelled" { // the latest order is cancelled, and lookups go back to normal
+			s.lookup = "normal"
+			if o := s.orders[st.last]; o != nil {
+				o.status = "cancelled"
+			}
+		}
+		s.mu.Unlock()
+	case "cancel":
+		s.mu.Lock()
+		if o := s.orders[st.last]; o != nil {
+			o.status = "cancelled"
+		}
+		s.mu.Unlock()
 	case "delete":
+		s.mu.Lock()
 		s.deleteFails = arg == "fails"
+		s.mu.Unlock()
+	case "refill":
+		s.refill(st, arg == "same")
 	case "resolve":
 		ordered := arg == "ordered"
-		if _, err := s.p.Resolve(ctx, "acc", "v1", ordered, ""); err == nil && !ordered {
-			s.open = true
+		_, err := s.p.Resolve(ctx, simAccount, st.id, ordered, "")
+		s.mu.Lock()
+		defer s.mu.Unlock()
+		if err != nil {
+			return
+		}
+		if o := s.orders[st.last]; !ordered && o != nil && o.status != "cancelled" {
+			s.flag("recorded as not ordered at %s while order %s exists", st.id, st.last)
+		}
+		st.unsure, st.blind = false, false
+	}
+}
+
+// drive runs a script of steps at random against the stores it is given, and says what it did.
+func (s *sim) drive(ctx context.Context, rng *rand.Rand, steps []string, stores []*shopSim, n int, done *[]string) {
+	var codes []Quote
+	for range n {
+		op := steps[rng.IntN(len(steps))]
+		st := stores[rng.IntN(len(stores))]
+		*done = append(*done, st.id+" "+op)
+		s.step(ctx, op, st, &codes, rng)
+	}
+}
+
+// quiet silences the log of a placer whose end-of-attempt writes are made to fail.
+func quiet(t *testing.T) {
+	t.Helper()
+	log.SetOutput(io.Discard)
+	t.Cleanup(func() { log.SetOutput(os.Stderr) })
+}
+
+func (s *sim) failure() string {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.violation
+}
+
+func (s *sim) placeNew(t *testing.T, ctx context.Context, st *shopSim) {
+	t.Helper()
+	q, err := s.p.Prepare(ctx, simAccount, shop.Venue{ID: st.id})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.p.Place(ctx, simAccount, q.Code, q.StoreID, q.Total); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestNoSecondPurchaseGoesOutWhileAnEarlierOneMayStandAndNoRealOrderIsRecordedAsNotMade(t *testing.T) {
+	quiet(t)
+	rng := rand.New(rand.NewPCG(1, 2))
+	ctx := context.Background()
+	for run := range 4000 {
+		s := newSim()
+		var done []string
+		s.drive(ctx, rng, simSteps, s.shops, 60, &done)
+		if v := s.failure(); v != "" {
+			t.Fatalf("run %d: %s after: %s", run, v, strings.Join(done, ", "))
 		}
 	}
 }
 
-func TestNoSecondPurchaseGoesOutWhileAnEarlierOneMayStand(t *testing.T) {
-	rng := rand.New(rand.NewPCG(1, 2))
+func TestTwoStoresOrderingAtOnceNeverBreakTheRules(t *testing.T) {
+	quiet(t)
 	ctx := context.Background()
-	for run := range 1000 {
+	for run := range 400 {
 		s := newSim()
-		var codes []Quote
-		var done []string
-		for range 30 {
-			op := simSteps[rng.IntN(len(simSteps))]
-			done = append(done, op)
-			s.step(ctx, op, &codes, rng)
-			if s.violation != "" {
-				t.Fatalf("run %d: %s after: %s", run, s.violation, strings.Join(done, ", "))
-			}
+		done := make([][]string, len(s.shops))
+		var wg sync.WaitGroup
+		for i, st := range s.shops {
+			wg.Add(1)
+			go func() {
+				defer wg.Done()
+				rng := rand.New(rand.NewPCG(uint64(run), uint64(i+1)))
+				s.drive(ctx, rng, concurrentSteps, []*shopSim{st}, 60, &done[i])
+			}()
+		}
+		wg.Wait()
+		if v := s.failure(); v != "" {
+			t.Fatalf("run %d: %s after: %s | %s", run, v, strings.Join(done[0], ", "), strings.Join(done[1], ", "))
 		}
 	}
 }
