@@ -6,7 +6,7 @@ import (
 	"crypto/tls"
 	"crypto/x509"
 	"image"
-	"image/color"
+	"image/color" //nolint:misspell // standard library name
 	"image/jpeg"
 	"image/png"
 	"net"
@@ -19,7 +19,7 @@ import (
 func encodePNG(w, h int) []byte {
 	m := image.NewRGBA(image.Rect(0, 0, w, h))
 	for x := 0; x < w; x++ {
-		m.Set(x, 0, color.RGBA{200, 10, 10, 255})
+		m.Set(x, 0, color.RGBA{200, 10, 10, 255}) //nolint:misspell // standard library name
 	}
 	var b bytes.Buffer
 	_ = png.Encode(&b, m)
