@@ -120,3 +120,20 @@ func TestMergeRemovingALineThatIsNotThereChangesNothing(t *testing.T) {
 		t.Fatalf("%v", out)
 	}
 }
+
+func TestMergeRefusesACountForAnItemSoldByWeightAndLeavesTheBasketAlone(t *testing.T) {
+	cur := []wolt.BasketItem{{ID: "bread", Name: "Bread", Count: 1, Price: 275}}
+	lines, out := Merge(cur, catalogue, []Line{{ItemID: "apple", Quantity: 3}})
+	if out[0].Result != NeedsGrams || len(lines) != 1 || lines[0].ID != "bread" {
+		t.Fatalf("%v %+v", out, lines)
+	}
+}
+
+func TestMergeCapsAWeighedItemAtItsMaximumSteps(t *testing.T) {
+	cat := map[string]wolt.Item{"ham": {ID: "ham", Name: "Ham", InStock: true, ByWeight: true, GramsPerStep: 100,
+		MaxQuantity: 5, PricePerKg: &wolt.Money{Amount: 1000, Currency: "EUR"}}}
+	lines, out := Merge(nil, cat, []Line{{ItemID: "ham", Grams: 2000}})
+	if out[0].Result != Capped || lines[0].Weighted.PurchasedGrams != 500 || lines[0].Price != wolt.WeightedPrice(1000, 500) {
+		t.Fatalf("%v %+v", out, lines)
+	}
+}

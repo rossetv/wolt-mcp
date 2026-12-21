@@ -15,7 +15,7 @@ const (
 )
 
 // Line is one requested change. Quantity is the count to set (0 removes the line). For an item sold
-// by weight, Grams is the weight to set; when it is 0, Quantity counts steps of the item's weight step.
+// by weight, Grams is the weight to set; a Quantity alone is not read as a weight and gets NeedsGrams.
 type Line struct {
 	ItemID   string
 	Quantity int
@@ -34,6 +34,7 @@ const (
 	Capped       Result = "capped"
 	NotFound     Result = "not_found"
 	NeedsOptions Result = "needs_options"
+	NeedsGrams   Result = "needs_grams"
 	Invalid      Result = "invalid"
 )
 
@@ -88,7 +89,7 @@ func Merge(current []wolt.BasketItem, items map[string]wolt.Item, req []Line) ([
 		default:
 			var line wolt.WriteLine
 			line, res = build(it, r)
-			if res == Invalid {
+			if res == Invalid || res == NeedsGrams {
 				break
 			}
 			if at >= 0 {
@@ -110,24 +111,28 @@ func Merge(current []wolt.BasketItem, items map[string]wolt.Item, req []Line) ([
 }
 
 // build makes the line for an item at the requested amount. The result is Capped when the amount
-// was cut to the item's maximum, Invalid when the request does not fit the item, else Added.
+// was cut to the item's maximum (for a weighed item, that many weight steps), Invalid when the request
+// does not fit the item, NeedsGrams for a weighed item asked for by count, else Added.
 func build(it wolt.Item, r Line) (wolt.WriteLine, Result) {
 	w := wolt.WriteLine{ID: it.ID, Name: it.Name, Options: json.RawMessage("[]")}
 	if r.Quantity > MaxQuantity || r.Grams > MaxGrams {
 		return w, Invalid
 	}
 	if it.ByWeight {
-		grams := r.Grams
-		if grams == 0 {
-			grams = r.Quantity * it.GramsPerStep
+		if r.Grams == 0 {
+			return w, NeedsGrams
 		}
-		if grams <= 0 || grams > MaxGrams || it.PricePerKg == nil {
+		grams, res := r.Grams, Added
+		if it.MaxQuantity > 0 && it.GramsPerStep > 0 && grams > it.MaxQuantity*it.GramsPerStep {
+			grams, res = it.MaxQuantity*it.GramsPerStep, Capped
+		}
+		if grams > MaxGrams || it.PricePerKg == nil {
 			return w, Invalid
 		}
 		w.Count = 1
 		w.Price = wolt.WeightedPrice(it.PricePerKg.Amount, grams)
 		w.Weighted = &wolt.WeightedInfo{Count: 1, PurchasedGrams: grams}
-		return w, Added
+		return w, res
 	}
 	if r.Grams != 0 {
 		return w, Invalid
