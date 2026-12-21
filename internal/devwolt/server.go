@@ -62,6 +62,7 @@ type Server struct {
 	basketSeq int
 	orders    []*order
 	orderSeq  int
+	desk      desk
 }
 
 // New returns a Server with no baskets.
@@ -157,6 +158,10 @@ func route(method, p string) (host, name string, rest []string) {
 		return HostConsumer, "orders", nil
 	case method == "GET" && p == "/v2/order_details/by_ids":
 		return HostRestaurant, "orderdetails", nil
+	case method == "POST" && p == "/v2/purchases":
+		return HostRestaurant, "purchase", nil
+	case method == "POST" && p == "/v1/post-checkout-config":
+		return HostRestaurant, "postcheckout", nil
 	case method == "POST" && p == "/v1/payment-methods/checkout":
 		return HostPayment, "payment", nil
 	}
@@ -233,6 +238,10 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, 200, s.ordersPage())
 	case "orderdetails":
 		s.orderDetails(w, r)
+	case "purchase":
+		s.purchase(w, r)
+	case "postcheckout":
+		s.postCheckoutConfig(w, r)
 	case "payment":
 		writeJSON(w, 200, paymentMethods())
 	}
