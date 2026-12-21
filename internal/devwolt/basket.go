@@ -1,0 +1,163 @@
+package devwolt
+
+import (
+	"encoding/json"
+	"fmt"
+	"net/http"
+	"sort"
+)
+
+type basket struct {
+	id      string
+	venue   *store
+	lines   []line
+	updated int64
+}
+
+type line struct {
+	ID       string          `json:"id"`
+	Name     string          `json:"name"`
+	Count    int             `json:"count"`
+	Price    *int64          `json:"price"`
+	Options  json.RawMessage `json:"options"`
+	Subst    json.RawMessage `json:"substitution_settings"`
+	Weighted json.RawMessage `json:"weighted_item_info"`
+}
+
+func (b *basket) subtotal() (sum int64) {
+	for _, l := range b.lines {
+		sum += *l.Price
+	}
+	return sum
+}
+
+func raw(m json.RawMessage) any {
+	if len(m) == 0 {
+		return nil
+	}
+	return m
+}
+
+// basketsJSON must be called without the lock held.
+func (s *Server) basketsJSON() map[string]any {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	bs := make([]*basket, 0, len(s.baskets))
+	for _, b := range s.baskets {
+		bs = append(bs, b)
+	}
+	sort.Slice(bs, func(i, j int) bool { return bs[i].id < bs[j].id })
+	out := []any{}
+	for _, b := range bs {
+		items := []any{}
+		for _, l := range b.lines {
+			it := b.venue.item(l.ID)
+			items = append(items, map[string]any{"id": l.ID, "name": l.Name, "count": l.Count, "price": *l.Price,
+				"is_available": it != nil && it.stock > 0, "options": raw(l.Options),
+				"substitution_settings": raw(l.Subst), "weighted_item_info": raw(l.Weighted)})
+		}
+		out = append(out, map[string]any{"id": b.id, "total": euro(b.subtotal()), "timestamp_updated": b.updated, "items": items,
+			"venue": map[string]any{"id": b.venue.id, "name": b.venue.name, "slug": b.venue.slug, "country": "FIN",
+				"city_slug": "helsinki", "currency": "EUR", "language": "en", "product_line": "grocery", "available": true}})
+	}
+	return map[string]any{"baskets": out}
+}
+
+func (s *Server) writeBasket(w http.ResponseWriter, r *http.Request) {
+	var in struct {
+		VenueID string `json:"venue_id"`
+		Items   []line `json:"items"`
+	}
+	if !readBody(w, r, &in) {
+		return
+	}
+	st := storeByID(in.VenueID)
+	if st == nil {
+		fail(w, http.StatusBadRequest, "unknown_venue")
+		return
+	}
+	for _, l := range in.Items {
+		if l.ID == "" || l.Count < 1 || l.Price == nil {
+			fail(w, http.StatusBadRequest, "bad_line")
+			return
+		}
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if len(in.Items) == 0 {
+		delete(s.baskets, st.id)
+		writeJSON(w, 200, map[string]any{})
+		return
+	}
+	b := s.baskets[st.id]
+	if b == nil {
+		s.basketSeq++
+		b = &basket{id: fmt.Sprintf("%024x", s.basketSeq), venue: st}
+		s.baskets[st.id] = b
+	}
+	b.lines, b.updated = in.Items, b.updated+1
+	writeJSON(w, 200, map[string]any{})
+}
+
+func (s *Server) deleteBaskets(w http.ResponseWriter, r *http.Request) {
+	var in struct {
+		IDs []string `json:"ids"`
+	}
+	if !readBody(w, r, &in) {
+		return
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	for _, id := range in.IDs {
+		for v, b := range s.baskets {
+			if b.id == id {
+				delete(s.baskets, v)
+			}
+		}
+	}
+	writeJSON(w, 200, map[string]any{})
+}
+
+func (s *Server) checkout(w http.ResponseWriter, r *http.Request) {
+	var in struct {
+		Plan struct {
+			Venue struct {
+				ID string `json:"id"`
+			} `json:"venue"`
+		} `json:"purchase_plan"`
+	}
+	if !readBody(w, r, &in) {
+		return
+	}
+	s.mu.Lock()
+	b := s.baskets[in.Plan.Venue.ID]
+	s.mu.Unlock()
+	if b == nil {
+		fail(w, http.StatusBadRequest, "empty_basket")
+		return
+	}
+	sub := b.subtotal()
+	var small int64
+	toasts := []any{}
+	if sub < orderMinimum {
+		small = smallFee
+		toasts = append(toasts, map[string]any{"text": "Orders below " + euro(orderMinimum) + " include a small order fee", "type": "SMALL_ORDER_FEE"})
+	}
+	total := sub + bagFee + small + serviceFee + deliveryFee
+	row := func(label string, cents int64, style string) map[string]any {
+		return map[string]any{"template": "amount_row", "label": label, "amount": amount(cents), "style": style, "display_as_free": false}
+	}
+	rows := []any{row("Item subtotal", sub, "default"), row("Bag", bagFee, "default")}
+	if small > 0 {
+		rows = append(rows, row("Small order fee", small, "default"))
+	}
+	rows = append(rows, row("Service fee", serviceFee, "default"), row("Delivery (1.8 km)", deliveryFee, "default"), row("Total", total, "bold"))
+	writeJSON(w, 200, map[string]any{
+		"payable_amount": total, "checkout_rows": rows, "toasts": toasts, "toast": nil, "purchasing_disabled": nil,
+		"telemetry":           map[string]any{"delivery_price": deliveryFee, "service_fee": serviceFee, "small_order_fee": small},
+		"purchase_validation": map[string]any{"end_amount": total, "delivery_price": deliveryFee, "bag_fee": bagFee},
+		"payment_breakdown": map[string]any{"total": amount(total), "parts": []any{map[string]any{
+			"amount": amount(total), "payment_method": map[string]any{"id": cardID, "type": "card"}}}},
+		"id": "3827f5c818faa135bfcae92262d6f868",
+	})
+}
