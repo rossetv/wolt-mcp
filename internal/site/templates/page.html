@@ -28,25 +28,27 @@
 {{define "unlinked"}}
 <h1>Link your Wolt account</h1>
 <p><span class="pill warn">Not linked</span></p>
-<ol class="steps">
+{{template "steps"}}
+{{template "linkform" .}}
+{{end}}
+
+{{define "steps"}}<ol class="steps">
 <li>Open <b>wolt.com</b> and ask for a sign-in email.</li>
 <li>In the email, <b>copy</b> the sign-in link. Don't open it.</li>
 <li>Paste it here.</li>
-</ol>
-{{template "linkform" .}}
-{{end}}
+</ol>{{end}}
 
 {{define "linkform"}}
 <form method="post" action="/link" autocomplete="off">
 <label for="link">Sign-in link</label>
-<input id="link" name="link" type="password" required autocomplete="off" autocapitalize="off" spellcheck="false" placeholder="https://wolt.com/en/me/magic_login?token=…">
-<button class="btn p" type="submit">Link account</button>
+<input id="link" name="link" type="password" required autocomplete="one-time-code" autocapitalize="off" spellcheck="false" placeholder="https://wolt.com/en/me/magic_login?token=…">
+<button class="btn p" type="submit">{{if eq .State "expired"}}Link again{{else}}Link account{{end}}</button>
 </form>
 <details>
 <summary>Other way: paste the <code>__wrtoken</code> cookie from a browser signed in to Wolt.</summary>
 <form method="post" action="/cookie" autocomplete="off">
 <label for="cookie">Cookie value</label>
-<input id="cookie" name="cookie" type="password" required autocomplete="off" autocapitalize="off" spellcheck="false">
+<input id="cookie" name="cookie" type="password" required autocomplete="one-time-code" autocapitalize="off" spellcheck="false">
 <button class="btn" type="submit">Link with cookie</button>
 </form>
 </details>
@@ -56,6 +58,7 @@
 <h1>Wolt account</h1>
 <p><span class="pill bad">Sign-in expired</span></p>
 <p>Wolt ended this sign-in. Claude can't reach your baskets until you link again. Your baskets on Wolt are untouched.</p>
+{{template "steps"}}
 {{template "linkform" .}}
 {{end}}
 
@@ -81,10 +84,13 @@
 {{if .Ordering}}
 <section>
 <h2>Ordering</h2>
+{{range .Blocked}}<p class="notice">Ordering at store {{.}} is on hold: an earlier order there may have gone through. Ask Claude to settle it with <code>resolve_order</code>.</p>
+{{end}}
 {{if .Cards}}
 <form method="post" action="/card">
 <label for="card_id">Pay with</label>
 <select id="card_id" name="card_id">
+<option value=""{{if .CardDefault}} selected{{end}}>Wolt's default card</option>
 {{range .Cards}}<option value="{{.ID}}"{{if .Selected}} selected{{end}}>{{.Name}}</option>{{end}}
 </select>
 <button class="btn" type="submit">Save</button>

@@ -213,7 +213,61 @@ func TestExpiredPageSaysBasketsAreUntouchedAndOffersLinkAgain(t *testing.T) {
 	t.Parallel()
 	g := newRig(t, false, fakeChoices{}, 5)
 	g.accs.recs["idalexexample.com"] = accounts.Record{State: accounts.Expired}
-	contains(t, g.get(t, "alex@example.com", access.Site), "Sign-in expired", "Your baskets on Wolt are untouched", `name="link"`)
+	contains(t, g.get(t, "alex@example.com", access.Site), "Sign-in expired", "Your baskets on Wolt are untouched", "Link again", "ask for a sign-in email", `name="link"`)
+}
+
+func TestPasteFieldsAreNotOfferedToTheBrowsersPasswordManager(t *testing.T) {
+	t.Parallel()
+	g := newRig(t, false, fakeChoices{}, 5)
+	body := g.get(t, "alex@example.com", access.Site).Body.String()
+	if strings.Count(body, `autocomplete="one-time-code"`) != 2 {
+		t.Errorf("both paste fields need autocomplete=one-time-code:\n%s", body)
+	}
+}
+
+func TestEveryPathNeedsTheProofIncludingStaticFilesAndMissingPaths(t *testing.T) {
+	t.Parallel()
+	g := newRig(t, false, fakeChoices{}, 5)
+	for _, path := range []string{"/static/site.css", "/nothing-here", "/link"} {
+		w := httptest.NewRecorder()
+		g.h.ServeHTTP(w, httptest.NewRequest("GET", "https://wolt.example.test"+path, nil))
+		if w.Code != http.StatusUnauthorized {
+			t.Errorf("%s without a proof: status %d", path, w.Code)
+		}
+	}
+}
+
+func TestCardListOffersWoltsDefaultCardAndSelectsItWhenNoneIsChosen(t *testing.T) {
+	t.Parallel()
+	ch := fakeChoices{cards: []wolt.Card{{ID: "c1", Scheme: "visa", Last4: "1234", Enabled: true}}}
+	none := linkedRig(t, true, ch, accounts.Settings{}).get(t, "alex@example.com", access.Site)
+	contains(t, none, `<option value="" selected>Wolt's default card</option>`)
+	chosen := linkedRig(t, true, ch, accounts.Settings{CardID: "c1"}).get(t, "alex@example.com", access.Site)
+	contains(t, chosen, `<option value="">Wolt's default card</option>`, `value="c1" selected`)
+}
+
+func TestTheOnlySavedAddressIsShownAsTheChosenOne(t *testing.T) {
+	t.Parallel()
+	ch := fakeChoices{addrs: []wolt.Address{{ID: "a1", Name: "Home"}}}
+	stale := accounts.Settings{AddressID: "a0", AddressName: "Old name"}
+	contains(t, linkedRig(t, false, ch, stale).get(t, "alex@example.com", access.Site), "Deliver to: <b>Home</b>")
+}
+
+func TestAStoreBlockedByAnUnclearOrderIsShownWithHowToSettleIt(t *testing.T) {
+	t.Parallel()
+	set := accounts.Settings{Ordering: true}
+	g := linkedRig(t, true, fakeChoices{}, set)
+	rec := g.accs.recs["idalexexample.com"]
+	rec.Attempts = []accounts.Attempt{
+		{Key: "k1", Store: "store-77", State: accounts.AttemptUnknown},
+		{Key: "k2", Store: "store-88", State: accounts.AttemptPlaced},
+	}
+	g.accs.recs["idalexexample.com"] = rec
+	w := g.get(t, "alex@example.com", access.Site)
+	contains(t, w, "store-77", "resolve_order")
+	if strings.Contains(w.Body.String(), "store-88") {
+		t.Error("a settled order was shown as blocking")
+	}
 }
 
 func linkedRig(t *testing.T, ordering bool, ch fakeChoices, set accounts.Settings) rig {
@@ -270,12 +324,12 @@ func TestPageEscapesWhatWoltCalledAnAddress(t *testing.T) {
 func TestNoticeShowsOnlyKnownCodesAndNeverEchoesTheQuery(t *testing.T) {
 	t.Parallel()
 	g := newRig(t, false, fakeChoices{}, 5)
-	req := httptest.NewRequest("GET", "https://wolt.example.test/?notice=link_failed&link=SECRETVALUE", nil)
+	req := httptest.NewRequest("GET", "https://wolt.example.test/?notice=link_refused&link=SECRETVALUE", nil)
 	proof, _ := pretend.Proof("alex@example.com", access.Site)
 	req.Header.Set(access.Header, proof)
 	w := httptest.NewRecorder()
 	g.h.ServeHTTP(w, req)
-	contains(t, w, "Linking did not work")
+	contains(t, w, "Wolt refused that sign-in")
 	if strings.Contains(w.Body.String(), "SECRETVALUE") || strings.Contains(g.log.String(), "SECRETVALUE") {
 		t.Error("a pasted value came back")
 	}

@@ -2,6 +2,7 @@ package site
 
 import (
 	"context"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
@@ -92,6 +93,22 @@ func TestLinkingSendsThePastedValueAndSaysSo(t *testing.T) {
 	}
 }
 
+func TestLinkNoticesSayWhatWentWrong(t *testing.T) {
+	t.Parallel()
+	for err, want := range map[error]string{
+		fmt.Errorf("x: %w", accounts.ErrBadLink):       "bad_link",
+		fmt.Errorf("x: %w", accounts.ErrBadCookie):     "bad_cookie",
+		fmt.Errorf("x: %w", accounts.ErrLinkRefused):   "link_refused",
+		fmt.Errorf("x: %w", accounts.ErrLinkUnchecked): "link_unchecked",
+		errString("Wolt did not answer"):               "wolt_failed",
+	} {
+		g := newRig(t, false, fakeChoices{}, 5)
+		g.lk.err = err
+		wantNotice(t, g.post(t, "alex@example.com", "/link", url.Values{"link": {"x"}}), want)
+		wantNotice(t, g.post(t, "alex@example.com", "/cookie", url.Values{"cookie": {"x"}}), want)
+	}
+}
+
 func TestAFailedLinkNeverEchoesOrLogsWhatWasPasted(t *testing.T) {
 	t.Parallel()
 	const secret = "SUPERSECRETTOKEN123"
@@ -100,7 +117,7 @@ func TestAFailedLinkNeverEchoesOrLogsWhatWasPasted(t *testing.T) {
 		g.lk.err = err
 		for _, f := range []struct{ path, field string }{{"/link", "link"}, {"/cookie", "cookie"}} {
 			w := g.post(t, "alex@example.com", f.path, url.Values{f.field: {secret}})
-			want := "link_failed"
+			want := "link_refused"
 			if name == "down" {
 				want = "wolt_failed"
 			}

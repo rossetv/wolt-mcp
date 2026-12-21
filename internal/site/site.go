@@ -104,7 +104,20 @@ func (s *Site) Handler() (http.Handler, error) {
 	if err := guard.AddTrustedOrigin(s.cfg.URL); err != nil {
 		return nil, err
 	}
-	return secured(guard.Handler(s.mux)), nil
+	return secured(s.proven(guard.Handler(s.mux))), nil
+}
+
+// proven turns away every request without a valid Access proof for the site, whatever its path: the static
+// files and the paths that do not exist are not answered to anyone else.
+func (s *Site) proven(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if _, err := s.check.Email(r.Header, access.Site); err != nil {
+			s.log.Warn("site request refused", "reason", err.Error())
+			http.Error(w, "Not signed in.", http.StatusUnauthorized)
+			return
+		}
+		next.ServeHTTP(w, r)
+	})
 }
 
 // Person gives the id of whoever the request's Access proof was made for, creating the account on a first
@@ -124,22 +137,15 @@ func (s *Site) who(w http.ResponseWriter, r *http.Request) (id, email string, ok
 	id = s.ids.AccountID(email)
 	if err := s.accounts.Create(id, s.now()); err != nil {
 		if errors.Is(err, accounts.ErrTooManyAccounts) {
-			s.log.Warn("account refused: the server is full", "account", short(id))
+			s.log.Warn("account refused: the server is full", "account", accounts.ShortID(id))
 			s.render(w, http.StatusForbidden, view{State: "full"})
 			return "", "", false
 		}
-		s.log.Error("account not made", "account", short(id), "error", err.Error())
+		s.log.Error("account not made", "account", accounts.ShortID(id), "error", err.Error())
 		s.render(w, http.StatusInternalServerError, view{State: "error"})
 		return "", "", false
 	}
 	return id, email, true
-}
-
-func short(id string) string {
-	if len(id) > 8 {
-		return id[:8]
-	}
-	return id
 }
 
 const pageRules = "default-src 'none'; style-src 'self'; img-src 'self'; form-action 'self'; base-uri 'none'; frame-ancestors 'none'"

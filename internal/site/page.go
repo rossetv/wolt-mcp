@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"slices"
 	"strconv"
 	"time"
 
@@ -14,15 +15,18 @@ import (
 
 // notices are the only messages the page shows after an action; the query holds a code, never text.
 var notices = map[string]string{
-	"link_failed":  "Linking did not work. Check what you pasted and try again.",
-	"linked":       "Your Wolt account is linked.",
-	"unlinked":     "Your Wolt account is unlinked.",
-	"saved":        "Saved.",
-	"bad_limit":    "That limit is not an amount above zero.",
-	"wolt_failed":  "Wolt did not answer. Try again in a moment.",
-	"wolt_slow":    "Wolt is slow right now. Reload in a moment to see the rest.",
-	"needs_limit":  "Set a limit first: ordering stays refused until you do.",
-	"needs_choice": "Pick one of the saved options.",
+	"bad_link":       "That is not a Wolt sign-in link. Copy the link from the email exactly as it is, without opening it.",
+	"bad_cookie":     "That is not a Wolt cookie value. Copy the value of the __wrtoken cookie exactly as it is.",
+	"link_refused":   "Wolt refused that sign-in. Get a new link and try again.",
+	"link_unchecked": "Your Wolt account is linked, but Wolt could not be reached to check it. Reload in a moment.",
+	"linked":         "Your Wolt account is linked.",
+	"unlinked":       "Your Wolt account is unlinked.",
+	"saved":          "Saved.",
+	"bad_limit":      "That limit is not an amount above zero.",
+	"wolt_failed":    "Wolt did not answer. Try again in a moment.",
+	"wolt_slow":      "Wolt is slow right now. Reload in a moment to see the rest.",
+	"needs_limit":    "Set a limit first: ordering stays refused until you do.",
+	"needs_choice":   "Pick one of the saved options.",
 }
 
 type option struct {
@@ -44,6 +48,8 @@ type view struct {
 	AddressError bool
 	AddressUnset bool
 	Cards        []option
+	CardDefault  bool     // no card is chosen: Wolt's default card is used
+	Blocked      []string // stores where an unsettled order stops a new one
 	CardLabel    string
 	CardsNeedBasket,
 	CardsError bool
@@ -61,7 +67,7 @@ func (s *Site) page(w http.ResponseWriter, r *http.Request) {
 	}
 	rec, err := s.accounts.Get(id)
 	if err != nil {
-		s.log.Error("account not read", "account", short(id), "error", err.Error())
+		s.log.Error("account not read", "account", accounts.ShortID(id), "error", err.Error())
 		s.render(w, http.StatusInternalServerError, view{State: "error"})
 		return
 	}
@@ -101,7 +107,8 @@ func (s *Site) linked(ctx context.Context, v *view, id string, rec accounts.Reco
 			v.AddressUnset = v.AddressUnset && !chosen
 			v.Addresses = append(v.Addresses, option{ID: a.ID, Name: a.Name, Selected: chosen})
 		}
-	} else if len(addrs) == 1 && v.AddressName == "" {
+	} else if len(addrs) == 1 {
+		// The only address is the one deliveries go to.
 		v.AddressName = addrs[0].Name
 	}
 
@@ -109,6 +116,7 @@ func (s *Site) linked(ctx context.Context, v *view, id string, rec accounts.Reco
 	if !s.cfg.Ordering {
 		return
 	}
+	v.Blocked = blockedStores(rec.Attempts)
 	cards, err := s.choices.Cards(ctx, id)
 	switch {
 	case errors.Is(err, ErrNoBasket):
@@ -116,10 +124,23 @@ func (s *Site) linked(ctx context.Context, v *view, id string, rec accounts.Reco
 	case err != nil:
 		v.CardsError = true
 	default:
+		v.CardDefault = set.CardID == ""
 		for _, c := range usable(cards) {
 			v.Cards = append(v.Cards, option{ID: c.ID, Name: c.Label(), Selected: c.ID == set.CardID})
 		}
 	}
+}
+
+// blockedStores lists the stores where an order may have gone through and is not settled. The record keeps
+// no store name, so each is shown by its id.
+func blockedStores(attempts []accounts.Attempt) []string {
+	var out []string
+	for _, a := range attempts {
+		if (a.State == accounts.AttemptSending || a.State == accounts.AttemptUnknown) && !slices.Contains(out, a.Store) {
+			out = append(out, a.Store)
+		}
+	}
+	return out
 }
 
 func usable(cards []wolt.Card) []wolt.Card {

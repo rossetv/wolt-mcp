@@ -115,7 +115,7 @@ func (s *Site) action(name string, do func(r *http.Request, id string) string) h
 			http.NotFound(w, r)
 			return
 		}
-		s.log.Info("site action", "account", short(id), "action", name, "notice", notice)
+		s.log.Info("site action", "account", accounts.ShortID(id), "action", name, "notice", notice)
 		http.Redirect(w, r, "/?notice="+notice, http.StatusSeeOther)
 	}
 }
@@ -124,8 +124,14 @@ func linkNotice(err error) string {
 	switch {
 	case err == nil:
 		return "linked"
+	case errors.Is(err, accounts.ErrLinkUnchecked):
+		return "link_unchecked"
+	case errors.Is(err, accounts.ErrBadLink):
+		return "bad_link"
+	case errors.Is(err, accounts.ErrBadCookie):
+		return "bad_cookie"
 	case errors.Is(err, accounts.ErrLinkRefused):
-		return "link_failed"
+		return "link_refused"
 	}
 	return "wolt_failed"
 }
