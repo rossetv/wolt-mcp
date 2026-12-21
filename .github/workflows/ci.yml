@@ -252,10 +252,9 @@ jobs:
         with:
           context: .
           platforms: ${{ matrix.platform.target }}
-          # Each arch is pushed under its own readable tag so the registry lists it by name.
-          # The version tags are attached to the merged manifest list in docker-merge.
-          tags: ghcr.io/rossetv/wolt-mcp:sha-${{ github.sha }}-${{ matrix.platform.arch }}
-          push: true
+          # Pushed by digest only, with no tag: nothing is tagged until the checks pass.
+          # docker-merge then tags the merged manifest list from these digests.
+          outputs: type=image,name=ghcr.io/rossetv/wolt-mcp,push-by-digest=true,name-canonical=true,push=true
           cache-from: type=gha,scope=${{ matrix.platform.arch }}
           cache-to: type=gha,mode=max,scope=${{ matrix.platform.arch }}
           provenance: false
