@@ -1,0 +1,10 @@
+/bin/
+/data/
+/secrets/
+*.key
+*.pem
+*.db
+*.db-*
+.env
+.DS_Store
+/.claude/
