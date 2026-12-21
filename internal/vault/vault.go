@@ -109,15 +109,23 @@ func GenerateKeyFile(path string) error {
 	if err != nil {
 		return err
 	}
-	if _, err := f.WriteString(hex.EncodeToString(key) + "\n"); err != nil {
+	// A half-written key file would make a retry fail with "already exists".
+	fail := func(err error) error {
 		_ = f.Close()
+		_ = os.Remove(path)
 		return err
+	}
+	if _, err := f.WriteString(hex.EncodeToString(key) + "\n"); err != nil {
+		return fail(err)
 	}
 	if err := f.Sync(); err != nil {
-		_ = f.Close()
+		return fail(err)
+	}
+	if err := f.Close(); err != nil {
+		_ = os.Remove(path)
 		return err
 	}
-	return f.Close()
+	return nil
 }
 
 // Seal encrypts plaintext, binding it to additionalData. The result is
