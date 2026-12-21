@@ -76,6 +76,7 @@ type rig struct {
 	h    http.Handler
 	accs *fakeAccounts
 	log  *strings.Builder
+	lk   *fakeLinker
 }
 
 func newRig(t *testing.T, ordering bool, ch fakeChoices, max int) rig {
@@ -88,12 +89,13 @@ func newRig(t *testing.T, ordering bool, ch fakeChoices, max int) rig {
 		t.Fatal(err)
 	}
 	s.now = func() time.Time { return noon }
-	s.Handle("POST /unlink", func(w http.ResponseWriter, r *http.Request) { w.WriteHeader(http.StatusNoContent) })
+	lk := &fakeLinker{}
+	s.HandleActions(lk, accs)
 	h, err := s.Handler()
 	if err != nil {
 		t.Fatal(err)
 	}
-	return rig{h, accs, &logs}
+	return rig{h, accs, &logs, lk}
 }
 
 func (g rig) get(t *testing.T, email string, part access.Part) *httptest.ResponseRecorder {
@@ -177,20 +179,20 @@ func TestEveryAnswerIsNotCachedAndCarriesThePolicy(t *testing.T) {
 
 func TestAPostFromAnotherSiteIsRefusedAndOneFromThisSiteIsNot(t *testing.T) {
 	t.Parallel()
-	g := newRig(t, false, fakeChoices{}, 5)
-	post := func(origin string) int {
-		req := httptest.NewRequest("POST", "https://wolt.example.test/unlink", nil)
-		req.Header.Set("Origin", origin)
-		w := httptest.NewRecorder()
-		g.h.ServeHTTP(w, req)
-		return w.Code
+	g := linkedRig(t, false, fakeChoices{}, accounts.Settings{})
+	req := httptest.NewRequest("POST", "https://wolt.example.test/unlink", nil)
+	req.Header.Set("Origin", "https://evil.example.test")
+	proof, err := pretend.Proof("alex@example.com", access.Site)
+	if err != nil {
+		t.Fatal(err)
 	}
-	if c := post("https://evil.example.test"); c != http.StatusForbidden {
-		t.Errorf("cross-origin post: %d", c)
+	req.Header.Set(access.Header, proof)
+	w := httptest.NewRecorder()
+	g.h.ServeHTTP(w, req)
+	if w.Code != http.StatusForbidden || g.accs.recs["idalexexample.com"].State != accounts.Linked {
+		t.Errorf("cross-origin post: %d", w.Code)
 	}
-	if c := post("https://wolt.example.test"); c != http.StatusNoContent {
-		t.Errorf("same-origin post: %d", c)
-	}
+	wantNotice(t, g.post(t, "alex@example.com", "/unlink", nil), "unlinked")
 }
 
 func TestPastTheCapThePageSaysSoPlainly(t *testing.T) {

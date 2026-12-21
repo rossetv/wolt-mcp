@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"strconv"
 	"time"
 
 	"github.com/rossetv/wolt-mcp/internal/accounts"
@@ -80,7 +81,7 @@ func (s *Site) linked(ctx context.Context, v *view, id string, rec accounts.Reco
 	v.Ordering = s.cfg.Ordering
 	v.OrderingOn = set.Ordering
 	if set.Limit != nil {
-		v.Limit = money(set.Limit.Amount)
+		v.Limit = money(set.Limit.Amount, set.Limit.Currency)
 		v.LimitCurrent = set.Limit.Currency
 	}
 
@@ -133,8 +134,21 @@ func (s *Site) render(w http.ResponseWriter, status int, v view) {
 	}
 }
 
-// money writes an amount in minor units as a decimal.
-func money(minor int64) string { return fmt.Sprintf("%d.%02d", minor/100, minor%100) }
+// money writes an amount in minor units as a decimal with the currency's own number of decimals.
+func money(minor int64, currency string) string {
+	exp, ok := wolt.CurrencyExponent(currency)
+	if !ok {
+		exp = 2
+	}
+	if exp == 0 {
+		return strconv.FormatInt(minor, 10)
+	}
+	div := int64(1)
+	for range exp {
+		div *= 10
+	}
+	return fmt.Sprintf("%d.%0*d", minor/div, exp, minor%div)
+}
 
 func ago(d time.Duration) string {
 	plural := func(n int, unit string) string {
