@@ -86,13 +86,18 @@ func (s *Server) ordersPage() map[string]any {
 	for i := len(s.orders) - 1; i >= 0; i-- {
 		o := s.orders[i]
 		text, kind := words(o.status)
+		cta := map[string]any{"enabled": true, "link": "REORDER", "value": "Order again"}
+		if o.status != StatusDelivered {
+			cta = map[string]any{"enabled": true, "link": "ORDER_TRACKING", "value": "Track order"}
+		}
 		out = append(out, map[string]any{
-			"purchase_id": o.id,
-			"timestamp":   o.placed.Format("02/01/2006, 15:04"),
-			"total":       euro(o.total()),
-			"status":      map[string]any{"value": text, "style": "LIME"},
-			"telemetry":   map[string]any{"end_amount": o.total(), "order_status_type": kind},
-			"items":       o.items(true),
+			"call_to_action": cta,
+			"purchase_id":    o.id,
+			"timestamp":      o.placed.Format("02/01/2006, 15:04"),
+			"total":          fmt.Sprintf("EUR%d.%02d", o.total()/100, o.total()%100),
+			"status":         map[string]any{"value": text, "style": "LIME"},
+			"telemetry":      map[string]any{"end_amount": o.total(), "order_status_type": kind},
+			"items":          o.items(true),
 			"venue": map[string]any{"id": o.venue.id, "slug": o.venue.slug, "name": o.venue.name,
 				"city": "Helsinki", "country": "FIN", "language": "en", "product_line": "grocery"},
 		})
