@@ -188,8 +188,9 @@ func humanise(code string) string {
 	return strings.ToUpper(s[:1]) + s[1:]
 }
 
-// statusWords are the app's words for the codes of an order's details. The order list only says
-// "In progress" while an order is on its way, so a known code wins over it.
+// statusWords are the app's words for the codes of an order's details, as its tracking page shows
+// them. Wolt's answers carry no such text, only the code, and the order list only says "In progress"
+// while an order is on its way, so a known code wins over it.
 var statusWords = map[string]string{
 	"received":     "Order received",
 	"acknowledged": "Being prepared",
@@ -197,7 +198,8 @@ var statusWords = map[string]string{
 	"delivering":   "On the way",
 	"picked_up":    "On the way",
 	"on_the_way":   "On the way",
-	"delivered":    "Delivered",
+	"ready":        "Being delivered",
+	"delivered":    "Order delivered",
 	"rejected":     "Rejected by the store",
 	"cancelled":    "Cancelled",
 }

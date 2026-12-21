@@ -157,3 +157,15 @@ func TestOrderLinkOnlyForWellFormedParts(t *testing.T) {
 		t.Fatal("a malformed part made a link")
 	}
 }
+
+func TestTrackOrderUsesTheAppsWordsForEachStageOfADelivery(t *testing.T) {
+	for code, want := range map[string]string{"production": "Being prepared", "ready": "Being delivered", "delivered": "Order delivered"} {
+		c := testClient(t, func(w http.ResponseWriter, r *http.Request) {
+			_, _ = w.Write([]byte(`{"order_details":[{"order_id":"` + activeID + `","status":"` + code + `","delivery_handshake_code":"123"}]}`))
+		})
+		tr, err := c.TrackOrder(context.Background(), "tok", activeID)
+		if err != nil || tr.Status != want || tr.StatusCode != code {
+			t.Fatalf("%s: tr=%+v err=%v", code, tr, err)
+		}
+	}
+}
