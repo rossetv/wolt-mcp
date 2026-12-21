@@ -1,0 +1,159 @@
+package mcp
+
+import (
+	"context"
+	"strings"
+	"testing"
+
+	sdk "github.com/modelcontextprotocol/go-sdk/mcp"
+
+	"github.com/rossetv/wolt-mcp/internal/accounts"
+	"github.com/rossetv/wolt-mcp/internal/order"
+	"github.com/rossetv/wolt-mcp/internal/shop"
+	"github.com/rossetv/wolt-mcp/internal/wolt"
+)
+
+type ordersFake struct {
+	res   order.Result
+	err   error
+	asked wolt.Money
+	calls int
+}
+
+func (o *ordersFake) Prepare(context.Context, string, shop.Venue) (order.Quote, error) {
+	return order.Quote{}, o.err
+}
+
+func (o *ordersFake) Place(_ context.Context, _, _, _ string, total wolt.Money) (order.Result, error) {
+	o.calls++
+	o.asked = total
+	return o.res, o.err
+}
+
+type limitAccounts struct {
+	accountsFake
+	set   *wolt.Money
+	limit *wolt.Money
+}
+
+func (a *limitAccounts) Settings(context.Context, string) (accounts.Settings, error) {
+	return accounts.Settings{Limit: a.limit}, nil
+}
+
+func (a *limitAccounts) SetLimit(_ context.Context, _ string, m wolt.Money) error {
+	a.set = &m
+	return nil
+}
+
+func TestTheOrderToolsWarnAboutRealMoney(t *testing.T) {
+	t.Parallel()
+	srv := newServer(newDeps(t, &accountsFake{}), sdk.NewSchemaCache(), []func(*registry){registerOrder})
+	ct, st := sdk.NewInMemoryTransports()
+	if _, err := srv.Connect(t.Context(), st, nil); err != nil {
+		t.Fatal(err)
+	}
+	cs, err := sdk.NewClient(&sdk.Implementation{Name: "t", Version: "1"}, nil).Connect(t.Context(), ct, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	list, err := cs.ListTools(t.Context(), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, tool := range list.Tools {
+		switch tool.Name {
+		case "prepare_order":
+			if !strings.Contains(tool.Description, "REAL MONEY") || !strings.Contains(tool.Description, "agreement") {
+				t.Errorf("prepare_order: %s", tool.Description)
+			}
+		case "place_order":
+			d := tool.Description
+			if !strings.Contains(d, "REAL MONEY") || !strings.Contains(d, "NEVER retry") || !strings.Contains(d, "order_history") {
+				t.Errorf("place_order: %s", d)
+			}
+			if tool.Annotations.DestructiveHint == nil || !*tool.Annotations.DestructiveHint {
+				t.Error("place_order is not marked destructive")
+			}
+		case "set_order_limit":
+			if !strings.Contains(tool.Description, "how much Claude can spend") {
+				t.Errorf("set_order_limit: %s", tool.Description)
+			}
+		}
+	}
+	if len(list.Tools) != 3 {
+		t.Errorf("%d tools", len(list.Tools))
+	}
+}
+
+func TestPlaceOrderAnswersByWhatHappened(t *testing.T) {
+	t.Parallel()
+	for name, tc := range map[string]struct {
+		res  order.Result
+		want []string
+	}{
+		"placed": {order.Result{Status: order.StatusPlaced, OrderID: "o1", Charged: wolt.Money{Amount: 1250, Currency: "EUR"}, Tracking: "https://wolt.example.test/t"},
+			[]string{"o1", "EUR 12.50", "refunds happen in the Wolt app"}},
+		"needs app": {order.Result{Status: order.StatusNeedsApp, Reason: "card check"}, []string{"card check", "Wolt app"}},
+		"unknown":   {order.Result{Status: order.StatusUnknown}, []string{"UNKNOWN", "order_history", "Do NOT place it again"}},
+	} {
+		o := &ordersFake{res: tc.res}
+		d := newDeps(t, &accountsFake{})
+		d.Orders = o
+		_, said, err := placeOrder(t.Context(), &Call{ID: "a", d: d}, placeIn{Code: "C", StoreID: "s", Total: Money{Amount: "12.50", Currency: "eur"}})
+		if err != nil {
+			t.Fatalf("%s: %v", name, err)
+		}
+		for _, w := range tc.want {
+			if !strings.Contains(said, w) {
+				t.Errorf("%s: %q lacks %q", name, said, w)
+			}
+		}
+		if o.asked != (wolt.Money{Amount: 1250, Currency: "EUR"}) {
+			t.Errorf("%s: asked for %+v", name, o.asked)
+		}
+	}
+}
+
+func TestPlaceOrderRefusesAnUnreadableTotalWithoutOrdering(t *testing.T) {
+	t.Parallel()
+	for _, total := range []Money{{"12.505", "EUR"}, {"-5", "EUR"}, {"abc", "EUR"}, {"12.50", "XXX"}, {"0", "EUR"}} {
+		o := &ordersFake{}
+		d := newDeps(t, &accountsFake{})
+		d.Orders = o
+		if _, _, err := placeOrder(t.Context(), &Call{ID: "a", d: d}, placeIn{Code: "C", StoreID: "s", Total: total}); err == nil || o.calls != 0 {
+			t.Errorf("total %+v: err %v, %d calls", total, err, o.calls)
+		}
+	}
+}
+
+func TestOrderRefusalsReachClaudeAsTheirOwnSentence(t *testing.T) {
+	t.Parallel()
+	for _, err := range []error{&order.Refusal{Reason: "the store is closed"}, order.ErrExpired, order.ErrMismatch, order.ErrChanged, order.ErrUnknown} {
+		d := newDeps(t, &accountsFake{})
+		d.Orders = &ordersFake{err: err}
+		_, _, got := placeOrder(t.Context(), &Call{ID: "a", d: d}, placeIn{Code: "C", StoreID: "s", Total: Money{Amount: "1", Currency: "EUR"}})
+		text := problemText(got, site)
+		if strings.Contains(text, "Something went wrong") || !strings.Contains(text, strings.TrimPrefix(err.Error(), "order: ")) {
+			t.Errorf("%v became %q", err, text)
+		}
+	}
+}
+
+func TestSetOrderLimitParsesLikeTheSite(t *testing.T) {
+	t.Parallel()
+	acc := &limitAccounts{limit: &wolt.Money{Amount: 1, Currency: "KZT"}}
+	d := newDeps(t, acc)
+	c := &Call{ID: "a", d: d}
+	if _, _, err := setOrderLimit(t.Context(), c, limitIn{Amount: "25.50", Currency: "eur"}); err != nil || acc.set == nil || *acc.set != (wolt.Money{Amount: 2550, Currency: "EUR"}) {
+		t.Fatalf("got %+v %v", acc.set, err)
+	}
+	if _, _, err := setOrderLimit(t.Context(), c, limitIn{Amount: "30000"}); err != nil || acc.set.Currency != "KZT" {
+		t.Fatalf("the saved currency is kept: got %+v %v", acc.set, err)
+	}
+	acc.set = nil
+	for _, in := range []limitIn{{"0", "EUR"}, {"-3", "EUR"}, {"1.005", "EUR"}, {"x", "EUR"}, {"5", "ZZZ"}} {
+		if _, _, err := setOrderLimit(t.Context(), c, in); err == nil || acc.set != nil {
+			t.Errorf("%+v: err %v, saved %+v", in, err, acc.set)
+		}
+	}
+}

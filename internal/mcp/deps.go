@@ -4,6 +4,7 @@ import (
 	"context"
 
 	"github.com/rossetv/wolt-mcp/internal/accounts"
+	"github.com/rossetv/wolt-mcp/internal/order"
 	"github.com/rossetv/wolt-mcp/internal/shop"
 	"github.com/rossetv/wolt-mcp/internal/wolt"
 )
@@ -36,28 +37,11 @@ type Shop interface {
 	Quote(ctx context.Context, tok string, b wolt.Basket, addr wolt.Address) (shop.Bill, error)
 }
 
-// Prepared is what a person must agree to before an order is placed.
-type Prepared struct {
-	Bill            shop.Bill
-	Code            string
-	CardLabel       string
-	AddressName     string
-	Expected        string
-	Acknowledgments []string // in Wolt's words
-}
-
-// Placed is a placed order.
-type Placed struct {
-	OrderID  string
-	Charged  wolt.Money
-	Expected string
-	Tracking string
-}
-
 // Orders prepares and places orders. It is used only when ordering is on, and it fetches its own tokens.
+// Refusals come back as *order.Refusal, or order.ErrUnknown, ErrExpired, ErrMismatch or ErrChanged.
 type Orders interface {
-	Prepare(ctx context.Context, id string, v shop.Venue) (Prepared, error)
-	Place(ctx context.Context, id, code, storeID string, total wolt.Money) (Placed, error)
+	Prepare(ctx context.Context, id string, v shop.Venue) (order.Quote, error)
+	Place(ctx context.Context, id, code, storeID string, total wolt.Money) (order.Result, error)
 }
 
 // AccountIDs derives an account id from an email, the way the account store does (vault.Vault does).

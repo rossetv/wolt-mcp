@@ -1,4 +1,222 @@
 package mcp
 
-// registerOrder adds the order tools to the server; none are built yet.
-func registerOrder(*registry) {}
+import (
+	"context"
+	"errors"
+	"fmt"
+	"strings"
+	"time"
+
+	"github.com/rossetv/wolt-mcp/internal/accounts"
+	"github.com/rossetv/wolt-mcp/internal/order"
+	"github.com/rossetv/wolt-mcp/internal/shop"
+	website "github.com/rossetv/wolt-mcp/internal/site"
+	"github.com/rossetv/wolt-mcp/internal/wolt"
+)
+
+// registerOrder adds the ordering tools; they exist only when ordering is on for the server.
+func registerOrder(r *registry) {
+	writeTool(r, "prepare_order",
+		"STEP 1 OF 2 TO ORDER FOR REAL. Prices the person's basket at one store exactly as Wolt would charge it and gives the final bill "+
+			"(every line and fee, the total), the card (label only), the delivery address name, the expected delivery, the acknowledgements "+
+			"Wolt requires, and a short-lived single-use code. It orders nothing yet. "+
+			"WARNING: the next step, place_order, creates a REAL order paid with REAL MONEY. Before calling place_order you MUST show the person "+
+			"the store and the total, mention the acknowledgements, and get their clear agreement to that store and total. "+
+			"If it refuses, tell the person why and that they finish the order in the Wolt app.",
+		false, prepareOrder)
+	writeTool(r, "place_order",
+		"CREATES A REAL ORDER AND CHARGES REAL MONEY ON THE PERSON'S CARD. Use it only after prepare_order, and only after the person has "+
+			"agreed to exactly that store and that total. Give the code, the store_id and the total (amount and currency) from prepare_order. "+
+			"Placing it also ticks the acknowledgements Wolt requires, because the person told you to order. "+
+			"NEVER retry on your own and never place a second order for the same request: if the answer says the outcome is unknown, "+
+			"do not place again; check order_history instead. A code that was used already gives the first answer and orders nothing more.",
+		true, placeOrder)
+	writeTool(r, "set_order_limit",
+		"Set the most the person allows for one order. This changes how much Claude can spend: only use it when the person says the amount "+
+			"and currency themselves.",
+		true, setOrderLimit)
+}
+
+type prepareIn struct {
+	Store string `json:"store" jsonschema:"the store's slug, exactly as search_stores gave it"`
+}
+
+type prepareOut struct {
+	Code            string      `json:"code"`
+	Expires         string      `json:"expires"`
+	StoreID         string      `json:"store_id"`
+	Total           Money       `json:"total"`
+	Bill            basketView  `json:"bill"`
+	Card            string      `json:"card"`
+	Address         string      `json:"delivery_address_name"`
+	Expected        string      `json:"expected_delivery,omitempty"`
+	Acknowledgments []Untrusted `json:"acknowledgements,omitempty"` // in Wolt's words
+	Next            string      `json:"next"`
+}
+
+// orderRefusal turns what the order package refuses with into a sentence for Claude; other errors pass.
+func orderRefusal(err error) error {
+	if _, ok := order.IsRefusal(err); ok ||
+		errors.Is(err, order.ErrUnknown) || errors.Is(err, order.ErrExpired) ||
+		errors.Is(err, order.ErrMismatch) || errors.Is(err, order.ErrChanged) {
+		return refuse("%s", strings.TrimPrefix(err.Error(), "order: "))
+	}
+	return err
+}
+
+func prepareOrder(ctx context.Context, c *Call, in prepareIn) (any, string, error) {
+	d := c.Deps()
+	addr, ok, err := deliveryAddress(ctx, c)
+	if err != nil {
+		return nil, "", err
+	}
+	if !ok {
+		return nil, "", refuse("There is no delivery address on the Wolt account yet. Add one in the Wolt app.")
+	}
+	var v shop.Venue
+	err = c.Session(ctx, func(ctx context.Context, tok string) error {
+		info, err := d.Wolt.VenueDynamic(ctx, tok, in.Store, addr.Lat, addr.Lon)
+		if err != nil {
+			return err
+		}
+		v = shop.Venue{ID: info.ID, Slug: in.Store, Currency: info.Currency}
+		return nil
+	})
+	if err != nil {
+		return nil, "", err
+	}
+	q, err := d.Orders.Prepare(ctx, c.ID, v)
+	if err != nil {
+		return nil, "", orderRefusal(err)
+	}
+	bill, err := renderBill(d.Language, q.Bill)
+	if err != nil {
+		return nil, "", err
+	}
+	total, err := money(q.Total)
+	if err != nil {
+		return nil, "", err
+	}
+	out := prepareOut{
+		Code: q.Code, Expires: q.Expires.UTC().Format(time.RFC3339), StoreID: q.StoreID, Total: total, Bill: bill,
+		Card: shortened(q.CardLabel), Address: shortened(q.AddressName), Expected: shortened(q.Expected),
+		Next: "Show the person the store, the total and the acknowledgements, and place_order only if they agree to that store and total. " +
+			"Placing ticks the acknowledgements because they told you to order.",
+	}
+	said := fmt.Sprintf("Ready to order at %s. Total %s", shortened(q.Bill.Basket.Name), total)
+	if out.Card != "" {
+		said += ", paid with " + out.Card
+	}
+	said += ", delivered to " + out.Address
+	if out.Expected != "" {
+		said += ", expected " + out.Expected
+	}
+	said += "."
+	for _, a := range q.Acknowledgments {
+		out.Acknowledgments = append(out.Acknowledgments, Untrusted{Text: shortened(a)})
+	}
+	if len(out.Acknowledgments) > 0 {
+		said += " Wolt requires these acknowledgements, which placing the order gives because the person told you to order:"
+		for _, a := range out.Acknowledgments {
+			said += " " + a.Text + ";"
+		}
+	}
+	said += " Code " + q.Code + " (store_id " + q.StoreID + ") works once until " + out.Expires +
+		". Nothing is ordered yet: place_order creates a real order paid with real money, so get the person's agreement to this store and total first."
+	return out, said, nil
+}
+
+type placeIn struct {
+	Code    string `json:"code" jsonschema:"the code from prepare_order"`
+	StoreID string `json:"store_id" jsonschema:"the store_id from prepare_order"`
+	Total   Money  `json:"total" jsonschema:"the total from prepare_order that the person agreed to"`
+}
+
+type placeOut struct {
+	Status   string     `json:"status"`
+	OrderID  string     `json:"order_id,omitempty"`
+	Charged  *Money     `json:"charged,omitempty"`
+	ETA      string     `json:"expected_arrival,omitempty"`
+	Tracking string     `json:"tracking_link,omitempty"`
+	Reason   *Untrusted `json:"untrusted,omitempty"` // Wolt's words
+	Notes    []string   `json:"notes,omitempty"`
+}
+
+func placeOrder(ctx context.Context, c *Call, in placeIn) (any, string, error) {
+	cur := strings.ToUpper(in.Total.Currency)
+	amount, ok := website.ParseAmount(in.Total.Amount, cur)
+	if !ok || amount <= 0 || in.Code == "" || in.StoreID == "" {
+		return nil, "", refuse("Give the code, the store_id and the total (amount and currency) exactly as prepare_order showed them.")
+	}
+	res, err := c.Deps().Orders.Place(ctx, c.ID, in.Code, in.StoreID, wolt.Money{Amount: amount, Currency: cur})
+	if err != nil {
+		return nil, "", orderRefusal(err)
+	}
+	out := placeOut{Status: res.Status, OrderID: res.OrderID, ETA: shortened(res.ETA), Tracking: res.Tracking, Notes: res.Notes}
+	if res.Reason != "" {
+		out.Reason = &Untrusted{Text: shortened(res.Reason)}
+	}
+	switch res.Status {
+	case order.StatusPlaced:
+		m, err := money(res.Charged)
+		if err != nil {
+			return nil, "", err
+		}
+		out.Charged = &m
+		said := "The order is placed: order id " + res.OrderID + ", charged " + m.String() + "."
+		if out.ETA != "" {
+			said += " Expected " + out.ETA + "."
+		}
+		if res.Tracking != "" {
+			said += " Track it at " + res.Tracking + "."
+		}
+		said += " Loose items and substitutions can change the final charge slightly. Cancelling and refunds happen in the Wolt app."
+		return out, said, nil
+	case order.StatusNeedsApp:
+		return out, "Nothing was ordered here. " + shortened(res.Reason) + " Finish this order in the Wolt app.", nil
+	default:
+		out.Status = order.StatusUnknown
+		return out, "The outcome of this order is UNKNOWN: it may have been placed. Do NOT place it again. Check order_history to see whether it exists. " +
+			"Ordering at this store is locked for a while.", nil
+	}
+}
+
+type limitIn struct {
+	Amount   string `json:"amount" jsonschema:"the limit as a decimal number such as 30000 or 25.50"`
+	Currency string `json:"currency,omitempty" jsonschema:"a currency code such as EUR; leave out to keep the current limit's currency"`
+}
+
+type limitOut struct {
+	Limit Money `json:"limit"`
+}
+
+func setOrderLimit(ctx context.Context, c *Call, in limitIn) (any, string, error) {
+	d := c.Deps()
+	cur := strings.ToUpper(strings.TrimSpace(in.Currency))
+	if cur == "" {
+		set, err := d.Accounts.Settings(ctx, c.ID)
+		if err != nil {
+			return nil, "", err
+		}
+		if set.Limit == nil {
+			return nil, "", refuse("Say which currency the limit is in, such as EUR.")
+		}
+		cur = set.Limit.Currency
+	}
+	amount, ok := website.ParseAmount(in.Amount, cur)
+	if !ok {
+		return nil, "", refuse("The limit must be an amount such as 25.50 with a currency Wolt uses, with no more decimals than the currency has.")
+	}
+	m := wolt.Money{Amount: amount, Currency: cur}
+	if err := accounts.ValidateLimit(m); err != nil {
+		return nil, "", refuse("The limit must be above zero and have a currency.")
+	}
+	if err := d.Accounts.SetLimit(ctx, c.ID, m); err != nil {
+		return nil, "", err
+	}
+	shown, err := money(m)
+	if err != nil {
+		return nil, "", err
+	}
+	return limitOut{Limit: shown}, "The per-order limit is now " + shown.String() + ". Claude may place orders up to that amount once the person agrees to them.", nil
+}

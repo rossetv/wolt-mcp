@@ -190,6 +190,13 @@ func local(ctx context.Context, log *slog.Logger, fn func(*wire.App) error) erro
 	if err := app.Store.Create(accounts.LocalID, time.Now()); err != nil {
 		return err
 	}
+	// Local mode has no site: the operator's own setting is the person's opt-in.
+	if err := app.Store.Update(accounts.LocalID, func(r *accounts.Record) error {
+		r.Settings.Ordering = cfg.Ordering
+		return nil
+	}); err != nil {
+		return err
+	}
 	return fn(app)
 }
 

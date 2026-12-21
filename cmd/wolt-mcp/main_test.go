@@ -12,7 +12,9 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/rossetv/wolt-mcp/internal/accounts"
 	"github.com/rossetv/wolt-mcp/internal/devwolt"
+	"github.com/rossetv/wolt-mcp/internal/wire"
 	"github.com/rossetv/wolt-mcp/internal/wolt"
 )
 
@@ -124,6 +126,29 @@ func TestHealthURLReachesTheLoopbackWhateverTheListenerSays(t *testing.T) {
 	} {
 		if got := healthURL(in); got != want {
 			t.Errorf("%q: got %s", in, got)
+		}
+	}
+}
+
+func TestTheLocalOrderingSettingIsTheOnePersonsOptIn(t *testing.T) {
+	for _, on := range []string{"on", "off"} {
+		dir := localEnv(t)
+		t.Setenv("WOLT_MCP_ORDERING", on)
+		in := strings.NewReader("https://wolt.com/en/me/magic_login?token=" + devwolt.DevSignInToken + "\n")
+		if err := run(t.Context(), []string{"link"}, in, io.Discard, quiet); err != nil {
+			t.Fatal(err)
+		}
+		var got bool
+		err := local(t.Context(), quiet, func(app *wire.App) error {
+			s, err := app.Deps.Accounts.Settings(t.Context(), accounts.LocalID)
+			got = s.Ordering
+			if app.Deps.Ordering != (on == "on") || (app.Deps.Orders != nil) != (on == "on") {
+				t.Errorf("%s: ordering %v, orders wired %v", on, app.Deps.Ordering, app.Deps.Orders != nil)
+			}
+			return err
+		})
+		if err != nil || got != (on == "on") {
+			t.Errorf("%s in %s: person's ordering %v, err %v", on, dir, got, err)
 		}
 	}
 }

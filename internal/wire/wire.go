@@ -8,12 +8,14 @@ import (
 	"errors"
 	"log/slog"
 	"net/http"
+	"time"
 
 	"github.com/rossetv/wolt-mcp/internal/access"
 	"github.com/rossetv/wolt-mcp/internal/accounts"
 	"github.com/rossetv/wolt-mcp/internal/config"
 	"github.com/rossetv/wolt-mcp/internal/images"
 	"github.com/rossetv/wolt-mcp/internal/mcp"
+	"github.com/rossetv/wolt-mcp/internal/order"
 	"github.com/rossetv/wolt-mcp/internal/shop"
 	"github.com/rossetv/wolt-mcp/internal/site"
 	"github.com/rossetv/wolt-mcp/internal/vault"
@@ -59,17 +61,24 @@ func New(cfg config.Config, o Options) (*App, error) {
 	sessions := accounts.NewSessions(store, client, accounts.Config{IdleAfter: cfg.IdleAfter, PurgeAfter: cfg.PurgeAfter, Log: log})
 
 	a := &App{Config: cfg, Log: log, Vault: v, Store: store, Client: client, Sessions: sessions, Images: images.New(images.Options{})}
+	acc := settingsOver{sessions, store}
 	a.Deps = &mcp.Deps{
-		Accounts: settingsOver{sessions, store},
+		Accounts: acc,
 		Wolt:     client,
 		Shop:     shopOver{client},
 		Pictures: a.Images,
 		IDs:      v,
 		Site:     cfg.Site,
 		Language: cfg.Language,
-		// The order tools are not built, so Orders stays nil and they are not registered.
-		Ordering: false,
+		Ordering: cfg.Ordering,
 		Log:      log,
+	}
+	if cfg.Ordering {
+		// An order request that was being sent when the last process stopped may have gone out: it is unknown now.
+		if err := store.MarkStaleSending(time.Now()); err != nil {
+			return nil, err
+		}
+		a.Deps.Orders = newOrders(cfg, acc, client, store)
 	}
 	if cfg.Mode == config.Web {
 		check := access.New(cfg.Team, map[access.Part]string{access.Site: cfg.AudienceSite, access.MCP: cfg.AudienceMCP})
@@ -137,6 +146,18 @@ func (s settingsOver) SetLimit(_ context.Context, id string, limit wolt.Money) e
 		r.Settings.Limit = &limit
 		return nil
 	})
+}
+
+// orders is mcp.Orders: one preparer and one placer sharing the process's quotes.
+type orders struct {
+	*order.Preparer
+	*order.Placer
+}
+
+func newOrders(cfg config.Config, acc settingsOver, c *wolt.Client, store *accounts.Store) orders {
+	quotes := &order.Quotes{TTL: cfg.QuoteTTL}
+	prep := &order.Preparer{Accounts: acc, Wolt: c, Shop: shopOver{c}, Quotes: quotes}
+	return orders{prep, &order.Placer{Preparer: prep, Wolt: c, Attempts: store, Lang: cfg.Language, LockFor: cfg.LockFor}}
 }
 
 // shopOver is mcp.Shop over the shared client.
