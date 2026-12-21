@@ -98,7 +98,7 @@ func TestTrackOrderByIDOfADeliveredOrderHasNoCodeAndSaysDelivered(t *testing.T) 
 		t.Fatal(err)
 	}
 	o := out.(trackOut).Orders[0]
-	if o.Status.Text != "Delivered" || o.OnItsWay || o.DeliveryCode != nil {
+	if o.Status.Text != "Order delivered" || o.OnItsWay || o.DeliveryCode != nil || o.ArrivesInMin != nil {
 		t.Fatalf("order = %+v", o)
 	}
 	raw, _ := json.Marshal(out)

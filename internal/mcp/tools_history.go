@@ -50,13 +50,18 @@ type orderView struct {
 	Untrusted    Untrusted       `json:"untrusted"` // the store's name
 }
 
+func isOnItsWay(t *wolt.Tracking) bool {
+	return t.StatusCode != "delivered" && t.StatusCode != "rejected" && t.StatusCode != "cancelled"
+}
+
 // live adds what Wolt knows about an order on its way.
 func (v *orderView) live(lang string, t *wolt.Tracking, withCode bool) {
 	v.Status = Untrusted{Text: shortened(t.Status)}
-	if t.Estimate != "" {
+	v.OnItsWay = isOnItsWay(t)
+	if t.Estimate != "" && v.OnItsWay {
 		v.ArrivesInMin = &Untrusted{Text: shortened(t.Estimate)}
 	}
-	if withCode && t.DeliveryCode != "" {
+	if withCode && v.OnItsWay && t.DeliveryCode != "" {
 		v.DeliveryCode = &Untrusted{Text: shortened(t.DeliveryCode)}
 	}
 	v.Link = wolt.OrderLink(lang, t.OrderID)
@@ -151,8 +156,7 @@ type trackOut struct {
 
 func trackView(lang string, t *wolt.Tracking) (orderView, error) {
 	v := orderView{OrderID: t.OrderID, StoreID: t.StoreID, Untrusted: Untrusted{Name: shortened(t.StoreName)}}
-	v.OnItsWay = t.StatusCode != "delivered" && t.StatusCode != "rejected" && t.StatusCode != "cancelled"
-	v.live(lang, t, v.OnItsWay)
+	v.live(lang, t, true)
 	var err error
 	if v.Total, err = totalOf(t.TotalMinor, t.Currency); err != nil {
 		return orderView{}, err
