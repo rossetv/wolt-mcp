@@ -25,7 +25,7 @@ func localEnv(t *testing.T) string {
 	t.Helper()
 	dir := t.TempDir()
 	t.Setenv("WOLT_MCP_DATA_DIR", dir)
-	t.Setenv("WOLT_MCP_KEY_FILE", filepath.Join(dir, "key"))
+	t.Setenv("WOLT_MCP_KEY_FILE", filepath.Join(t.TempDir(), "key")) // beside the data, never inside it
 	fake := httptest.NewServer(devwolt.New(devwolt.Options{}))
 	t.Cleanup(fake.Close)
 	var opts []wolt.Option
@@ -38,7 +38,7 @@ func localEnv(t *testing.T) string {
 }
 
 func TestLinkReadsStandardInputAndMakesTheKeyFile(t *testing.T) {
-	dir := localEnv(t)
+	localEnv(t)
 	var out bytes.Buffer
 	in := strings.NewReader("https://wolt.com/en/me/magic_login?token=" + devwolt.DevSignInToken + "\n")
 	if err := run(t.Context(), []string{"link"}, in, &out, quiet); err != nil {
@@ -47,7 +47,7 @@ func TestLinkReadsStandardInputAndMakesTheKeyFile(t *testing.T) {
 	if !strings.Contains(out.String(), "linked") {
 		t.Fatalf("got %q", out.String())
 	}
-	st, err := os.Stat(filepath.Join(dir, "key"))
+	st, err := os.Stat(os.Getenv("WOLT_MCP_KEY_FILE"))
 	if err != nil || st.Mode().Perm() != 0o600 {
 		t.Fatalf("key file: %v %v", st, err)
 	}
@@ -150,5 +150,18 @@ func TestTheLocalOrderingSettingIsTheOnePersonsOptIn(t *testing.T) {
 		if err != nil || got != (on == "on") {
 			t.Errorf("%s in %s: person's ordering %v, err %v", on, dir, got, err)
 		}
+	}
+}
+
+func TestAKeyFileInsideTheDataFolderIsRefusedAndNoKeyIsMade(t *testing.T) {
+	dir := localEnv(t)
+	inside := filepath.Join(dir, "key")
+	t.Setenv("WOLT_MCP_KEY_FILE", inside)
+	in := strings.NewReader("https://wolt.com/en/me/magic_login?token=" + devwolt.DevSignInToken + "\n")
+	if err := run(t.Context(), []string{"link"}, in, io.Discard, quiet); err == nil {
+		t.Fatal("a key beside the accounts was accepted")
+	}
+	if _, err := os.Stat(inside); err == nil {
+		t.Fatal("a key was made inside the data folder")
 	}
 }

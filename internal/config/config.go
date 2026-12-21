@@ -125,10 +125,14 @@ func load(getenv func(string) string, userConfigDir func() (string, error), mode
 			}
 		}
 		dataDir = filepath.Join(base, "wolt-mcp")
-		keyFile = filepath.Join(dataDir, "key")
+		// Beside the data folder, never inside it: a copy or backup of the data must not carry the key.
+		keyFile = filepath.Join(base, "wolt-mcp-key", "key")
 	}
 	c.DataDir = str("DATA_DIR", dataDir)
 	c.KeyFile = str("KEY_FILE", keyFile)
+	if inside(c.DataDir, c.KeyFile) {
+		bad("WOLT_MCP_KEY_FILE is wrong: it must be outside WOLT_MCP_DATA_DIR, so a copy of the data never carries the key")
+	}
 	c.Listen = str("LISTEN", ":8080")
 	c.HealthListen = str("HEALTH_LISTEN", "127.0.0.1:8081")
 
@@ -146,6 +150,17 @@ func load(getenv func(string) string, userConfigDir func() (string, error), mode
 		return Config{}, errors.Join(problems...)
 	}
 	return c, nil
+}
+
+// inside reports whether path is dir or under it, after making both absolute.
+func inside(dir, path string) bool {
+	d, err1 := filepath.Abs(dir)
+	p, err2 := filepath.Abs(path)
+	if err1 != nil || err2 != nil {
+		return false
+	}
+	rel, err := filepath.Rel(d, p)
+	return err == nil && rel != ".." && !strings.HasPrefix(rel, ".."+string(filepath.Separator))
 }
 
 func isSite(value string) bool {

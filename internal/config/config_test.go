@@ -48,7 +48,7 @@ func TestLocalDefaultsUseUserConfigFolderAndIgnoreAccessSettings(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if c.DataDir != "/home/u/.config/wolt-mcp" || c.KeyFile != "/home/u/.config/wolt-mcp/key" {
+	if c.DataDir != "/home/u/.config/wolt-mcp" || c.KeyFile != "/home/u/.config/wolt-mcp-key/key" {
 		t.Fatalf("got %q %q", c.DataDir, c.KeyFile)
 	}
 	if c.Site != "" || c.Team != "" {
@@ -108,6 +108,8 @@ func TestEachBadSettingIsRefused(t *testing.T) {
 		{"purge equals idle", Local, map[string]string{"IDLE_DAYS": "30", "PURGE_DAYS": "30"}, "", "PURGE_DAYS is wrong"},
 		{"ordering other", Local, map[string]string{"ORDERING": "yes"}, "", "ORDERING is wrong"},
 		{"quote too low", Local, map[string]string{"QUOTE_SECONDS": "29"}, "", "QUOTE_SECONDS is wrong"},
+		{"key inside data", Web, map[string]string{"DATA_DIR": "/data", "KEY_FILE": "/data/keys/../key"}, "", "KEY_FILE is wrong"},
+		{"key inside data in local mode", Local, map[string]string{"DATA_DIR": "/x/d", "KEY_FILE": "/x/d/key"}, "", "KEY_FILE is wrong"},
 		{"quote too high", Local, map[string]string{"QUOTE_SECONDS": "901"}, "", "QUOTE_SECONDS is wrong"},
 	}
 	for _, tc := range cases {
@@ -122,6 +124,14 @@ func TestEachBadSettingIsRefused(t *testing.T) {
 				t.Fatalf("want error with %q, got %v", tc.want, err)
 			}
 		})
+	}
+}
+
+func TestAKeyBesideTheDataFolderIsAccepted(t *testing.T) {
+	env := webEnv()
+	env["WOLT_MCP_DATA_DIR"], env["WOLT_MCP_KEY_FILE"] = "/data", "/data-key/key"
+	if _, err := run(t, Web, env); err != nil {
+		t.Fatalf("a key in a folder that only starts with the data folder's name was refused: %v", err)
 	}
 }
 
