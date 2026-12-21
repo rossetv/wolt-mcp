@@ -40,7 +40,7 @@ type Attempt struct {
 var (
 	// ErrStoreUnsettled means an earlier order at the store may have gone through and is not settled.
 	ErrStoreUnsettled = errors.New("accounts: an earlier order at this store is not settled")
-	// ErrBasketOrdered means the basket was already ordered.
+	// ErrBasketOrdered means the basket was already ordered and is not known to be gone since.
 	ErrBasketOrdered = errors.New("accounts: this basket was already ordered")
 	// ErrCodeUsed means an attempt was already made with this code.
 	ErrCodeUsed = errors.New("accounts: this order code was already used")
@@ -48,7 +48,8 @@ var (
 
 // BeginAttempt records a as a new Sending attempt, and is the only way one is added. Call it in
 // the same Update that is to keep it, so the check and the write cannot be split. It refuses when
-// the store has a Sending or Unknown attempt, when a placed attempt was made from the same basket,
+// the store has a Sending or Unknown attempt, when a placed attempt was made from the same basket
+// and that basket is not known to be gone (a basket with the id of one known gone is a new one),
 // or when the code was used.
 func BeginAttempt(rec *Record, a Attempt) error {
 	for _, b := range rec.Attempts {
@@ -57,13 +58,30 @@ func BeginAttempt(rec *Record, a Attempt) error {
 			return ErrCodeUsed
 		case b.Store == a.Store && (b.State == AttemptSending || b.State == AttemptUnknown):
 			return ErrStoreUnsettled
-		case a.BasketID != "" && b.State == AttemptPlaced && b.BasketID == a.BasketID:
+		case b.orderedFrom(a.BasketID):
 			return ErrBasketOrdered
 		}
 	}
 	a.State = AttemptSending
 	rec.Attempts = append(rec.Attempts, a)
 	return nil
+}
+
+// orderedFrom reports whether a is a placed attempt made from the basket with this id, which is
+// not known to be gone.
+func (a Attempt) orderedFrom(basketID string) bool {
+	return basketID != "" && a.State == AttemptPlaced && a.BasketPending && a.BasketID == basketID
+}
+
+// BasketOrdered reports whether an order was placed from the basket with this id and the basket is
+// not known to be gone, so ordering from it again could charge twice.
+func BasketOrdered(rec *Record, basketID string) bool {
+	for _, a := range rec.Attempts {
+		if a.orderedFrom(basketID) {
+			return true
+		}
+	}
+	return false
 }
 
 // AttemptKey is the hex SHA-256 of an order code; the code itself is never stored.

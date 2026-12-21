@@ -217,7 +217,8 @@ func TestBeginAttemptKeepsOneUnsettledAttemptPerStoreAndOneOrderPerBasket(t *tes
 	}{
 		"unknown at the store":        {Attempt{Key: "1", Store: "s", State: AttemptUnknown}, ErrStoreUnsettled},
 		"sending at the store":        {Attempt{Key: "1", Store: "s", State: AttemptSending}, ErrStoreUnsettled},
-		"basket already ordered":      {Attempt{Key: "1", Store: "t", BasketID: "b", State: AttemptPlaced}, ErrBasketOrdered},
+		"basket already ordered":      {Attempt{Key: "1", Store: "t", BasketID: "b", State: AttemptPlaced, BasketPending: true}, ErrBasketOrdered},
+		"ordered basket known gone":   {Attempt{Key: "1", Store: "t", BasketID: "b", State: AttemptPlaced}, nil},
 		"code already used":           {Attempt{Key: "k", Store: "t", State: AttemptFailed}, ErrCodeUsed},
 		"unknown at another store":    {Attempt{Key: "1", Store: "t", State: AttemptUnknown}, nil},
 		"failed from the same basket": {Attempt{Key: "1", Store: "s", BasketID: "b", State: AttemptFailed}, nil},
