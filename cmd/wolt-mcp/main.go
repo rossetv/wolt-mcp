@@ -57,6 +57,8 @@ func main() {
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
 	log := slog.New(slog.NewJSONHandler(os.Stderr, nil))
+	// Packages that log through the default logger (the order code) then write the same JSON lines.
+	slog.SetDefault(log)
 	if err := run(ctx, os.Args[1:], os.Stdin, os.Stdout, log); err != nil {
 		log.Error("wolt-mcp stopped", "err", err)
 		stop()
