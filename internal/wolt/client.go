@@ -139,8 +139,13 @@ func (c *Client) Do(ctx context.Context, r Request, out any) error {
 		return nil
 	}
 	if err := json.Unmarshal(raw, out); err != nil {
-		// Usually an HTML page from the firewall.
-		return &TransientError{Reason: "the answer is not JSON"}
+		// A garbled or truncated body (usually an HTML page from the firewall)
+		// may pass on a retry; a well-formed answer of the wrong shape will not.
+		var syn *json.SyntaxError
+		if errors.As(err, &syn) {
+			return &TransientError{Reason: "the answer is not JSON"}
+		}
+		return errors.New("the answer has an unexpected shape")
 	}
 	return nil
 }
