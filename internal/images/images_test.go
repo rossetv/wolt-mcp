@@ -5,6 +5,8 @@ import (
 	"context"
 	"crypto/tls"
 	"crypto/x509"
+	"encoding/binary"
+	"hash/crc32"
 	"image"
 	"image/color" //nolint:misspell // standard library name
 	"image/jpeg"
@@ -140,13 +142,25 @@ func TestRefusesOver2MB(t *testing.T) {
 	}
 }
 
+// pngHeader is the PNG signature and IHDR chunk alone: enough for image.DecodeConfig, no pixels.
+func pngHeader(w, h uint32) []byte {
+	ihdr := make([]byte, 13)
+	binary.BigEndian.PutUint32(ihdr[0:], w)
+	binary.BigEndian.PutUint32(ihdr[4:], h)
+	ihdr[8], ihdr[9] = 8, 0 // 8-bit grayscale
+	chunk := append([]byte("IHDR"), ihdr...)
+	out := append([]byte("\x89PNG\r\n\x1a\n"), 0, 0, 0, 13)
+	out = append(out, chunk...)
+	return binary.BigEndian.AppendUint32(out, crc32.ChecksumIEEE(chunk))
+}
+
 func TestPixelCapIsFourMegapixels(t *testing.T) {
-	// Flat images compress to a few KB: 2000x2000 is exactly 4 MP, 2001x2000 is over.
+	// 2000x2000 is exactly 4 MP, 2001x2000 is over.
 	// Only the header is checked, so nothing is decoded or resized.
-	if _, err := checkHeader(encodePNG(2000, 2000)); err != nil {
+	if _, err := checkHeader(pngHeader(2000, 2000)); err != nil {
 		t.Fatalf("4 MP refused: %v", err)
 	}
-	if _, err := checkHeader(encodePNG(2001, 2000)); err == nil {
+	if _, err := checkHeader(pngHeader(2001, 2000)); err == nil {
 		t.Fatal("over 4 MP accepted")
 	}
 }
