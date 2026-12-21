@@ -36,7 +36,10 @@ func registerOrder(r *registry) {
 			"answered UNKNOWN, ordering at that store is blocked until this is recorded. Call it with the evidence you found (order_history, "+
 			"an order confirmation or receipt email from Wolt, a card transaction for about that total around that time) or what the person "+
 			"saw in the Wolt app, and say in evidence what it is. outcome is \"ordered\" or \"not_ordered\". If you are unsure, ask the person "+
-			"rather than guess not_ordered: not_ordered opens ordering at that store again, and a wrong one can lead to a second real order.",
+			"rather than guess not_ordered: not_ordered opens ordering at that store again, and a wrong one can lead to a second real order. "+
+			"An order missing from order_history is NOT proof that nothing was ordered: Wolt can take a while to list a new order. "+
+			"not_ordered is refused until 10 minutes after the order was started (the answer says when to try again) and when the history "+
+			"shows a later order at that store; ordered is accepted at any time and never sends anything.",
 		true, resolveOrder)
 	writeTool(r, "set_order_limit",
 		"Set the most the person allows for one order. This changes how much Claude can spend: only use it when the person says the amount "+
@@ -202,7 +205,8 @@ func placeOrder(ctx context.Context, c *Call, in placeIn) (any, string, error) {
 		out.Status = order.StatusUnknown
 		return out, "The outcome of this order is UNKNOWN: it may have been placed. Do NOT place it again. Ordering at this store stays blocked " +
 			"until you find out whether it went through: check order_history first, and any other tools you have (an order email from Wolt, " +
-			"a card transaction for about this total). Tell the person what you found, then record it with resolve_order.", nil
+			"a card transaction for about this total). An order missing from order_history is not proof that nothing was ordered: Wolt can take " +
+			"a while to list a new one. Tell the person what you found, then record it with resolve_order.", nil
 	}
 }
 
