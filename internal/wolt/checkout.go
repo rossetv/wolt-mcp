@@ -204,12 +204,14 @@ type wireRow struct {
 	Style    string      `json:"style"`
 }
 
+var errNoCurrency = errors.New("wolt: the venue has no currency")
+
 func isNull(r json.RawMessage) bool { return len(r) == 0 || string(r) == "null" }
 
 // CheckoutPreview asks Wolt what the basket costs, delivery and fees included. Nothing is ordered.
 func (c *Client) CheckoutPreview(ctx context.Context, tok string, req CheckoutRequest) (Checkout, error) {
 	if req.Venue.Currency == "" {
-		return Checkout{}, errors.New("wolt: the venue has no currency")
+		return Checkout{}, errNoCurrency
 	}
 	var w checkoutWire
 	err := c.Do(ctx, Request{
@@ -229,7 +231,7 @@ func (c *Client) CheckoutPreview(ctx context.Context, tok string, req CheckoutRe
 		Payable:            m(w.PayableAmount),
 		Unpaid:             m(w.Breakdown.Unallocated.Amount),
 		AgeVerification:    w.AgeVerification,
-		PurchasingDisabled: !isNull(w.PurchasingDisabled),
+		PurchasingDisabled: !isNull(w.PurchasingDisabled) && string(w.PurchasingDisabled) != "false",
 		ContinueDisabled:   !w.CTA.Enabled,
 		CreditsApplied:     w.Credits.Total.Amount > 0 || creditsInValidation(w.PurchaseValidation),
 		PurchaseValidation: w.PurchaseValidation,
@@ -266,11 +268,11 @@ func (c *Client) CheckoutPreview(ctx context.Context, tok string, req CheckoutRe
 
 func creditsInValidation(raw json.RawMessage) bool {
 	var v struct {
-		Credits  json.RawMessage `json:"credits_amount"`
+		Credits  float64         `json:"credits_amount"`
 		UseToken json.RawMessage `json:"use_token"`
 	}
 	if json.Unmarshal(raw, &v) != nil {
 		return false
 	}
-	return !isNull(v.Credits) || !isNull(v.UseToken)
+	return v.Credits > 0 || !isNull(v.UseToken)
 }

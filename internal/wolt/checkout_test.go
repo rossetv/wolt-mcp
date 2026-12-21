@@ -132,3 +132,18 @@ func TestCheckoutPreviewNeedsACurrency(t *testing.T) {
 		t.Fatal("no error")
 	}
 }
+
+func TestCheckoutPreviewZeroCreditsAndFalseDisabledMeanNothing(t *testing.T) {
+	answer := `{"payable_amount":500,"purchasing_disabled":false,
+	 "purchase_validation":{"credits_amount":0,"use_token":null},
+	 "payment_breakdown":{"total":{"amount":500},"unallocated":{"amount":0},"parts":[]},
+	 "call_to_action":{"enabled":true}}`
+	c := testClient(t, func(w http.ResponseWriter, r *http.Request) { _, _ = w.Write([]byte(answer)) })
+	co, err := c.CheckoutPreview(context.Background(), "tok", fixtureRequest(t))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if co.CreditsApplied || co.PurchasingDisabled || co.DisabledReason != nil {
+		t.Fatalf("%+v", co)
+	}
+}
