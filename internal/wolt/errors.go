@@ -18,7 +18,7 @@ var (
 	ErrInvalidID = errors.New("wolt: not a valid id")
 )
 
-// TransientError is a failure that may pass: a timeout, a 5xx, a 403 from the firewall, a page that is not JSON.
+// TransientError is a failure that may pass: a timeout, a 5xx, a 409, a 403 from the firewall, a page that is not JSON.
 type TransientError struct{ Reason string }
 
 func (e *TransientError) Error() string { return "wolt: temporary failure: " + e.Reason }
@@ -60,12 +60,14 @@ func cleanTransport(err error) error {
 	return &TransientError{Reason: err.Error()}
 }
 
-// statusError maps a non-2xx status to an error that holds only the status.
+// statusError maps a non-2xx status to an error that holds only the status. A 409 is transient: a
+// conflict on an order request can mean the order is already being made, so it never reads as refused.
 func statusError(status int) error {
 	switch {
 	case status == http.StatusUnauthorized:
 		return ErrUnauthorized
-	case status == http.StatusForbidden, status == http.StatusRequestTimeout, status == http.StatusTooManyRequests, status >= 500:
+	case status == http.StatusForbidden, status == http.StatusRequestTimeout, status == http.StatusConflict,
+		status == http.StatusTooManyRequests, status >= 500:
 		return &TransientError{Reason: fmt.Sprintf("status %d", status)}
 	case status >= 300 && status < 400:
 		return &TransientError{Reason: fmt.Sprintf("unexpected redirect (status %d)", status)}
