@@ -72,7 +72,7 @@ func TestTrackOrderGivesStatusEstimateAndCodeButNothingPersonal(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if tr.Status != "In progress" || tr.StatusCode != "acknowledged" || tr.Estimate != "30-40" || tr.DeliveryCode != "482" ||
+	if tr.Status != "Being prepared" || tr.StatusCode != "acknowledged" || tr.Estimate != "30-40" || tr.DeliveryCode != "482" ||
 		tr.StoreName != "Northside Market" || tr.TotalMinor != 2430 || tr.Currency != "EUR" ||
 		!tr.PlacedAt.Equal(time.UnixMilli(1805000700000)) {
 		t.Fatalf("tracking = %+v", tr)
@@ -83,16 +83,30 @@ func TestTrackOrderGivesStatusEstimateAndCodeButNothingPersonal(t *testing.T) {
 	}
 }
 
+func TestTrackOrderUsesHistoryWordsForAnUnknownCode(t *testing.T) {
+	c := testClient(t, func(w http.ResponseWriter, r *http.Request) {
+		if strings.HasSuffix(r.URL.Path, "/orders") {
+			_, _ = w.Write([]byte(`{"orders":[{"purchase_id":"` + activeID + `","status":{"value":"Almost there"}}]}`))
+			return
+		}
+		_, _ = w.Write([]byte(`{"order_details":[{"order_id":"` + activeID + `","status":"mystery_code"}]}`))
+	})
+	tr, err := c.TrackOrder(context.Background(), "tok", activeID)
+	if err != nil || tr.Status != "Almost there" {
+		t.Fatalf("tr=%+v err=%v", tr, err)
+	}
+}
+
 func TestTrackOrderKeepsStatusCodeWordsWhenNotInHistory(t *testing.T) {
 	c := testClient(t, func(w http.ResponseWriter, r *http.Request) {
 		if strings.HasSuffix(r.URL.Path, "/orders") {
 			_, _ = w.Write([]byte(`{"orders":[]}`))
 			return
 		}
-		_, _ = w.Write([]byte(`{"order_details":[{"order_id":"` + activeID + `","status":"on_the_way"}]}`))
+		_, _ = w.Write([]byte(`{"order_details":[{"order_id":"` + activeID + `","status":"mystery_code"}]}`))
 	})
 	tr, err := c.TrackOrder(context.Background(), "tok", activeID)
-	if err != nil || tr.Status != "On the way" {
+	if err != nil || tr.Status != "Mystery code" {
 		t.Fatalf("tr=%+v err=%v", tr, err)
 	}
 }

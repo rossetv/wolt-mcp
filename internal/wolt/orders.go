@@ -188,8 +188,22 @@ func humanise(code string) string {
 	return strings.ToUpper(s[:1]) + s[1:]
 }
 
-// TrackOrder reads the live state of one order. The status is in Wolt's words when the order is in
-// the person's latest orders.
+// statusWords are the app's words for the codes of an order's details. The order list only says
+// "In progress" while an order is on its way, so a known code wins over it.
+var statusWords = map[string]string{
+	"received":     "Order received",
+	"acknowledged": "Being prepared",
+	"production":   "Being prepared",
+	"delivering":   "On the way",
+	"picked_up":    "On the way",
+	"on_the_way":   "On the way",
+	"delivered":    "Delivered",
+	"rejected":     "Rejected by the store",
+	"cancelled":    "Cancelled",
+}
+
+// TrackOrder reads the live state of one order. The status is in the app's words for a code Wolt is
+// known to use, else in Wolt's words from the person's latest orders, else made from the code.
 func (c *Client) TrackOrder(ctx context.Context, tok, id string) (*Tracking, error) {
 	if err := CheckID(id); err != nil {
 		return nil, err
@@ -197,6 +211,10 @@ func (c *Client) TrackOrder(ctx context.Context, tok, id string) (*Tracking, err
 	t, err := c.details(ctx, tok, id)
 	if err != nil {
 		return nil, err
+	}
+	if w, ok := statusWords[t.StatusCode]; ok {
+		t.Status = w
+		return t, nil
 	}
 	if hist, err := c.OrderHistory(ctx, tok, maxHistory); err == nil {
 		for _, o := range hist {
