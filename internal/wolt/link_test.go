@@ -52,11 +52,13 @@ func TestParseSignInLink(t *testing.T) {
 
 func TestParseRefreshCookie(t *testing.T) {
 	ok := map[string]string{
-		tok:                         tok,
-		"__wrtoken=" + tok:          tok,
-		` "__wrtoken=` + tok + `" `: tok,
-		"'" + tok + "'":             tok,
-		"ab%3Dcd0123456789ABCDEF":   "ab=cd0123456789ABCDEF",
+		tok:                           tok,
+		"__wrtoken=" + tok:            tok,
+		` "__wrtoken=` + tok + `" `:   tok,
+		"'" + tok + "'":               tok,
+		"ab%3Dcd0123456789ABCDEF":     "ab=cd0123456789ABCDEF",
+		"%22" + tok + "%22":           tok,
+		"__wrtoken=%22" + tok + "%22": tok,
 	}
 	for in, want := range ok {
 		if got, err := ParseRefreshCookie(in); err != nil || got != want {

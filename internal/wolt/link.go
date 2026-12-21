@@ -48,6 +48,9 @@ func ParseRefreshCookie(pasted string) (string, error) {
 	} else {
 		return "", errBadCookie
 	}
+	// The browser stores the value as a quoted string, written %22...%22, so the quotes only
+	// show once it is unescaped.
+	s = strings.Trim(strings.TrimSpace(s), `"'`)
 	if !shaped(cookieValue, s, 8192) {
 		return "", errBadCookie
 	}
