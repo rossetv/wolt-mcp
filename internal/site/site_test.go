@@ -378,3 +378,45 @@ func TestASlowWoltStillGivesAPageWithANotice(t *testing.T) {
 	}
 	contains(t, w, notices["wolt_slow"])
 }
+
+func TestABlockedStoreIsNamedWhenTheAttemptKeptItsName(t *testing.T) {
+	t.Parallel()
+	g := linkedRig(t, true, fakeChoices{}, accounts.Settings{Ordering: true})
+	rec := g.accs.recs["idalexexample.com"]
+	rec.Attempts = []accounts.Attempt{{Key: "k1", Store: "store-77", StoreName: "Pizza Place", State: accounts.AttemptUnknown}}
+	g.accs.recs["idalexexample.com"] = rec
+	w := g.get(t, "alex@example.com", access.Site)
+	contains(t, w, "Ordering at store Pizza Place is on hold")
+	if strings.Contains(w.Body.String(), "store-77") {
+		t.Error("the id was shown beside the name")
+	}
+}
+
+func TestTheLimitCaptionNeverContradictsALimitThatIsSet(t *testing.T) {
+	t.Parallel()
+	set := accounts.Settings{Ordering: true, Limit: &wolt.Money{Amount: 2550, Currency: "EUR"}}
+	w := linkedRig(t, true, fakeChoices{}, set).get(t, "alex@example.com", access.Site)
+	if strings.Contains(w.Body.String(), "ordering is refused") {
+		t.Error("a limit is set but the page says ordering is refused")
+	}
+	contains(t, linkedRig(t, true, fakeChoices{}, accounts.Settings{}).get(t, "alex@example.com", access.Site), "No limit is set, so ordering is refused")
+}
+
+func TestTheCookieFormIsOpenAfterABadCookieAndFoldedOtherwise(t *testing.T) {
+	t.Parallel()
+	g := newRig(t, false, fakeChoices{}, 5)
+	body := func(url string) string {
+		req := httptest.NewRequest("GET", url, nil)
+		proof, _ := pretend.Proof("alex@example.com", access.Site)
+		req.Header.Set(access.Header, proof)
+		w := httptest.NewRecorder()
+		g.h.ServeHTTP(w, req)
+		return w.Body.String()
+	}
+	if !strings.Contains(body("https://wolt.example.test/?notice=bad_cookie"), "<details open>") {
+		t.Error("the cookie form stayed folded after a bad cookie")
+	}
+	if strings.Contains(body("https://wolt.example.test/"), "<details open>") {
+		t.Error("the cookie form was open without a reason")
+	}
+}

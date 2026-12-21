@@ -17,7 +17,7 @@ import (
 var notices = map[string]string{
 	"bad_link":       "That is not a Wolt sign-in link. Copy the link from the email exactly as it is, without opening it.",
 	"bad_cookie":     "That is not a Wolt cookie value. Copy the value of the __wrtoken cookie exactly as it is.",
-	"link_refused":   "Wolt refused that sign-in. Get a new link and try again.",
+	"link_refused":   "Wolt refused that sign-in. Get a new sign-in link, or copy the cookie again, and try again.",
 	"link_unchecked": "Your Wolt account is linked, but Wolt could not be reached to check it. Reload in a moment.",
 	"linked":         "Your Wolt account is linked.",
 	"unlinked":       "Your Wolt account is unlinked.",
@@ -36,9 +36,10 @@ type option struct {
 }
 
 type view struct {
-	State  string // unlinked, linked, expired, full or error
-	Email  string
-	Notice string
+	State      string // unlinked, linked, expired, full or error
+	Email      string
+	Notice     string
+	CookieOpen bool // the cookie form is unfolded, after a cookie that was not accepted
 
 	LastUsed string
 	URL      string
@@ -72,6 +73,7 @@ func (s *Site) page(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	v := view{State: string(rec.State), Email: email, Notice: notices[r.URL.Query().Get("notice")], URL: s.cfg.URL + "/mcp"}
+	v.CookieOpen = r.URL.Query().Get("notice") == "bad_cookie"
 	switch rec.State {
 	case accounts.Linked:
 		ctx, cancel := context.WithTimeout(r.Context(), s.budget)
@@ -131,13 +133,18 @@ func (s *Site) linked(ctx context.Context, v *view, id string, rec accounts.Reco
 	}
 }
 
-// blockedStores lists the stores where an order may have gone through and is not settled. The record keeps
-// no store name, so each is shown by its id.
+// blockedStores lists the stores where an order may have gone through and is not settled, each by its name,
+// or by its id for an attempt that kept no name.
 func blockedStores(attempts []accounts.Attempt) []string {
-	var out []string
+	var out, seen []string
 	for _, a := range attempts {
-		if (a.State == accounts.AttemptSending || a.State == accounts.AttemptUnknown) && !slices.Contains(out, a.Store) {
-			out = append(out, a.Store)
+		if (a.State == accounts.AttemptSending || a.State == accounts.AttemptUnknown) && !slices.Contains(seen, a.Store) {
+			seen = append(seen, a.Store)
+			if a.StoreName != "" {
+				out = append(out, a.StoreName)
+			} else {
+				out = append(out, a.Store)
+			}
 		}
 	}
 	return out

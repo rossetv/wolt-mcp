@@ -44,7 +44,7 @@
 <input id="link" name="link" type="password" required autocomplete="one-time-code" autocapitalize="off" spellcheck="false" placeholder="https://wolt.com/en/me/magic_login?token=…">
 <button class="btn p" type="submit">{{if eq .State "expired"}}Link again{{else}}Link account{{end}}</button>
 </form>
-<details>
+<details{{if .CookieOpen}} open{{end}}>
 <summary>Other way: paste the <code>__wrtoken</code> cookie from a browser signed in to Wolt.</summary>
 <form method="post" action="/cookie" autocomplete="off">
 <label for="cookie">Cookie value</label>
@@ -113,7 +113,7 @@
 <input id="limit" name="limit" inputmode="decimal" required autocomplete="off" value="{{.Limit}}" placeholder="25.00">
 <input id="currency" name="currency" aria-label="Currency" required maxlength="3" size="4" autocomplete="off" autocapitalize="characters" value="{{.LimitCurrent}}" placeholder="EUR">
 </div>
-<p class="cap">{{if .Limit}}With no limit set, ordering is refused.{{else}}No limit is set, so ordering is refused until you set one.{{end}}</p>
+{{if not .Limit}}<p class="cap">No limit is set, so ordering is refused until you set one.</p>{{end}}
 <button class="btn" type="submit">Save limit</button>
 </form>
 </section>
