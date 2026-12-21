@@ -20,13 +20,6 @@ const (
 	maxImageBytes    = 1 << 20 // all pictures of one answer together
 )
 
-// pictures downloads and shrinks item pictures; tests swap them.
-var (
-	pictures                                                         = images.New(images.Options{})
-	fetchPicture func(context.Context, string) (images.Image, error) = pictures.Fetch
-	validPicture                                                     = images.ValidateURL
-)
-
 type findStoresIn struct {
 	Query string `json:"query" jsonschema:"what to look for: a kind of store such as supermarket or pharmacy, or a store's name"`
 }
@@ -312,11 +305,11 @@ func itemImages(ctx context.Context, c *Call, in itemImagesIn) (itemImagesOut, [
 		for _, it := range items {
 			seen[it.ID] = true
 			p := pictureOut{ID: it.ID, Untrusted: Untrusted{Name: shortened(it.Name)}}
-			if validPicture(it.ImageURL) == nil {
+			if c.d.Pictures.Allowed(it.ImageURL) == nil {
 				p.Link = it.ImageURL
 				// One picture at a time, and none once the answer is full, so little is ever held in memory.
 				if total < maxImageBytes {
-					img, err := fetchPicture(ctx, it.ImageURL)
+					img, err := c.d.Pictures.Fetch(ctx, it.ImageURL)
 					if err != nil && ctx.Err() != nil {
 						return ctx.Err()
 					}

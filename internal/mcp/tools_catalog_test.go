@@ -28,21 +28,28 @@ const (
 // would not fit beside it, the apple one is small.
 func init() {
 	sizes := map[string]int{catRye: 700 << 10, catMilk: 600 << 10, catApple: 10 << 10}
-	validPicture = func(u string) error {
-		if !strings.HasPrefix(u, "https://images.example/") {
-			return images.ValidateURL(u)
-		}
-		return nil
-	}
-	fetchPicture = func(_ context.Context, u string) (images.Image, error) {
-		for id, n := range sizes {
-			if strings.Contains(u, id) {
-				return images.Image{Data: make([]byte, n), MIMEType: "image/jpeg"}, nil
-			}
-		}
-		return images.Image{}, context.Canceled
-	}
+	testPictures = tablePictures(sizes)
 }
+
+type tablePictures map[string]int
+
+func (tablePictures) Allowed(u string) error {
+	if !strings.HasPrefix(u, "https://images.example/") {
+		return images.ValidateURL(u)
+	}
+	return nil
+}
+
+func (t tablePictures) Fetch(_ context.Context, u string) (images.Image, error) {
+	for id, n := range t {
+		if strings.Contains(u, id) {
+			return images.Image{Data: make([]byte, n), MIMEType: "image/jpeg"}, nil
+		}
+	}
+	return images.Image{}, context.Canceled
+}
+
+var testPictures Pictures
 
 // addrAccounts is the account fake with saved addresses and a real Wolt token.
 type addrAccounts struct {
@@ -83,6 +90,7 @@ func catalogClient(t *testing.T, acc *addrAccounts) *sdk.ClientSession {
 	}
 	acc.tok = tk.Access
 	d := newDeps(t, acc)
+	d.Pictures = testPictures
 	d.Wolt = w
 	srv := newServer(d, sdk.NewSchemaCache(), []func(*registry){registerCatalog})
 	srv.AddReceivingMiddleware(func(next sdk.MethodHandler) sdk.MethodHandler {

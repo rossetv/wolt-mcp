@@ -8,7 +8,6 @@ import (
 	"errors"
 	"log/slog"
 	"net/http"
-	"time"
 
 	"github.com/rossetv/wolt-mcp/internal/access"
 	"github.com/rossetv/wolt-mcp/internal/accounts"
@@ -59,11 +58,12 @@ func New(cfg config.Config, o Options) (*App, error) {
 	store := accounts.New(v, cfg.DataDir, cfg.MaxAccounts)
 	sessions := accounts.NewSessions(store, client, accounts.Config{IdleAfter: cfg.IdleAfter, PurgeAfter: cfg.PurgeAfter, Log: log})
 
-	a := &App{Config: cfg, Log: log, Vault: v, Store: store, Client: client, Sessions: sessions, Images: images.New(images.Options{Transport: &http.Transport{Proxy: http.ProxyFromEnvironment, MaxIdleConns: 2, MaxIdleConnsPerHost: 2, IdleConnTimeout: 90 * time.Second}})}
+	a := &App{Config: cfg, Log: log, Vault: v, Store: store, Client: client, Sessions: sessions, Images: images.New(images.Options{})}
 	a.Deps = &mcp.Deps{
 		Accounts: settingsOver{sessions, store},
 		Wolt:     client,
 		Shop:     shopOver{client},
+		Pictures: a.Images,
 		IDs:      v,
 		Site:     cfg.Site,
 		Language: cfg.Language,

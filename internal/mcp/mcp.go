@@ -16,6 +16,7 @@ import (
 
 	"github.com/rossetv/wolt-mcp/internal/access"
 	"github.com/rossetv/wolt-mcp/internal/accounts"
+	"github.com/rossetv/wolt-mcp/internal/images"
 	"github.com/rossetv/wolt-mcp/internal/wolt"
 )
 
@@ -29,12 +30,19 @@ const (
 var errTimeout = errors.New("mcp: the call took too long")
 
 // Deps is what the server needs; main wires the real ones.
+// Pictures downloads and shrinks item pictures, one at a time; *images.Fetcher is it.
+type Pictures interface {
+	Allowed(rawURL string) error
+	Fetch(ctx context.Context, rawURL string) (images.Image, error)
+}
+
 type Deps struct {
 	Accounts Accounts
 	Wolt     *wolt.Client // search, baskets and history
 	Shop     Shop
 	Orders   Orders // used only when Ordering is on
 	IDs      AccountIDs
+	Pictures Pictures        // the one shared picture fetcher
 	Check    *access.Checker // web mode
 	Site     string          // the site's address, told to people who must link
 	Language string          // Wolt's language for links
