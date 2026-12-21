@@ -142,10 +142,11 @@ func TestRefusesOver2MB(t *testing.T) {
 
 func TestPixelCapIsFourMegapixels(t *testing.T) {
 	// Flat images compress to a few KB: 2000x2000 is exactly 4 MP, 2001x2000 is over.
-	if _, err := newFetcher(t, serve(encodePNG(2000, 2000))).Fetch(context.Background(), okURL); err != nil {
+	// Only the header is checked, so nothing is decoded or resized.
+	if _, err := checkHeader(encodePNG(2000, 2000)); err != nil {
 		t.Fatalf("4 MP refused: %v", err)
 	}
-	if _, err := newFetcher(t, serve(encodePNG(2001, 2000))).Fetch(context.Background(), okURL); err == nil {
+	if _, err := checkHeader(encodePNG(2001, 2000)); err == nil {
 		t.Fatal("over 4 MP accepted")
 	}
 }

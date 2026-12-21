@@ -170,13 +170,22 @@ func (f *Fetcher) Fetch(ctx context.Context, rawURL string) (Image, error) {
 	return process(body)
 }
 
-func process(body []byte) (Image, error) {
+// checkHeader reads the picture's size from its header, before any pixel is decoded.
+func checkHeader(body []byte) (image.Config, error) {
 	cfg, _, err := image.DecodeConfig(bytes.NewReader(body))
 	if err != nil {
-		return Image{}, errors.New("images: not a JPEG, PNG or WebP picture")
+		return cfg, errors.New("images: not a JPEG, PNG or WebP picture")
 	}
 	if cfg.Width <= 0 || cfg.Height <= 0 || cfg.Width*cfg.Height > maxPixels {
-		return Image{}, errors.New("images: picture has too many pixels")
+		return cfg, errors.New("images: picture has too many pixels")
+	}
+	return cfg, nil
+}
+
+func process(body []byte) (Image, error) {
+	cfg, err := checkHeader(body)
+	if err != nil {
+		return Image{}, err
 	}
 	src, _, err := image.Decode(bytes.NewReader(body))
 	if err != nil {
