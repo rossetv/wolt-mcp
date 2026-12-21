@@ -9,7 +9,7 @@ import (
 	"fmt"
 	"image"
 	"image/jpeg"
-	"image/png"
+	_ "image/png" // registers the PNG decoder with image.DecodeConfig
 	"io"
 	"net/http"
 	"net/url"
@@ -18,7 +18,7 @@ import (
 	"time"
 
 	"golang.org/x/image/draw"
-	"golang.org/x/image/webp"
+	_ "golang.org/x/image/webp" // registers the WebP decoder
 )
 
 const (
@@ -136,7 +136,7 @@ func (f *Fetcher) Fetch(ctx context.Context, rawURL string) (Image, error) {
 		}
 		return Image{}, errors.New("images: fetch failed: " + msg)
 	}
-	defer resp.Body.Close()
+	defer func() { _ = resp.Body.Close() }()
 	if resp.StatusCode != http.StatusOK {
 		return Image{}, fmt.Errorf("images: picture server answered %d", resp.StatusCode)
 	}
@@ -151,14 +151,13 @@ func (f *Fetcher) Fetch(ctx context.Context, rawURL string) (Image, error) {
 }
 
 func process(body []byte) (Image, error) {
-	cfg, format, err := image.DecodeConfig(bytes.NewReader(body))
+	cfg, _, err := image.DecodeConfig(bytes.NewReader(body))
 	if err != nil {
 		return Image{}, errors.New("images: not a JPEG, PNG or WebP picture")
 	}
 	if cfg.Width <= 0 || cfg.Height <= 0 || cfg.Width*cfg.Height > maxPixels {
 		return Image{}, errors.New("images: picture has too many pixels")
 	}
-	_ = format
 	src, _, err := image.Decode(bytes.NewReader(body))
 	if err != nil {
 		return Image{}, errors.New("images: picture could not be decoded")
@@ -182,10 +181,4 @@ func process(body []byte) (Image, error) {
 		return Image{}, errors.New("images: encoding failed")
 	}
 	return Image{Data: out.Bytes(), MIMEType: "image/jpeg", Width: w, Height: h}, nil
-}
-
-func init() {
-	// webp registers itself with image.Decode on import; png and jpeg likewise.
-	_ = webp.Decode
-	_ = png.Decode
 }

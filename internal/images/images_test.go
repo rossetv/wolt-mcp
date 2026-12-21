@@ -56,7 +56,7 @@ func newFetcher(t *testing.T, h http.Handler) *Fetcher {
 }
 
 func serve(body []byte) http.Handler {
-	return http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { w.Write(body) })
+	return http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { _, _ = w.Write(body) })
 }
 
 const okURL = "https://wolt-menu-images-cdn.wolt.com/a/b.jpg?secret=abc"
@@ -123,7 +123,7 @@ func TestAcceptsWebP(t *testing.T) {
 func TestFormatIsSniffedNotTrustedFromHeader(t *testing.T) {
 	h := http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 		w.Header().Set("Content-Type", "image/jpeg")
-		w.Write([]byte("<html>not an image</html>"))
+		_, _ = w.Write([]byte("<html>not an image</html>"))
 	})
 	if _, err := newFetcher(t, h).Fetch(context.Background(), okURL); err == nil {
 		t.Fatal("html accepted")
@@ -149,7 +149,7 @@ func TestRedirectsAreNotFollowed(t *testing.T) {
 	h := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.URL.Path == "/final" {
 			hit = true
-			w.Write(encodePNG(5, 5))
+			_, _ = w.Write(encodePNG(5, 5))
 			return
 		}
 		http.Redirect(w, r, "/final", http.StatusFound)

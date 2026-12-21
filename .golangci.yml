@@ -8,6 +8,9 @@ linters:
   settings:
     misspell:
       locale: UK
+      # image/color is a standard library name.
+      ignore-rules:
+        - color
 formatters:
   enable:
     - gofmt
