@@ -280,13 +280,10 @@ func (r rawItem) item(cur string, cats []string) Item {
 
 func jsonEmpty(b json.RawMessage) bool { return len(b) == 0 || string(b) == "null" }
 
-// zeroDecimals are the currencies Wolt trades in whose minor unit is the whole unit; the rest have two digits.
-var zeroDecimals = map[string]bool{"ISK": true, "JPY": true}
-
 // unitText says a unit price given in minor units in major ones, such as "3.29 EUR per kilogram".
 func unitText(price, base int64, currency, unit string) string {
 	amount := strconv.FormatInt(price, 10)
-	if !zeroDecimals[currency] {
+	if exp, ok := CurrencyExponent(currency); exp != 0 || !ok { // an unknown currency is read as having two digits
 		sign, n := "", uint64(price)
 		if price < 0 {
 			sign, n = "-", uint64(-(price+1))+1
