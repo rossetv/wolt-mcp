@@ -15,6 +15,7 @@ type Basket struct {
 	VenueID  string
 	Slug     string
 	Name     string
+	Language string // the store's menu language; empty when Wolt does not say
 	Country  string
 	CitySlug string
 	Currency string // empty when Wolt does not say
@@ -77,6 +78,7 @@ type wireBasket struct {
 		ID       string `json:"id"`
 		Slug     string `json:"slug"`
 		Name     string `json:"name"`
+		Language string `json:"language"`
 		Country  string `json:"country"`
 		CitySlug string `json:"city_slug"`
 		Currency string `json:"currency"`
@@ -105,7 +107,7 @@ func (c *Client) Baskets(ctx context.Context, tok string) ([]Basket, error) {
 	}
 	res := make([]Basket, 0, len(out.Baskets))
 	for _, w := range out.Baskets {
-		b := Basket{ID: w.ID, VenueID: w.Venue.ID, Slug: w.Venue.Slug, Name: w.Venue.Name,
+		b := Basket{ID: w.ID, VenueID: w.Venue.ID, Slug: w.Venue.Slug, Name: w.Venue.Name, Language: w.Venue.Language,
 			Country: w.Venue.Country, CitySlug: w.Venue.CitySlug, Currency: w.Venue.Currency,
 			Total: w.Total, Updated: w.Updated}
 		for _, i := range w.Items {
