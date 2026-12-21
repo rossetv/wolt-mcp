@@ -126,6 +126,24 @@ func TestCheckoutPreviewSignals(t *testing.T) {
 	}
 }
 
+func TestCheckoutPreviewCreditsOfAnOddShapeStillCount(t *testing.T) {
+	answer := `{"payable_amount":500,"purchase_validation":{"credits_amount":"3.00","use_token":null},
+	 "payment_breakdown":{"total":{"amount":500},"unallocated":{"amount":0},"parts":[]},
+	 "call_to_action":{"enabled":true}}`
+	c := testClient(t, func(w http.ResponseWriter, r *http.Request) { _, _ = w.Write([]byte(answer)) })
+	co, err := c.CheckoutPreview(context.Background(), "tok", fixtureRequest(t))
+	if err != nil || !co.CreditsApplied {
+		t.Fatalf("%+v %v", co, err)
+	}
+	answer = `{"payable_amount":500,"purchase_validation":{"credits_amount":"x","use_token":"t"},
+	 "payment_breakdown":{"total":{"amount":500},"unallocated":{"amount":0},"parts":[]},
+	 "call_to_action":{"enabled":true}}`
+	co, err = c.CheckoutPreview(context.Background(), "tok", fixtureRequest(t))
+	if err != nil || !co.CreditsApplied {
+		t.Fatalf("%+v %v", co, err)
+	}
+}
+
 func TestCheckoutPreviewNeedsACurrency(t *testing.T) {
 	c := testClient(t, func(http.ResponseWriter, *http.Request) { t.Error("called") })
 	if _, err := c.CheckoutPreview(context.Background(), "tok", CheckoutRequest{}); err == nil {

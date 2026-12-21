@@ -268,11 +268,13 @@ func (c *Client) CheckoutPreview(ctx context.Context, tok string, req CheckoutRe
 
 func creditsInValidation(raw json.RawMessage) bool {
 	var v struct {
-		Credits  float64         `json:"credits_amount"`
+		Credits  json.RawMessage `json:"credits_amount"`
 		UseToken json.RawMessage `json:"use_token"`
 	}
 	if json.Unmarshal(raw, &v) != nil {
 		return false
 	}
-	return v.Credits > 0 || !isNull(v.UseToken)
+	var n float64
+	zero := json.Unmarshal(v.Credits, &n) == nil && n == 0 // null decodes to 0 too
+	return !zero || !isNull(v.UseToken)
 }
