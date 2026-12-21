@@ -91,7 +91,7 @@ func TestBasketCallsRejectBadIDsBeforeSending(t *testing.T) {
 	if err := c.WriteBasket(ctx, "t", "bad", "EUR", nil); !errors.Is(err, ErrInvalidID) {
 		t.Errorf("venue: %v", err)
 	}
-	if err := c.WriteBasket(ctx, "t", good, "EUR", []WriteLine{{ID: "nope"}}); !errors.Is(err, ErrInvalidID) {
+	if err := c.WriteBasket(ctx, "t", good, "EUR", []WriteLine{{ID: "nope", Count: 1}}); !errors.Is(err, ErrInvalidID) {
 		t.Errorf("line: %v", err)
 	}
 }
@@ -104,6 +104,32 @@ func TestWeightedPriceRoundsHalfUp(t *testing.T) {
 	}{{329, 700, 230}, {329, 800, 263}, {100, 5, 1}, {100, 4, 0}, {250, 1000, 250}} {
 		if got := WeightedPrice(c.perKg, c.g); got != c.want {
 			t.Errorf("%d/kg %dg = %d, want %d", c.perKg, c.g, got, c.want)
+		}
+	}
+}
+
+func TestWriteBasketRefusesBadInputBeforeSending(t *testing.T) {
+	c := testClient(t, func(http.ResponseWriter, *http.Request) { t.Error("request sent") })
+	v, id := "8103c4446a50ecfeeda48265", "975728d07beab410c9a8a69b"
+	for name, tc := range map[string]struct {
+		cur   string
+		lines []WriteLine
+	}{
+		"no currency": {"", nil},
+		"zero count":  {"EUR", []WriteLine{{ID: id, Count: 0, Price: 5}}},
+		"neg price":   {"EUR", []WriteLine{{ID: id, Count: 1, Price: -1}}},
+	} {
+		if err := c.WriteBasket(context.Background(), "t", v, tc.cur, tc.lines); err == nil {
+			t.Errorf("%s: no error", name)
+		}
+	}
+}
+
+func TestDeleteBasketsWithNoIDsSendsNothing(t *testing.T) {
+	c := testClient(t, func(http.ResponseWriter, *http.Request) { t.Error("request sent") })
+	for _, ids := range [][]string{nil, {}} {
+		if err := c.DeleteBaskets(context.Background(), "t", ids); err != nil {
+			t.Fatal(err)
 		}
 	}
 }

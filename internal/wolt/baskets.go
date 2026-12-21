@@ -3,8 +3,11 @@ package wolt
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"net/http"
 )
+
+var errBadLine = errors.New("wolt: a basket line needs a count of at least 1 and a price of at least 0")
 
 // Basket is one open basket, at one venue.
 type Basket struct {
@@ -122,9 +125,15 @@ func (c *Client) WriteBasket(ctx context.Context, tok, venueID, currency string,
 	if err := CheckID(venueID); err != nil {
 		return err
 	}
+	if currency == "" {
+		return errNoCurrency
+	}
 	for _, l := range lines {
 		if err := CheckID(l.ID); err != nil {
 			return err
+		}
+		if l.Count < 1 || l.Price < 0 {
+			return errBadLine
 		}
 	}
 	if lines == nil {
@@ -144,6 +153,9 @@ func (c *Client) DeleteBaskets(ctx context.Context, tok string, ids []string) er
 		if err := CheckID(id); err != nil {
 			return err
 		}
+	}
+	if len(ids) == 0 {
+		return nil
 	}
 	body := struct {
 		IDs []string `json:"ids"`
