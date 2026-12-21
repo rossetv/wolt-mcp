@@ -52,6 +52,9 @@ func (s *Server) AddOrder(storeID string, counts map[string]int, status string, 
 	s.orderSeq++
 	o.id = fmt.Sprintf("%024x", 0xa0000+s.orderSeq)
 	s.orders = append(s.orders, o)
+	if len(s.orders) > maxKept {
+		s.orders = append(s.orders[:0], s.orders[len(s.orders)-maxKept:]...)
+	}
 	return o.id
 }
 

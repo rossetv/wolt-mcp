@@ -127,7 +127,9 @@ func (s *store) venueJSON() map[string]any {
 func (i *item) json() map[string]any {
 	restrictions := []any{}
 	if i.ageLimit > 0 {
-		restrictions = append(restrictions, map[string]any{"type": "age_verification", "min_age": i.ageLimit})
+		restrictions = append(restrictions,
+			map[string]any{"type": "delivery_handshake", "age_limit": nil},
+			map[string]any{"type": "alcohol", "age_limit": i.ageLimit})
 	}
 	var disabled any
 	if i.stock == 0 {

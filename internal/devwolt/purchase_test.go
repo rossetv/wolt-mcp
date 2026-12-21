@@ -59,3 +59,26 @@ func TestConsentCheckAsksForTheWordsSet(t *testing.T) {
 		t.Fatalf("answer = %v", out)
 	}
 }
+
+func TestOrdersAndPurchasesKeepOnlyTheNewest(t *testing.T) {
+	e := newEnv(t)
+	var last string
+	for i := 0; i < maxKept+20; i++ {
+		last = e.s.AddOrder(northside, map[string]int{milk: 1}, "", time.Now())
+		e.s.desk.mu.Lock()
+		e.s.desk.received = append(e.s.desk.received, []byte("x"))
+		e.s.desk.mu.Unlock()
+	}
+	if code, _ := e.authed("POST", "/v2/purchases", orderBody()); code != 200 {
+		t.Fatalf("purchase answered %d", code)
+	}
+	if n := len(e.s.Purchases()); n != maxKept {
+		t.Fatalf("kept %d purchases, want %d", n, maxKept)
+	}
+	if n := len(e.s.orders); n != maxKept {
+		t.Fatalf("kept %d orders, want %d", n, maxKept)
+	}
+	if e.s.orders[len(e.s.orders)-2].id != last {
+		t.Fatalf("the newest orders were not the ones kept")
+	}
+}
