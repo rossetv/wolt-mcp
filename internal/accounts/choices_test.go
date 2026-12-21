@@ -1,0 +1,93 @@
+package accounts
+
+import (
+	"context"
+	"errors"
+	"testing"
+
+	"github.com/rossetv/wolt-mcp/internal/wolt"
+)
+
+const (
+	testVenue = "8103c4446a50ecfeeda48265"
+	testItem  = "8d3adf81d8bd50a1bfaf646f"
+)
+
+func (e *env) withBasket(t *testing.T) {
+	t.Helper()
+	tok, err := e.sess.FreshToken(context.Background(), e.id)
+	if err != nil {
+		t.Fatal(err)
+	}
+	line := wolt.WriteLine{ID: testItem, Count: 1, Name: "Milk", Price: 129}
+	if err := e.sess.wolt.WriteBasket(context.Background(), tok, testVenue, "EUR", []wolt.WriteLine{line}); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestChooseAddressSavesIDAndName(t *testing.T) {
+	e := newEnv(t).linked(t)
+	c, err := e.sess.Addresses(context.Background(), e.id)
+	if err != nil || len(c.Addresses) == 0 || c.ChosenID != "" {
+		t.Fatalf("addresses: %+v %v", c, err)
+	}
+	if err := e.sess.ChooseAddress(context.Background(), e.id, c.Addresses[0].ID); err != nil {
+		t.Fatal(err)
+	}
+	s := e.state(t).Settings
+	if s.AddressID != c.Addresses[0].ID || s.AddressName != c.Addresses[0].Name {
+		t.Fatalf("not saved: %+v", s)
+	}
+	if err := e.sess.ChooseAddress(context.Background(), e.id, "000000000000000000000000"); !errors.Is(err, ErrNoSuchChoice) {
+		t.Fatalf("err = %v, want ErrNoSuchChoice", err)
+	}
+	if e.state(t).Settings.AddressID != s.AddressID {
+		t.Fatal("a refused choice changed the saved address")
+	}
+}
+
+func TestCardsNeedABasketToChange(t *testing.T) {
+	e := newEnv(t).linked(t)
+	c, err := e.sess.Cards(context.Background(), e.id)
+	if err != nil || !c.NeedsBasket || len(c.Cards) != 0 || !c.UsingDefault {
+		t.Fatalf("cards without a basket: %+v %v", c, err)
+	}
+	if err := e.sess.ChooseCard(context.Background(), e.id, "anything"); !errors.Is(err, ErrNeedBasket) {
+		t.Fatalf("err = %v, want ErrNeedBasket", err)
+	}
+}
+
+func TestChooseCardSavesLabelAndDefaultReturns(t *testing.T) {
+	e := newEnv(t).linked(t)
+	e.withBasket(t)
+	c, err := e.sess.Cards(context.Background(), e.id)
+	if err != nil || c.NeedsBasket || len(c.Cards) != 1 || !c.UsingDefault {
+		t.Fatalf("cards: %+v %v", c, err)
+	}
+	if err := e.sess.ChooseCard(context.Background(), e.id, c.Cards[0].ID); err != nil {
+		t.Fatal(err)
+	}
+	if s := e.state(t).Settings; s.CardID != c.Cards[0].ID || s.CardLabel != "Visa ·· 1234" {
+		t.Fatalf("not saved: %+v", s)
+	}
+	c, _ = e.sess.Cards(context.Background(), e.id)
+	if c.UsingDefault || c.ChosenLabel != "Visa ·· 1234" {
+		t.Fatalf("chosen card not reported: %+v", c)
+	}
+	if err := e.sess.ChooseCard(context.Background(), e.id, "ffffffffffffffffffffffffffffffff"); !errors.Is(err, ErrNoSuchChoice) {
+		t.Fatalf("err = %v, want ErrNoSuchChoice", err)
+	}
+	if err := e.sess.ChooseCard(context.Background(), e.id, ""); err != nil || e.state(t).Settings.CardID != "" {
+		t.Fatalf("clearing the card: %v", err)
+	}
+}
+
+func TestNewestBasketWins(t *testing.T) {
+	b, ok := newest([]wolt.Basket{{VenueID: "a", Updated: 5}, {VenueID: "b", Updated: 9}, {VenueID: "c", Updated: 7}})
+	if !ok || b.VenueID != "b" {
+		t.Fatalf("got %v", b.VenueID)
+	}
+	if _, ok := newest(nil); ok {
+		t.Fatal("no baskets, no newest")
+	}
+}

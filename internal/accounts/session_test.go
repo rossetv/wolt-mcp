@@ -1,0 +1,359 @@
+package accounts
+
+import (
+	"context"
+	"errors"
+	"net/http"
+	"net/http/httptest"
+	"strings"
+	"sync"
+	"sync/atomic"
+	"testing"
+	"time"
+
+	"github.com/rossetv/wolt-mcp/internal/devwolt"
+	"github.com/rossetv/wolt-mcp/internal/vault"
+	"github.com/rossetv/wolt-mcp/internal/wolt"
+)
+
+const tokenPath = "/v1/wauth2/access_token"
+
+type clock struct {
+	mu sync.Mutex
+	t  time.Time
+}
+
+func (c *clock) Now() time.Time {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return c.t
+}
+
+func (c *clock) Advance(d time.Duration) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	c.t = c.t.Add(d)
+}
+
+type env struct {
+	dev   *devwolt.Server
+	store *Store
+	sess  *Sessions
+	clk   *clock
+	id    string
+	// beforeToken, when set, runs once before the next token call reaches the fake Wolt.
+	beforeToken atomic.Pointer[func()]
+}
+
+func newEnv(t *testing.T) *env {
+	t.Helper()
+	e := &env{dev: devwolt.New(devwolt.Options{}), clk: &clock{t: noon}, id: "aa11bb22cc33dd44"}
+	ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == tokenPath {
+			if f := e.beforeToken.Swap(nil); f != nil {
+				(*f)()
+			}
+		}
+		e.dev.ServeHTTP(w, r)
+	}))
+	t.Cleanup(ts.Close)
+	v, err := vault.New([]byte("0123456789abcdef0123456789abcdef"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	e.store = New(v, t.TempDir(), 50)
+	opts := []wolt.Option{wolt.WithClock(e.clk.Now), wolt.WithLimiter(wolt.NewLimiter(10000, 10000, time.Now))}
+	for _, h := range []wolt.Host{wolt.HostAuth, wolt.HostConsumer, wolt.HostPayment, wolt.HostRestaurant} {
+		opts = append(opts, wolt.WithBaseURL(h, ts.URL))
+	}
+	e.sess = NewSessions(e.store, wolt.New(opts...), Config{
+		IdleAfter: 30 * 24 * time.Hour, PurgeAfter: 90 * 24 * time.Hour, Now: e.clk.Now,
+	})
+	if err := e.store.Create(e.id, noon); err != nil {
+		t.Fatal(err)
+	}
+	return e
+}
+
+func (e *env) linked(t *testing.T) *env {
+	t.Helper()
+	if err := e.sess.LinkWithCookie(context.Background(), e.id, devwolt.DevRefreshToken); err != nil {
+		t.Fatal(err)
+	}
+	return e
+}
+
+func (e *env) tokenCalls() int {
+	n := 0
+	for _, c := range e.dev.Calls() {
+		if c.Path == tokenPath {
+			n++
+		}
+	}
+	return n
+}
+
+func (e *env) state(t *testing.T) Record {
+	t.Helper()
+	r, err := e.store.Get(e.id)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return r
+}
+
+func probe(e *env) func(context.Context, string) error {
+	return func(ctx context.Context, tok string) error {
+		_, err := e.sess.wolt.DeliveryInfo(ctx, tok)
+		return err
+	}
+}
+
+func TestConcurrentCallsShareOneRefresh(t *testing.T) {
+	e := newEnv(t).linked(t)
+	e.clk.Advance(time.Hour)
+	e.dev.Delay(30 * time.Millisecond)
+	before := e.tokenCalls()
+	var wg sync.WaitGroup
+	for range 8 {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			if err := e.sess.WithSession(context.Background(), e.id, probe(e)); err != nil {
+				t.Error(err)
+			}
+		}()
+	}
+	wg.Wait()
+	if n := e.tokenCalls() - before; n != 1 {
+		t.Fatalf("%d refreshes, want 1", n)
+	}
+}
+
+func TestNewRefreshTokenIsStoredBeforeUse(t *testing.T) {
+	e := newEnv(t).linked(t)
+	old := e.state(t).Session
+	e.clk.Advance(time.Hour)
+	err := e.sess.WithSession(context.Background(), e.id, func(_ context.Context, tok string) error {
+		s := e.state(t).Session
+		if s.Access != tok || s.Refresh == old.Refresh {
+			t.Error("the new session was not stored before fn ran")
+		}
+		return nil
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestUnauthorizedRefreshesAndRetriesOnce(t *testing.T) {
+	e := newEnv(t).linked(t)
+	e.dev.FailNext("/v2/delivery/info", http.StatusUnauthorized)
+	runs := 0
+	err := e.sess.WithSession(context.Background(), e.id, func(ctx context.Context, tok string) error {
+		runs++
+		_, err := e.sess.wolt.DeliveryInfo(ctx, tok)
+		return err
+	})
+	if err != nil || runs != 2 {
+		t.Fatalf("err=%v runs=%d, want success on the second run", err, runs)
+	}
+	// A second refusal is final: fn is not run a third time.
+	e.dev.FailNext("/v2/delivery/info", http.StatusUnauthorized)
+	e.dev.FailNext("/v2/delivery/info", http.StatusUnauthorized)
+	runs = 0
+	err = e.sess.WithSession(context.Background(), e.id, func(ctx context.Context, tok string) error {
+		runs++
+		_, err := e.sess.wolt.DeliveryInfo(ctx, tok)
+		return err
+	})
+	if !errors.Is(err, wolt.ErrUnauthorized) || runs != 2 {
+		t.Fatalf("err=%v runs=%d, want ErrUnauthorized after two runs", err, runs)
+	}
+	if e.state(t).State != Linked {
+		t.Fatal("an API 401 must not expire the account")
+	}
+}
+
+func TestDefiniteRefusalMarksExpired(t *testing.T) {
+	e := newEnv(t).linked(t)
+	e.dev.SignOut()
+	e.clk.Advance(time.Hour)
+	err := e.sess.WithSession(context.Background(), e.id, probe(e))
+	if !errors.Is(err, ErrExpired) {
+		t.Fatalf("err = %v, want ErrExpired", err)
+	}
+	if r := e.state(t); r.State != Expired || r.Session != nil {
+		t.Fatalf("record not expired: %v", r.State)
+	}
+	n := e.tokenCalls()
+	if err := e.sess.WithSession(context.Background(), e.id, probe(e)); !errors.Is(err, ErrExpired) || e.tokenCalls() != n {
+		t.Fatal("an expired account must answer at once without calling Wolt")
+	}
+}
+
+func TestTransientFailureDoesNotExpire(t *testing.T) {
+	e := newEnv(t).linked(t)
+	e.clk.Advance(time.Hour)
+	for _, status := range []int{http.StatusBadGateway, http.StatusForbidden} {
+		e.dev.FailNext(tokenPath, status)
+		err := e.sess.WithSession(context.Background(), e.id, probe(e))
+		var tr *wolt.TransientError
+		if !errors.As(err, &tr) {
+			t.Fatalf("status %d: err = %v, want a transient error", status, err)
+		}
+		if e.state(t).State != Linked {
+			t.Fatalf("status %d expired the account", status)
+		}
+	}
+	if err := e.sess.WithSession(context.Background(), e.id, probe(e)); err != nil {
+		t.Fatalf("after the outage: %v", err)
+	}
+}
+
+func TestStoredTokenChangedMeanwhileIsUsedNotExpired(t *testing.T) {
+	e := newEnv(t).linked(t)
+	e.clk.Advance(time.Hour)
+	// Wolt will refuse the stored refresh token; just before it does, another process stores a good one.
+	if err := e.store.Update(e.id, func(r *Record) error { r.Session.Refresh = "stale-refresh-token-0000"; return nil }); err != nil {
+		t.Fatal(err)
+	}
+	swap := func() {
+		_ = e.store.Update(e.id, func(r *Record) error {
+			r.Session = &Session{Refresh: devwolt.DevRefreshToken}
+			return nil
+		})
+	}
+	e.beforeToken.Store(&swap)
+	if err := e.sess.WithSession(context.Background(), e.id, probe(e)); err != nil {
+		t.Fatalf("err = %v, want the replacement session to be used", err)
+	}
+	if e.state(t).State != Linked {
+		t.Fatal("the account was expired although its stored token had changed")
+	}
+}
+
+func TestNotLinkedAndUnknownAccounts(t *testing.T) {
+	e := newEnv(t)
+	if err := e.sess.WithSession(context.Background(), e.id, probe(e)); !errors.Is(err, ErrNotLinked) {
+		t.Fatalf("not linked: %v", err)
+	}
+	if _, err := e.sess.FreshToken(context.Background(), "ffff0000ffff0000"); !errors.Is(err, ErrNotLinked) {
+		t.Fatalf("no record: %v", err)
+	}
+}
+
+func TestFreshTokenRefreshesNearExpiry(t *testing.T) {
+	e := newEnv(t).linked(t)
+	old := e.state(t).Session.Access
+	tok, err := e.sess.FreshToken(context.Background(), e.id)
+	if err != nil || tok != old {
+		t.Fatalf("a fresh token should be reused: %v", err)
+	}
+	e.clk.Advance(29 * time.Minute) // under two minutes left
+	tok, err = e.sess.FreshToken(context.Background(), e.id)
+	if err != nil || tok == old {
+		t.Fatalf("near expiry the token should be renewed: %v", err)
+	}
+}
+
+func TestLinkWithSignInLink(t *testing.T) {
+	e := newEnv(t)
+	link := "https://wolt.com/en/me/magic_login?token=" + devwolt.DevSignInToken
+	if err := e.sess.LinkWithSignInLink(context.Background(), e.id, link); err != nil {
+		t.Fatal(err)
+	}
+	r := e.state(t)
+	if r.State != Linked || r.Session == nil || r.Session.Access == "" {
+		t.Fatalf("not linked: %+v", r.State)
+	}
+}
+
+func TestLinkFailuresSayWhyWithoutEchoingThePaste(t *testing.T) {
+	e := newEnv(t)
+	secret := "unknown-secret-value-1234"
+	cases := map[string]func() error{
+		"refused link": func() error {
+			return e.sess.LinkWithSignInLink(context.Background(), e.id, "https://wolt.com/en/me/magic_login?token="+secret)
+		},
+		"refused cookie": func() error { return e.sess.LinkWithCookie(context.Background(), e.id, secret) },
+		"wrong host": func() error {
+			return e.sess.LinkWithSignInLink(context.Background(), e.id, "https://evil.example/en/me/magic_login?token="+secret)
+		},
+		"bad cookie": func() error { return e.sess.LinkWithCookie(context.Background(), e.id, secret+" <>") },
+	}
+	for name, f := range cases {
+		err := f()
+		if err == nil || strings.Contains(err.Error(), secret) {
+			t.Fatalf("%s: err = %v", name, err)
+		}
+	}
+	if !errors.Is(cases["refused cookie"](), ErrLinkRefused) {
+		t.Fatal("a refused cookie should say Wolt refused it")
+	}
+	if e.state(t).State != NotLinked {
+		t.Fatal("a failed link must leave the account not linked")
+	}
+}
+
+func TestLinkNeedsAnExistingRecord(t *testing.T) {
+	e := newEnv(t)
+	err := e.sess.LinkWithCookie(context.Background(), "ffff0000ffff0000", devwolt.DevRefreshToken)
+	if !errors.Is(err, ErrNotFound) || e.tokenCalls() != 0 {
+		t.Fatalf("err=%v: a link must not be spent on a missing account", err)
+	}
+}
+
+func TestSweepKeepsActiveAliveSkipsIdleAndPurges(t *testing.T) {
+	e := newEnv(t).linked(t)
+	add := func(id string, lastUsed, refreshedAt time.Time) {
+		t.Helper()
+		if err := e.store.Create(id, lastUsed); err != nil {
+			t.Fatal(err)
+		}
+		_ = e.store.Update(id, func(r *Record) error {
+			r.State = Linked
+			r.Session = &Session{Access: "x", Refresh: devwolt.DevRefreshToken, RefreshedAt: refreshedAt}
+			return nil
+		})
+	}
+	day := 24 * time.Hour
+	e.clk.Advance(100 * day)
+	now := e.clk.Now()
+	_ = e.store.Update(e.id, func(r *Record) error { r.LastUsed = now; return nil })
+	add("0000000000000001", now.Add(-day), now.Add(-2*day))     // active, due
+	add("0000000000000002", now.Add(-day), now.Add(-time.Hour)) // active, refreshed lately
+	add("0000000000000003", now.Add(-40*day), now.Add(-5*day))  // idle
+	add("0000000000000004", now.Add(-95*day), now.Add(-5*day))  // purge
+	before := e.tokenCalls()
+	e.sess.Sweep(context.Background())
+	// The linked test account and account 1 are due; 2 is recent, 3 is idle, 4 is gone.
+	if n := e.tokenCalls() - before; n != 2 {
+		t.Fatalf("%d keep-alive refreshes, want 2", n)
+	}
+	if _, err := e.store.Get("0000000000000004"); !errors.Is(err, ErrNotFound) {
+		t.Fatal("the account idle past the purge time was not deleted")
+	}
+	if r, _ := e.store.Get("0000000000000003"); r.Session.Access != "x" {
+		t.Fatal("an idle account was refreshed")
+	}
+	if r, _ := e.store.Get("0000000000000001"); r.Session.Access == "x" {
+		t.Fatal("a due account was not refreshed")
+	}
+}
+
+func TestSweepLeavesExpiredAccountsAlone(t *testing.T) {
+	e := newEnv(t).linked(t)
+	e.dev.SignOut()
+	e.clk.Advance(48 * time.Hour)
+	e.sess.Sweep(context.Background())
+	if e.state(t).State != Expired {
+		t.Fatal("a refused keep-alive should expire the account")
+	}
+	n := e.tokenCalls()
+	e.clk.Advance(48 * time.Hour)
+	e.sess.Sweep(context.Background())
+	if e.tokenCalls() != n {
+		t.Fatal("an expired account must not be refreshed")
+	}
+}
