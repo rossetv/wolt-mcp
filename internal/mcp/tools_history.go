@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"time"
 
 	"github.com/rossetv/wolt-mcp/internal/wolt"
 )
@@ -17,9 +18,9 @@ const (
 
 func registerHistory(r *registry) {
 	readTool(r, "order_history",
-		"List the person's recent Wolt orders, newest first: store, date, status, items with quantities and total. "+
+		"List the person's recent Wolt orders, newest first: store, date (local time), status, items with quantities (grams for items sold by weight) and total. "+
 			"For an order on its way it adds the live status, expected arrival and a tracking link. "+
-			"The item ids can go to update_basket to order the same things again.", orderHistory)
+			"The item ids can go to update_basket to order the same things again: pass grams, not quantity, for a line that shows grams.", orderHistory)
 	readTool(r, "track_order",
 		"Check an order's live status in Wolt's words, its expected arrival, the delivery code the courier asks for, "+
 			"the store, the total and a link that opens it in the Wolt app. Give an order id, or leave it out "+
@@ -32,14 +33,15 @@ type historyIn struct {
 
 type orderItemView struct {
 	ID        string    `json:"item_id"`
-	Quantity  int       `json:"quantity"`
-	Untrusted Untrusted `json:"untrusted"` // the item's name
+	Quantity  int       `json:"quantity,omitempty"` // absent for a line sold by weight
+	Grams     int       `json:"grams,omitempty"`    // what was bought of a line sold by weight
+	Untrusted Untrusted `json:"untrusted"`          // the item's name
 }
 
 type orderView struct {
 	OrderID      string          `json:"order_id"`
 	StoreID      string          `json:"store_id"`
-	Placed       *Untrusted      `json:"placed,omitempty"` // Wolt's local date and time text
+	Placed       *Untrusted      `json:"placed,omitempty"` // date and time, in the store's local time
 	Status       Untrusted       `json:"status"`           // in Wolt's words
 	OnItsWay     bool            `json:"on_its_way"`
 	ArrivesInMin *Untrusted      `json:"expected_arrival_minutes,omitempty"`
@@ -75,18 +77,32 @@ func totalOf(minor int64, currency string) (*Money, error) {
 	return &m, err
 }
 
+// placedText writes the list's day-first "14/03/2027, 19:05" as "14 Mar 2027, 19:05", which no
+// reader takes for month-first; text in another shape is passed on as it is.
+func placedText(s string) string {
+	t, err := time.Parse("02/01/2006, 15:04", s)
+	if err != nil {
+		return s
+	}
+	return t.Format("2 Jan 2006, 15:04")
+}
+
 func historyView(lang string, o wolt.Order) (orderView, error) {
 	v := orderView{OrderID: o.ID, StoreID: o.StoreID, Status: Untrusted{Text: shortened(o.Status)},
 		OnItsWay: o.Active, Untrusted: Untrusted{Name: shortened(o.StoreName)}}
 	if o.Placed != "" {
-		v.Placed = &Untrusted{Text: shortened(o.Placed)}
+		v.Placed = &Untrusted{Text: shortened(placedText(o.Placed))}
 	}
 	var err error
 	if v.Total, err = totalOf(o.TotalMinor, o.Currency); err != nil {
 		return orderView{}, err
 	}
 	for _, i := range o.Items {
-		v.Items = append(v.Items, orderItemView{ID: i.ID, Quantity: i.Count, Untrusted: Untrusted{Name: shortened(i.Name)}})
+		iv := orderItemView{ID: i.ID, Quantity: i.Count, Grams: i.Grams, Untrusted: Untrusted{Name: shortened(i.Name)}}
+		if i.Grams > 0 {
+			iv.Quantity = 0
+		}
+		v.Items = append(v.Items, iv)
 	}
 	if o.Active {
 		v.Link = wolt.OrderLink(lang, o.ID)
@@ -125,7 +141,7 @@ func orderHistory(ctx context.Context, c *Call, in historyIn) (any, string, erro
 			}
 			if o.Active && live < maxLive {
 				live++
-				t, err := d.Wolt.TrackOrder(ctx, tok, o.ID)
+				t, err := d.Wolt.TrackOrder(ctx, tok, o.ID, all)
 				if err != nil && !isNotFound(err) {
 					return err
 				}
@@ -143,7 +159,7 @@ func orderHistory(ctx context.Context, c *Call, in historyIn) (any, string, erro
 	if len(out.Orders) == 0 {
 		return out, "There are no orders yet.", nil
 	}
-	return out, fmt.Sprintf("%d order(s), newest first. To order the same again, pass the item ids and quantities to update_basket.", len(out.Orders)), nil
+	return out, fmt.Sprintf("%d order(s), newest first. To order the same again, pass the item ids and quantities (grams for items sold by weight) to update_basket.", len(out.Orders)), nil
 }
 
 type trackIn struct {
@@ -170,8 +186,10 @@ func trackOrder(ctx context.Context, c *Call, in trackIn) (any, string, error) {
 	err := c.Session(ctx, func(ctx context.Context, tok string) error {
 		out.Orders = out.Orders[:0]
 		ids := []string{in.OrderID}
+		var all []wolt.Order
 		if in.OrderID == "" {
-			all, err := d.Wolt.OrderHistory(ctx, tok, 50)
+			var err error
+			all, err = d.Wolt.OrderHistory(ctx, tok, 50)
 			if err != nil {
 				return err
 			}
@@ -183,7 +201,7 @@ func trackOrder(ctx context.Context, c *Call, in trackIn) (any, string, error) {
 			}
 		}
 		for _, id := range ids {
-			t, err := d.Wolt.TrackOrder(ctx, tok, id)
+			t, err := d.Wolt.TrackOrder(ctx, tok, id, all)
 			switch {
 			case errors.Is(err, wolt.ErrInvalidID):
 				return refuse("That is not an order id; order_history lists them.")

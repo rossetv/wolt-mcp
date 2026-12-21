@@ -100,19 +100,27 @@ func (s *Server) confirm(w http.ResponseWriter, body []byte) {
 		EndAmount   int64  `json:"end_amount"`
 		PreEstimate string `json:"client_pre_estimate"`
 		Items       []struct {
-			ID    string `json:"id"`
-			Count int    `json:"count"`
+			ID       string          `json:"id"`
+			Count    int             `json:"count"`
+			Amount   int64           `json:"end_amount"`
+			Weighted json.RawMessage `json:"weighted_item_info"`
 		} `json:"items"`
 	}
 	if json.Unmarshal(body, &in) != nil || storeByID(in.VenueID) == nil {
 		fail(w, http.StatusBadRequest, "bad_request")
 		return
 	}
-	counts := map[string]int{}
+	st := storeByID(in.VenueID)
+	var lines []line
 	for _, it := range in.Items {
-		counts[it.ID] += it.Count
+		for _, si := range st.items {
+			if si.id == it.ID {
+				amount := it.Amount
+				lines = append(lines, line{ID: it.ID, Name: si.name, Count: it.Count, Price: &amount, Weighted: it.Weighted})
+			}
+		}
 	}
-	id := s.AddOrder(in.VenueID, counts, StatusReceived, time.Now())
+	id := s.addOrder(st, lines, StatusReceived, time.Now())
 	writeJSON(w, 200, map[string]any{"results": map[string]any{
 		"id": map[string]any{"$oid": id}, "status": "received", "amount": in.EndAmount, "currency": in.Currency,
 		"client_pre_estimate": in.PreEstimate, "venue": in.VenueID,

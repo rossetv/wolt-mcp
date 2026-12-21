@@ -9,7 +9,7 @@ import (
 )
 
 func orderBody() string {
-	return `{"venue_id":"` + northside + `","currency":"EUR","end_amount":1234,"client_pre_estimate":"20-30","items":[{"id":"` + milk + `","count":2}]}`
+	return `{"venue_id":"` + northside + `","currency":"EUR","end_amount":1234,"client_pre_estimate":"20-30","items":[{"id":"` + milk + `","count":2,"end_amount":298}]}`
 }
 
 func TestPurchaseConfirmsAndEntersTheHistory(t *testing.T) {
@@ -80,5 +80,41 @@ func TestOrdersAndPurchasesKeepOnlyTheNewest(t *testing.T) {
 	}
 	if e.s.orders[len(e.s.orders)-2].id != last {
 		t.Fatalf("the newest orders were not the ones kept")
+	}
+}
+
+const apples = "975728d07beab410c9a8a69b"
+
+func TestHistoryTotalIsWhatCheckoutChargedForAWeighedAndASmallOrder(t *testing.T) {
+	e := newEnv(t)
+	basket := basketBody(lineJSON(milk, 1, `,"price":149`) + `,{"id":"` + apples + `","name":"x","count":1,"options":[],"price":165,"weighted_item_info":{"count":1,"purchased_weight_in_grams":500}}`)
+	if code, _ := e.authed("POST", "/order-xp/v1/baskets", basket); code != 200 {
+		t.Fatalf("basket write = %d", code)
+	}
+	_, out := e.authed("POST", "/order-xp/web/v2/pages/checkout", `{"purchase_plan":{"venue":{"id":"`+northside+`"}}}`)
+	payable := out["payable_amount"]
+	body := `{"venue_id":"` + northside + `","currency":"EUR","items":[{"id":"` + milk + `","count":1,"end_amount":149},` +
+		`{"id":"` + apples + `","count":1,"end_amount":165,"weighted_item_info":{"count":1,"purchased_weight_in_grams":500}}]}`
+	if code, _ := e.authed("POST", "/v2/purchases", body); code != 200 {
+		t.Fatalf("purchase = %d", code)
+	}
+	_, list := e.authed("GET", "/order-xp/web/v1/pages/orders", "")
+	o := list["orders"].([]any)[0].(map[string]any)
+	if got := o["telemetry"].(map[string]any)["end_amount"]; got != payable {
+		t.Fatalf("history total %v, checkout %v", got, payable)
+	}
+	w := o["items"].([]any)[1].(map[string]any)["weighted_item_info"].(map[string]any)
+	if w["purchased_weight_in_grams"] != float64(500) {
+		t.Fatalf("weighed line = %v", w)
+	}
+}
+
+func TestAddOrderTakesGramsForAnItemSoldByWeight(t *testing.T) {
+	e := newEnv(t)
+	e.s.AddOrder(northside, map[string]int{apples: 500}, "", time.Now())
+	_, list := e.authed("GET", "/order-xp/web/v1/pages/orders", "")
+	it := list["orders"].([]any)[0].(map[string]any)["items"].([]any)[0].(map[string]any)
+	if it["count"] != float64(1) || it["end_amount"] != float64(165) || it["weighted_item_info"].(map[string]any)["purchased_weight_in_grams"] != float64(500) {
+		t.Fatalf("line = %v", it)
 	}
 }

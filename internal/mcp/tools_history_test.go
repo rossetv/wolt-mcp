@@ -55,7 +55,7 @@ func TestOrderHistoryShowsItemsAndLiveStateOnlyForOrdersOnTheirWay(t *testing.T)
 	}
 	a, d := os[0], os[1]
 	if !a.OnItsWay || a.Status.Text != "Being prepared" || a.ArrivesInMin == nil || a.ArrivesInMin.Text != "30-40" ||
-		a.Link != "https://wolt.com/en/me/order-tracking-v2/"+onItsWay || a.Total == nil || a.Total.Currency != "EUR" ||
+		a.Link != "https://wolt.com/en/me/order-tracking/"+onItsWay || a.Total == nil || a.Total.Currency != "EUR" ||
 		len(a.Items) != 1 || a.Items[0].ID != milkID || a.Items[0].Quantity != 2 {
 		t.Fatalf("order on its way = %+v", a)
 	}
@@ -125,5 +125,43 @@ func TestTrackOrderRefusesABadOrUnknownID(t *testing.T) {
 		} else if !errors.As(err, new(refusal)) {
 			t.Fatalf("id %q: err %v is not a plain refusal", id, err)
 		}
+	}
+}
+
+func TestOrderHistoryShowsGramsForAWeighedLineAndAnUnambiguousDate(t *testing.T) {
+	t.Parallel()
+	e, _, _ := historyEnv(t)
+	out, said, err := orderHistory(t.Context(), e.c, historyIn{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	d := out.(historyOut).Orders[1]
+	if d.Placed == nil || d.Placed.Text != "1 Dec 2026, 12:00" {
+		t.Fatalf("placed = %+v", d.Placed)
+	}
+	if !strings.Contains(said, "grams") {
+		t.Fatalf("said %q", said)
+	}
+}
+
+func TestPlacedTextKeepsAnUnreadableDateAsItIs(t *testing.T) {
+	t.Parallel()
+	if got := placedText("14/03/2027, 19:05"); got != "14 Mar 2027, 19:05" {
+		t.Fatalf("got %q", got)
+	}
+	if got := placedText("Today"); got != "Today" {
+		t.Fatalf("got %q", got)
+	}
+}
+
+func TestWeighedLineInHistoryCarriesGramsNotQuantity(t *testing.T) {
+	t.Parallel()
+	v, err := historyView("en", wolt.Order{ID: "x", Items: []wolt.OrderItem{{ID: "a", Name: "Apples", Count: 1, Grams: 500}, {ID: "b", Name: "Milk", Count: 2}}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	b, _ := json.Marshal(v.Items)
+	if !strings.Contains(string(b), `"grams":500`) || strings.Contains(string(b), `"quantity":1`) || !strings.Contains(string(b), `"quantity":2`) {
+		t.Fatalf("items = %s", b)
 	}
 }

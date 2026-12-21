@@ -60,7 +60,6 @@ var baseRules = []rule{
 	{http.MethodPost, HostConsumer, "/order-xp/v1/baskets/bulk/delete", nil},
 	{http.MethodPost, HostConsumer, "/order-xp/web/v2/pages/checkout", nil},
 	{http.MethodPost, HostPayment, "/v1/payment-methods/checkout", nil},
-	{http.MethodGet, HostConsumer, "/order-tracking-api/v1/order_history/", nil},
 	{http.MethodGet, HostConsumer, "/order-xp/web/v1/pages/orders", nil},
 	{http.MethodGet, HostRestaurant, "/v2/order_details/by_ids", nil},
 }

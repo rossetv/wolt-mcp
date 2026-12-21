@@ -32,12 +32,14 @@ type Order struct {
 	Currency   string // empty when Wolt's total does not start with the code
 }
 
-// OrderItem is one line of an order. Amount is the whole line's price in minor units.
+// OrderItem is one line of an order. Amount is the whole line's price in minor units. A line sold by
+// weight has Count 1 and its weight in Grams.
 type OrderItem struct {
 	ID     string
 	Name   string
 	Count  int
 	Amount int64
+	Grams  int // what was bought, for a line sold by weight; 0 otherwise
 }
 
 // Tracking is the live state of one order.
@@ -71,10 +73,11 @@ type wireOrder struct {
 		Link    string `json:"link"`
 	} `json:"call_to_action"`
 	Items []struct {
-		ID     string `json:"id"`
-		Name   string `json:"name"`
-		Count  int    `json:"count"`
-		Amount int64  `json:"end_amount"`
+		ID     string        `json:"id"`
+		Name   string        `json:"name"`
+		Count  int           `json:"count"`
+		Amount int64         `json:"end_amount"`
+		Weight *WeightedInfo `json:"weighted_item_info"`
 	} `json:"items"`
 	Venue struct {
 		ID   string `json:"id"`
@@ -103,7 +106,11 @@ func (c *Client) OrderHistory(ctx context.Context, tok string, limit int) ([]Ord
 			Active: w.CTA != nil && w.CTA.Enabled && w.CTA.Link == "ORDER_TRACKING",
 			Total:  w.Total, TotalMinor: w.Telemetry.EndAmount, Currency: currencyOf(w.Total)}
 		for _, i := range w.Items {
-			o.Items = append(o.Items, OrderItem{ID: i.ID, Name: i.Name, Count: i.Count, Amount: i.Amount})
+			item := OrderItem{ID: i.ID, Name: i.Name, Count: i.Count, Amount: i.Amount}
+			if i.Weight != nil {
+				item.Grams = i.Weight.PurchasedGrams
+			}
+			o.Items = append(o.Items, item)
 		}
 		res = append(res, o)
 	}
@@ -197,7 +204,8 @@ var statusWords = map[string]string{
 
 // TrackOrder reads the live state of one order. The status is in the app's words for a code Wolt is
 // known to use, else in Wolt's words from the person's latest orders, else made from the code.
-func (c *Client) TrackOrder(ctx context.Context, tok, id string) (*Tracking, error) {
+// known is the order list the caller already has; nil makes TrackOrder read it when it needs it.
+func (c *Client) TrackOrder(ctx context.Context, tok, id string, known []Order) (*Tracking, error) {
 	if err := CheckID(id); err != nil {
 		return nil, err
 	}
@@ -209,11 +217,14 @@ func (c *Client) TrackOrder(ctx context.Context, tok, id string) (*Tracking, err
 		t.Status = w
 		return t, nil
 	}
-	if hist, err := c.OrderHistory(ctx, tok, maxHistory); err == nil {
-		for _, o := range hist {
-			if o.ID == id && o.Status != "" {
-				t.Status = o.Status
-			}
+	if known == nil {
+		if known, err = c.OrderHistory(ctx, tok, maxHistory); err != nil {
+			return t, nil
+		}
+	}
+	for _, o := range known {
+		if o.ID == id && o.Status != "" {
+			t.Status = o.Status
 		}
 	}
 	return t, nil
@@ -233,5 +244,5 @@ func OrderLink(lang, id string) string {
 	if !langRE.MatchString(lang) || CheckID(id) != nil {
 		return ""
 	}
-	return "https://wolt.com/" + lang + "/me/order-tracking-v2/" + id
+	return "https://wolt.com/" + lang + "/me/order-tracking/" + id
 }

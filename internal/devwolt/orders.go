@@ -1,6 +1,7 @@
 package devwolt
 
 import (
+	"encoding/json"
 	"fmt"
 	"net/http"
 	"strings"
@@ -31,22 +32,37 @@ func words(status string) (text, kind string) {
 }
 
 // AddOrder puts an order of the store's items (item id to count) into the person's history and
-// returns its id. A status of "" means received.
+// returns its id. For an item sold by weight the number is grams, and the line carries them. A
+// status of "" means received.
 func (s *Server) AddOrder(storeID string, counts map[string]int, status string, placed time.Time) string {
 	st := storeByID(storeID)
 	if st == nil {
 		return ""
 	}
+	var lines []line
+	for _, it := range st.items {
+		n := counts[it.id]
+		if n <= 0 {
+			continue
+		}
+		l := line{ID: it.id, Name: it.name, Count: n}
+		p := it.price * int64(n)
+		if it.perKg > 0 {
+			p = (it.perKg*int64(n) + 500) / 1000
+			l.Count = 1
+			l.Weighted = json.RawMessage(fmt.Sprintf(`{"count":1,"purchased_weight_in_grams":%d}`, n))
+		}
+		l.Price = &p
+		lines = append(lines, l)
+	}
+	return s.addOrder(st, lines, status, placed)
+}
+
+func (s *Server) addOrder(st *store, lines []line, status string, placed time.Time) string {
 	if status == "" {
 		status = StatusReceived
 	}
-	o := &order{status: status, venue: st, placed: placed}
-	for _, it := range st.items {
-		if n := counts[it.id]; n > 0 {
-			p := it.price * int64(n)
-			o.lines = append(o.lines, line{ID: it.id, Name: it.name, Count: n, Price: &p})
-		}
-	}
+	o := &order{status: status, venue: st, placed: placed, lines: lines}
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	s.orderSeq++
@@ -82,6 +98,7 @@ func (o *order) items(forList bool) []any {
 		m := map[string]any{"id": l.ID, "name": l.Name, "count": l.Count, "end_amount": *l.Price}
 		if forList {
 			m["is_available"] = true
+			m["weighted_item_info"] = raw(l.Weighted)
 		} else {
 			m["price"] = *l.Price
 		}

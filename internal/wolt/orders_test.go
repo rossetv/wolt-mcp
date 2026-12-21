@@ -68,7 +68,7 @@ func TestOrderHistoryReadsOrdersAndHonoursLimit(t *testing.T) {
 func TestTrackOrderGivesStatusEstimateAndCodeButNothingPersonal(t *testing.T) {
 	var n int
 	c := testClient(t, ordersServer(t, &n))
-	tr, err := c.TrackOrder(context.Background(), "tok", activeID)
+	tr, err := c.TrackOrder(context.Background(), "tok", activeID, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -91,7 +91,7 @@ func TestTrackOrderUsesHistoryWordsForAnUnknownCode(t *testing.T) {
 		}
 		_, _ = w.Write([]byte(`{"order_details":[{"order_id":"` + activeID + `","status":"mystery_code"}]}`))
 	})
-	tr, err := c.TrackOrder(context.Background(), "tok", activeID)
+	tr, err := c.TrackOrder(context.Background(), "tok", activeID, nil)
 	if err != nil || tr.Status != "Almost there" {
 		t.Fatalf("tr=%+v err=%v", tr, err)
 	}
@@ -105,7 +105,7 @@ func TestTrackOrderKeepsStatusCodeWordsWhenNotInHistory(t *testing.T) {
 		}
 		_, _ = w.Write([]byte(`{"order_details":[{"order_id":"` + activeID + `","status":"mystery_code"}]}`))
 	})
-	tr, err := c.TrackOrder(context.Background(), "tok", activeID)
+	tr, err := c.TrackOrder(context.Background(), "tok", activeID, nil)
 	if err != nil || tr.Status != "Mystery code" {
 		t.Fatalf("tr=%+v err=%v", tr, err)
 	}
@@ -113,13 +113,13 @@ func TestTrackOrderKeepsStatusCodeWordsWhenNotInHistory(t *testing.T) {
 
 func TestTrackOrderRefusesABadIDBeforeAnyCall(t *testing.T) {
 	c := testClient(t, func(http.ResponseWriter, *http.Request) { t.Error("a request was made") })
-	if _, err := c.TrackOrder(context.Background(), "tok", "../../x"); !errors.Is(err, ErrInvalidID) {
+	if _, err := c.TrackOrder(context.Background(), "tok", "../../x", nil); !errors.Is(err, ErrInvalidID) {
 		t.Fatalf("err = %v", err)
 	}
 }
 
 func TestOrderLinkOnlyForWellFormedParts(t *testing.T) {
-	if got := OrderLink("en", activeID); got != "https://wolt.com/en/me/order-tracking-v2/"+activeID {
+	if got := OrderLink("en", activeID); got != "https://wolt.com/en/me/order-tracking/"+activeID {
 		t.Fatalf("link = %q", got)
 	}
 	if OrderLink("en", "x/../y") != "" || OrderLink("e/vil", activeID) != "" {
@@ -132,7 +132,7 @@ func TestTrackOrderUsesTheAppsWordsForEachStageOfADelivery(t *testing.T) {
 		c := testClient(t, func(w http.ResponseWriter, r *http.Request) {
 			_, _ = w.Write([]byte(`{"order_details":[{"order_id":"` + activeID + `","status":"` + code + `","delivery_handshake_code":"123"}]}`))
 		})
-		tr, err := c.TrackOrder(context.Background(), "tok", activeID)
+		tr, err := c.TrackOrder(context.Background(), "tok", activeID, nil)
 		if err != nil || tr.Status != want || tr.StatusCode != code {
 			t.Fatalf("%s: tr=%+v err=%v", code, tr, err)
 		}
@@ -160,5 +160,46 @@ func TestOrderByIDReadsTheDetailsAloneAndNamesAnUnknownIDNotFound(t *testing.T) 
 	}
 	if _, err := c.OrderByID(context.Background(), "tok", "../x"); !errors.Is(err, ErrInvalidID) {
 		t.Fatalf("bad id: err = %v", err)
+	}
+}
+
+func TestOrderHistoryKeepsTheGramsOfAWeighedLine(t *testing.T) {
+	c := testClient(t, func(w http.ResponseWriter, r *http.Request) {
+		_, _ = w.Write([]byte(`{"orders":[{"purchase_id":"` + activeID + `","items":[
+			{"id":"a","name":"Apples","count":1,"end_amount":165,"weighted_item_info":{"count":1,"purchased_weight_in_grams":500}},
+			{"id":"b","name":"Milk","count":2,"end_amount":298,"weighted_item_info":null}]}]}`))
+	})
+	hist, err := c.OrderHistory(context.Background(), "tok", 5)
+	if err != nil || len(hist) != 1 || len(hist[0].Items) != 2 {
+		t.Fatalf("err=%v hist=%+v", err, hist)
+	}
+	if got := hist[0].Items; got[0].Grams != 500 || got[0].Count != 1 || got[1].Grams != 0 || got[1].Count != 2 {
+		t.Fatalf("items = %+v", got)
+	}
+}
+
+func TestTrackOrderReadsNoOrderListWhenTheCallerGaveOne(t *testing.T) {
+	c := testClient(t, func(w http.ResponseWriter, r *http.Request) {
+		if strings.HasSuffix(r.URL.Path, "/orders") {
+			t.Error("the order list was read again")
+			return
+		}
+		_, _ = w.Write([]byte(`{"order_details":[{"order_id":"` + activeID + `","status":"mystery_code"}]}`))
+	})
+	known := []Order{{ID: activeID, Status: "Almost there"}}
+	tr, err := c.TrackOrder(context.Background(), "tok", activeID, known)
+	if err != nil || tr.Status != "Almost there" {
+		t.Fatalf("tr=%+v err=%v", tr, err)
+	}
+}
+
+func TestOnlyCalledRoutesAreAllowed(t *testing.T) {
+	tr, err := newAllowTransport(http.DefaultTransport, defaultBases, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	r, _ := http.NewRequest(http.MethodGet, "https://consumer-api.wolt.com/order-tracking-api/v1/order_history/", nil)
+	if tr.allowed(r) {
+		t.Fatal("a route no code calls is allowed")
 	}
 }
