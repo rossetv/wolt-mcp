@@ -4,10 +4,12 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"fmt"
 	"io"
 	"net/http"
 	"net/http/httptest"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -423,5 +425,60 @@ func TestClosingTimeKeepsOnlyARealTime(t *testing.T) {
 		if got := closingTime(bad); got != "" {
 			t.Errorf("closingTime(%q) = %q", bad, got)
 		}
+	}
+}
+
+func TestSearchItemsStopsStartingSearchesOnceTheTokenIsRefused(t *testing.T) {
+	t.Parallel()
+	var hits atomic.Int32
+	refuse := func(next http.Handler) http.Handler {
+		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			body, _ := io.ReadAll(r.Body)
+			r.Body = io.NopCloser(bytes.NewReader(body))
+			if bytes.Contains(body, []byte(`"q":`)) {
+				hits.Add(1)
+				w.WriteHeader(http.StatusUnauthorized)
+				return
+			}
+			next.ServeHTTP(w, r)
+		})
+	}
+	qs := make([]string, 25)
+	for i := range qs {
+		qs[i] = fmt.Sprintf("item%d", i)
+	}
+	res, _, _ := run(t, catalogClientVia(t, linked(), refuse), "search_items", map[string]any{"store": "northside-market", "searches": qs})
+	if !res.IsError {
+		t.Error("a refused token was not reported")
+	}
+	if n := hits.Load(); n > searchesAtOnce+1 {
+		t.Errorf("%d searches reached Wolt after the first refusal", n)
+	}
+}
+
+func TestSearchItemsRunsAtMostThreeSearchesAtOnce(t *testing.T) {
+	t.Parallel()
+	var now, peak atomic.Int32
+	slow := func(next http.Handler) http.Handler {
+		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			body, _ := io.ReadAll(r.Body)
+			r.Body = io.NopCloser(bytes.NewReader(body))
+			if bytes.Contains(body, []byte(`"q":`)) {
+				n := now.Add(1)
+				defer now.Add(-1)
+				for p := peak.Load(); n > p && !peak.CompareAndSwap(p, n); p = peak.Load() {
+				}
+				time.Sleep(20 * time.Millisecond)
+			}
+			next.ServeHTTP(w, r)
+		})
+	}
+	qs := []string{"a", "b", "c", "d", "e", "f", "g", "h"}
+	res, _, text := run(t, catalogClientVia(t, linked(), slow), "search_items", map[string]any{"store": "northside-market", "searches": qs})
+	if res.IsError {
+		t.Fatal(text)
+	}
+	if p := peak.Load(); p > searchesAtOnce || p < 2 {
+		t.Errorf("peak concurrent searches = %d", p)
 	}
 }

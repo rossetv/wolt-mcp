@@ -222,6 +222,9 @@ func searchItems(ctx context.Context, c *Call, in searchItemsIn) (any, string, e
 			return err
 		}
 		results := make([]searchOut, len(in.Searches))
+		// Cancelled at the first error that stops the call, so no further search is started.
+		ctx, cancel := context.WithCancel(ctx)
+		defer cancel()
 		var (
 			wg    sync.WaitGroup
 			mu    sync.Mutex
@@ -230,15 +233,26 @@ func searchItems(ctx context.Context, c *Call, in searchItemsIn) (any, string, e
 		)
 		for i, q := range in.Searches {
 			slots <- struct{}{}
+			if ctx.Err() != nil {
+				<-slots
+				break
+			}
 			wg.Add(1)
 			go func() {
 				defer func() { <-slots; wg.Done() }()
+				// A panic here would not reach the handler's recover, which covers the request goroutine only.
+				defer func() {
+					if r := recover(); r != nil {
+						results[i] = searchOut{Search: shortened(q), Items: []itemOut{}, Problem: problemText(errors.New("the search failed"), c.d.Site)}
+					}
+				}()
 				res, err := oneSearch(ctx, c, tok, in.Store, cur, q, limit)
 				if err != nil {
 					if mustSee(ctx, err) {
 						mu.Lock()
 						stop = errors.Join(stop, err)
 						mu.Unlock()
+						cancel()
 						return
 					}
 					res.Problem = problemText(err, c.d.Site)
