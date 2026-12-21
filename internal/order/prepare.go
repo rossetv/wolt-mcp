@@ -2,6 +2,7 @@ package order
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"strings"
@@ -11,11 +12,24 @@ import (
 	"github.com/rossetv/wolt-mcp/internal/wolt"
 )
 
-// Refusal is a reason an order is not prepared. The person finishes it in the Wolt app.
-type Refusal struct{ Reason string }
+// Refusal is a reason an order is not prepared or not placed. By default the person finishes it in
+// the Wolt app; Advice says something else to do.
+type Refusal struct {
+	Reason string
+	// Placing is set when the refusal is of placing an order, not of preparing it.
+	Placing bool
+	Advice  string
+}
 
 func (r *Refusal) Error() string {
-	return "not prepared: " + r.Reason + ". Finish this order in the Wolt app."
+	verb, advice := "not prepared", r.Advice
+	if r.Placing {
+		verb = "not placed"
+	}
+	if advice == "" {
+		advice = "Finish this order in the Wolt app."
+	}
+	return verb + ": " + r.Reason + ". " + advice
 }
 
 func refuse(format string, a ...any) error { return &Refusal{Reason: fmt.Sprintf(format, a...)} }
@@ -32,6 +46,7 @@ type Wolt interface {
 	DeliveryInfo(ctx context.Context, tok string) ([]wolt.Address, error)
 	VenueDynamic(ctx context.Context, tok, slug string, lat, lon float64) (wolt.VenueInfo, error)
 	PaymentMethods(ctx context.Context, tok, venueID, country string) ([]wolt.Card, error)
+	ItemsByID(ctx context.Context, tok, slug, currency string, ids []string) ([]wolt.Item, error)
 }
 
 // Pricer prices a basket for an address; shop.Quote over the Wolt client does.
@@ -50,6 +65,15 @@ type Preparer struct {
 // Prepare prices the person's basket at the store and, when the order can be placed safely, keeps
 // a quote under a new single-use code. Otherwise it returns a *Refusal.
 func (p *Preparer) Prepare(ctx context.Context, account string, v shop.Venue) (Quote, error) {
+	q, err := p.Preview(ctx, account, v)
+	if err != nil {
+		return Quote{}, err
+	}
+	return p.Quotes.Add(q)
+}
+
+// Preview is Prepare without keeping a code: the quote as the basket stands now.
+func (p *Preparer) Preview(ctx context.Context, account string, v shop.Venue) (Quote, error) {
 	set, err := p.Accounts.Settings(ctx, account)
 	if err != nil {
 		return Quote{}, err
@@ -67,10 +91,7 @@ func (p *Preparer) Prepare(ctx context.Context, account string, v shop.Venue) (Q
 		q, err = p.build(ctx, tok, account, v, set)
 		return err
 	})
-	if err != nil {
-		return Quote{}, err
-	}
-	return p.Quotes.Add(q)
+	return q, err
 }
 
 func (p *Preparer) build(ctx context.Context, tok, account string, v shop.Venue, set accounts.Settings) (Quote, error) {
@@ -149,6 +170,15 @@ func (p *Preparer) build(ctx context.Context, tok, account string, v shop.Venue,
 			acks = append(acks, s)
 		}
 	}
+	lines, err := p.purchaseItems(ctx, tok, b)
+	if err != nil {
+		return Quote{}, err
+	}
+	for _, it := range lines {
+		for _, r := range it.Restrictions {
+			acks = append(acks, restrictionWords(it.Name, r))
+		}
+	}
 	expected := info.EstimateLabel
 	if expected == "" && info.EstimateMinutes > 0 {
 		expected = fmt.Sprintf("about %d minutes", info.EstimateMinutes)
@@ -157,8 +187,81 @@ func (p *Preparer) build(ctx context.Context, tok, account string, v shop.Venue,
 		Account: account, StoreID: v.ID, Bill: bill, Total: co.Total,
 		Card: card, CardLabel: card.Label(), Address: addr, AddressName: addr.Name,
 		Expected: expected, Acknowledgments: acks,
+		Items: lines, DeliveryPrice: info.DeliveryFee.Amount,
 		Fingerprint: Fingerprint(bill, card.ID, addr.ID),
 	}, nil
+}
+
+// purchaseItems turns the basket's lines into the lines the order carries, each with the
+// restrictions Wolt gave for its item: they are how the acknowledgements are ticked.
+func (p *Preparer) purchaseItems(ctx context.Context, tok string, b wolt.Basket) ([]wolt.PurchaseItem, error) {
+	ids := make([]string, len(b.Items))
+	for i, l := range b.Items {
+		ids[i] = l.ID
+	}
+	items, err := p.Wolt.ItemsByID(ctx, tok, b.Slug, b.Currency, ids)
+	if err != nil {
+		return nil, err
+	}
+	byID := make(map[string]wolt.Item, len(items))
+	for _, it := range items {
+		byID[it.ID] = it
+	}
+	out := make([]wolt.PurchaseItem, 0, len(b.Items))
+	for _, l := range b.Items {
+		it, ok := byID[l.ID]
+		if !ok {
+			return nil, refuse("Wolt no longer lists %q", l.Name)
+		}
+		pi := wolt.PurchaseItem{
+			ID: l.ID, Count: l.Count, Name: []wolt.LocalName{{Value: l.Name, Lang: "en"}},
+			AlcoholPercentage: it.AlcoholPermille / 10, BasePrice: it.Price.Amount, EndAmount: l.Price,
+			ProductHierarchyTags: it.CategoryIDs, Category: firstOf(it.CategoryIDs),
+		}
+		if it.OriginalPrice != nil {
+			pi.OriginalPrice = it.OriginalPrice.Amount
+		}
+		if len(it.Restrictions) > 0 {
+			if err := json.Unmarshal(it.Restrictions, &pi.Restrictions); err != nil {
+				return nil, refuse("Wolt's restrictions for %q could not be read", l.Name)
+			}
+		}
+		if len(l.Options) > 0 {
+			if err := json.Unmarshal(l.Options, &pi.Options); err != nil {
+				return nil, refuse("the options of %q could not be read", l.Name)
+			}
+		}
+		out = append(out, pi)
+	}
+	return out, nil
+}
+
+func firstOf(s []string) string {
+	if len(s) > 0 {
+		return s[0]
+	}
+	return ""
+}
+
+// restrictionWords says what Wolt requires for a restricted line, from the type Wolt gave it
+// (such as "delivery_handshake") and the age limit when there is one.
+func restrictionWords(name []wolt.LocalName, raw json.RawMessage) string {
+	var r struct {
+		Type     string `json:"type"`
+		AgeLimit *int   `json:"age_limit"`
+	}
+	label := "a restriction"
+	if json.Unmarshal(raw, &r) == nil && r.Type != "" {
+		label = strings.ReplaceAll(r.Type, "_", " ")
+	}
+	if r.AgeLimit != nil && *r.AgeLimit > 0 {
+		label += fmt.Sprintf(" (age %d)", *r.AgeLimit)
+	}
+	item := "an item"
+	if len(name) > 0 {
+		item = name[0].Value
+	}
+	return fmt.Sprintf("%s: %s", item, label)
 }
 
 func withinLimit(total, limit wolt.Money) error {

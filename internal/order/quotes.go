@@ -51,7 +51,9 @@ type Quote struct {
 	Address         wolt.Address
 	AddressName     string
 	Expected        string
-	Acknowledgments []string // in Wolt's words
+	Acknowledgments []string            // in Wolt's words
+	Items           []wolt.PurchaseItem // the order's lines, with the restrictions Wolt gave them
+	DeliveryPrice   int64
 	Expires         time.Time
 	Fingerprint     string
 }
@@ -196,6 +198,17 @@ func (t Taken) Record(outcome any) {
 	if e := t.s.entries[t.Quote.Code]; e != nil {
 		e.outcome = outcome
 	}
+}
+
+// Prior gives what the first use of a code recorded, and whether the code was used. It spends nothing.
+func (s *Quotes) Prior(account, code string) (outcome any, used bool) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.prune(s.now())
+	if e := s.entries[code]; e != nil && e.q.Account == account && e.used {
+		return e.outcome, true
+	}
+	return nil, false
 }
 
 // Take spends the code. It checks that the code belongs to the account, is fresh, was made for

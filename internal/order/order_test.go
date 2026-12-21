@@ -39,6 +39,13 @@ func (f *fake) VenueDynamic(context.Context, string, string, float64, float64) (
 func (f *fake) PaymentMethods(context.Context, string, string, string) ([]wolt.Card, error) {
 	return f.cards, nil
 }
+func (f *fake) ItemsByID(_ context.Context, _, _, _ string, ids []string) ([]wolt.Item, error) {
+	var out []wolt.Item
+	for _, id := range ids {
+		out = append(out, wolt.Item{ID: id, Name: id, Price: eur(900)})
+	}
+	return out, nil
+}
 func (f *fake) Quote(_ context.Context, _ string, b wolt.Basket, _ wolt.Address) (shop.Bill, error) {
 	f.bill.Basket = b
 	return f.bill, nil

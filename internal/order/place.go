@@ -1,0 +1,277 @@
+package order
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"log"
+	"time"
+
+	"github.com/rossetv/wolt-mcp/internal/accounts"
+	"github.com/rossetv/wolt-mcp/internal/shop"
+	"github.com/rossetv/wolt-mcp/internal/wolt"
+)
+
+const (
+	// DefaultLockFor is how long an order whose outcome is unknown keeps its store locked.
+	DefaultLockFor = 30 * time.Minute
+	// DefaultSendTimeout bounds the order request and the work around it, whatever the caller does.
+	DefaultSendTimeout = 60 * time.Second
+	// historySlack widens the window in which a lost order is looked for in the history.
+	historySlack = 2 * time.Minute
+)
+
+// Placement statuses.
+const (
+	StatusPlaced   = "placed"    // Wolt confirmed the order
+	StatusNeedsApp = "needs_app" // nothing was ordered, or not by this server: finish it in the Wolt app
+	StatusUnknown  = "unknown"   // the order may exist: check order_history
+)
+
+// Result is what happened to an order. It is kept so the same code later gets the same answer.
+type Result struct {
+	Status  string
+	OrderID string
+	Charged wolt.Money
+	ETA     string
+	// Tracking is the Wolt page that follows the order.
+	Tracking string
+	// Reason is in Wolt's words when Wolt gave any.
+	Reason string
+	// Notes are what the person should be told besides.
+	Notes []string
+}
+
+// Purchaser is what Place needs of Wolt; *wolt.Client gives all of it.
+type Purchaser interface {
+	Purchase(ctx context.Context, tok string, r wolt.PurchaseRequest) wolt.Outcome
+	FindOrder(ctx context.Context, tok string, q wolt.OrderQuery) (*wolt.Order, error)
+	DeleteBaskets(ctx context.Context, tok string, ids []string) error
+}
+
+// AttemptStore keeps the attempts durably; *accounts.Store does.
+type AttemptStore interface {
+	Get(id string) (accounts.Record, error)
+	Update(id string, fn func(*accounts.Record) error) error
+}
+
+// Placer places orders that were prepared, once each.
+type Placer struct {
+	Preparer *Preparer
+	Wolt     Purchaser
+	Attempts AttemptStore
+	// Lang is the language of the tracking link; "en" when empty.
+	Lang string
+	// LockFor and SendTimeout default to DefaultLockFor and DefaultSendTimeout.
+	LockFor, SendTimeout time.Duration
+	// Now is the clock; time.Now when nil.
+	Now func() time.Time
+}
+
+func (p *Placer) now() time.Time {
+	if p.Now != nil {
+		return p.Now()
+	}
+	return time.Now()
+}
+
+func (p *Placer) lockFor() time.Duration {
+	if p.LockFor > 0 {
+		return p.LockFor
+	}
+	return DefaultLockFor
+}
+
+func (p *Placer) sendTimeout() time.Duration {
+	if p.SendTimeout > 0 {
+		return p.SendTimeout
+	}
+	return DefaultSendTimeout
+}
+
+func refusePlace(advice, format string, a ...any) error {
+	return &Refusal{Reason: fmt.Sprintf(format, a...), Placing: true, Advice: advice}
+}
+
+const prepareAgain = "Prepare the order again."
+
+// Place orders what the code was prepared for, if the store and total are the ones shown and the
+// order is still exactly as shown. The request to Wolt is sent at most once per code, never retried,
+// and finishes even if ctx is cancelled. A refusal is a *Refusal or one of the Err values of Quotes.
+func (p *Placer) Place(ctx context.Context, account, code, storeID string, total wolt.Money) (Result, error) {
+	defer shop.Lock(account, storeID)()
+	qs := p.Preparer.Quotes
+
+	if prior, used := qs.Prior(account, code); used {
+		switch r := prior.(type) {
+		case Result:
+			return r, nil
+		case string:
+			return Result{}, refusePlace(prepareAgain, "%s", r)
+		}
+		return Result{}, refusePlace("Check order_history.", "this code was used and what happened to it is not known")
+	}
+	if err := p.reconcile(ctx, account, storeID); err != nil {
+		return Result{}, err
+	}
+
+	fresh, err := p.Preparer.Preview(ctx, account, shop.Venue{ID: storeID})
+	if err != nil {
+		var ref *Refusal
+		if errors.As(err, &ref) {
+			ref.Placing = true
+		}
+		return Result{}, err
+	}
+	taken, err := qs.Take(account, code, storeID, total, fresh.Fingerprint)
+	if err != nil {
+		return Result{}, err
+	}
+
+	if taken.Used { // not reached under the lock; a used code never sends
+		return Result{}, refusePlace("Check order_history.", "this code was used and what happened to it is not known")
+	}
+	res := p.send(ctx, account, code, fresh)
+	taken.Record(res)
+	return res, nil
+}
+
+// send records the attempt, sends the order once and records what came of it. The request runs on a
+// context of its own so a caller who gives up cannot cut it short.
+func (p *Placer) send(ctx context.Context, account, code string, q Quote) Result {
+	started := p.now()
+	key := accounts.AttemptKey(code)
+	err := p.Attempts.Update(account, func(r *accounts.Record) error {
+		r.Attempts = append(r.Attempts, accounts.Attempt{
+			Key: key, Store: q.StoreID, Total: q.Total, State: accounts.AttemptSending, StartedAt: started})
+		return nil
+	})
+	if err != nil {
+		return Result{Status: StatusNeedsApp, Reason: "the order could not be recorded, so nothing was ordered"}
+	}
+
+	dctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), p.sendTimeout())
+	defer cancel()
+	var out wolt.Outcome
+	sent := false
+	req := purchaseRequest(q)
+	err = p.session(dctx, account, func(ctx context.Context, tok string) error {
+		sent = true
+		out = p.Wolt.Purchase(ctx, tok, req)
+		return nil
+	})
+	if !sent {
+		p.finish(account, key, accounts.AttemptFailed, "", "no session, nothing sent")
+		return Result{Status: StatusNeedsApp, Reason: "Wolt could not be reached with the sign-in, so nothing was ordered"}
+	}
+	if err != nil && out.Kind == 0 {
+		out = wolt.Outcome{Kind: wolt.OutcomeUnknown}
+	}
+
+	switch out.Kind {
+	case wolt.OutcomeSuccess:
+		p.finish(account, key, accounts.AttemptPlaced, out.OrderID, "")
+		return p.placed(dctx, account, q, out)
+	case wolt.OutcomeUnknown:
+		p.finish(account, key, accounts.AttemptUnknown, out.OrderID, out.Reason)
+		return Result{Status: StatusUnknown, OrderID: out.OrderID, Reason: out.Reason, Notes: []string{
+			"The order may or may not have gone through. Do not place it again: ordering at this store is locked for a while. Check order_history."}}
+	default:
+		p.finish(account, key, accounts.AttemptFailed, "", out.Reason)
+		return Result{Status: StatusNeedsApp, Reason: out.Reason, Notes: []string{
+			"Nothing was ordered. Finish this order in the Wolt app."}}
+	}
+}
+
+func (p *Placer) session(ctx context.Context, account string, fn func(context.Context, string) error) error {
+	return p.Preparer.Accounts.WithSession(ctx, account, fn)
+}
+
+// purchaseRequest is the order for a quote, in the one currency, to the one card and address shown.
+func purchaseRequest(q Quote) wolt.PurchaseRequest {
+	b := q.Bill.Basket
+	return wolt.PurchaseRequest{
+		VenueID: b.VenueID, Country: b.Country, Currency: q.Total.Currency,
+		ReturnURL: "https://wolt.com/en/checkout",
+		Items:     q.Items, CardID: q.Card.ID, DeliveryInfoID: q.Address.ID,
+		Total: q.Total.Amount, DeliveryPrice: q.DeliveryPrice, CheckoutID: q.Bill.Checkout.ID,
+	}
+}
+
+// placed builds the answer for a confirmed order and removes the basket. A basket that cannot be
+// removed is reported, not fatal: the order exists.
+func (p *Placer) placed(ctx context.Context, account string, q Quote, out wolt.Outcome) Result {
+	res := Result{Status: StatusPlaced, OrderID: out.OrderID, Charged: out.Charged, ETA: out.ETA,
+		Tracking: wolt.OrderLink(p.lang(), out.OrderID)}
+	if res.Charged.Amount == 0 {
+		res.Charged = q.Total
+	}
+	if res.ETA == "" {
+		res.ETA = q.Expected
+	}
+	res.Notes = []string{"Loose items and substitutions can change the final charge slightly. Cancelling and refunds are done in the Wolt app."}
+	if id := q.Bill.Basket.ID; id != "" {
+		err := p.session(ctx, account, func(ctx context.Context, tok string) error {
+			return p.Wolt.DeleteBaskets(ctx, tok, []string{id})
+		})
+		if err != nil {
+			res.Notes = append(res.Notes, "The order is placed, but the basket could not be removed; it can be cleared in the Wolt app.")
+		}
+	}
+	return res
+}
+
+func (p *Placer) lang() string {
+	if p.Lang != "" {
+		return p.Lang
+	}
+	return "en"
+}
+
+// finish records how an attempt ended. A failure to write is logged only: the attempt stays
+// "sending", which a restart turns into unknown, which locks the store and is looked up in history.
+func (p *Placer) finish(account, key string, state accounts.AttemptState, orderID, outcome string) {
+	now := p.now()
+	err := p.Attempts.Update(account, func(r *accounts.Record) error {
+		if a := accounts.FindAttempt(r, key); a != nil {
+			a.State, a.FinishedAt, a.OrderID, a.Outcome = state, now, orderID, outcome
+		}
+		return nil
+	})
+	if err != nil {
+		log.Printf("order: could not record the end of an attempt")
+	}
+}
+
+// reconcile looks for an earlier order whose outcome is unknown in the person's history. One that
+// is found is recorded as placed. One that is not found keeps the store locked until LockFor has
+// passed since it started.
+func (p *Placer) reconcile(ctx context.Context, account, storeID string) error {
+	rec, err := p.Attempts.Get(account)
+	if err != nil {
+		return refusePlace("Try again shortly.", "the person's earlier orders could not be read")
+	}
+	now := p.now()
+	for _, a := range rec.Attempts {
+		if a.Store != storeID || (a.State != accounts.AttemptUnknown && a.State != accounts.AttemptSending) {
+			continue
+		}
+		if now.Sub(a.StartedAt) >= p.lockFor() {
+			continue
+		}
+		var found *wolt.Order
+		lookErr := p.session(ctx, account, func(ctx context.Context, tok string) error {
+			var err error
+			found, err = p.Wolt.FindOrder(ctx, tok, wolt.OrderQuery{
+				StoreID: storeID, Since: a.StartedAt.Add(-historySlack), Until: now.Add(historySlack), TotalMinor: a.Total.Amount})
+			return err
+		})
+		if lookErr == nil && found != nil {
+			p.finish(account, a.Key, accounts.AttemptPlaced, found.ID, "found in order history")
+			continue
+		}
+		return refusePlace("Check order_history; do not order again until it shows the earlier order or has had time to.",
+			"an earlier order's outcome is unknown")
+	}
+	return nil
+}
