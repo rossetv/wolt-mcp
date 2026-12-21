@@ -133,7 +133,8 @@ func TestTokenLifetimeIsClamped(t *testing.T) {
 		in   string
 		want time.Duration
 	}{
-		{`{"access_token":"a"}`, time.Minute},
+		{`{"access_token":"a"}`, 5 * time.Minute},
+		{`{"access_token":"a","expires_in":90}`, 5 * time.Minute},
 		{`{"access_token":"a","expires_in":9223372036854775807}`, 24 * time.Hour},
 		{`{"access_token":"a","expires_in":1800}`, 30 * time.Minute},
 	} {

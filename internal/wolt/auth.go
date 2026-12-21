@@ -115,9 +115,10 @@ func (c *Client) tokenCall(ctx context.Context, form url.Values) (Tokens, error)
 	return Tokens{Access: a.Access, Refresh: a.Refresh, ExpiresAt: c.now().Add(lifetime(a.ExpiresIn))}, nil
 }
 
-// lifetime is a token's life from expires_in seconds, kept between a minute and a day so that a
-// missing or absurd value neither forces a refresh on every call nor overflows.
+// lifetime is a token's life from expires_in seconds, kept between five minutes and a day so that a
+// missing or absurd value neither forces a refresh on every call (a token with under two minutes
+// left already counts as spent) nor overflows.
 func lifetime(seconds int64) time.Duration {
-	const lo, hi = 60, 24 * 3600
+	const lo, hi = 300, 24 * 3600
 	return time.Duration(min(max(seconds, lo), hi)) * time.Second
 }
