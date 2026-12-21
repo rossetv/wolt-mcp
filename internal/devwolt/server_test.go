@@ -7,7 +7,9 @@ import (
 	"net/http/httptest"
 	"net/url"
 	"strings"
+	"sync"
 	"testing"
+	"time"
 )
 
 const (
@@ -191,5 +193,56 @@ func TestSwitches(t *testing.T) {
 	calls := e.s.Calls()
 	if last := calls[len(calls)-1]; last.Method != "POST" || last.Path != "/v1/wauth2/access_token" || last.Host == "" {
 		t.Fatalf("last call = %+v", last)
+	}
+}
+
+func TestCheckoutAnswersTheWayTheClientReads(t *testing.T) {
+	e := newEnv(t)
+	e.authed("POST", "/order-xp/v1/baskets", basketBody(lineJSON(milk, 1, `,"price":350`)))
+	_, out := e.authed("POST", "/order-xp/web/v2/pages/checkout", `{"purchase_plan":{"venue":{"id":"`+northside+`"}}}`)
+	if cta, _ := out["call_to_action"].(map[string]any); cta["enabled"] != true {
+		t.Fatalf("call_to_action = %v", out["call_to_action"])
+	}
+	_, dyn := e.authed("GET", "/order-xp/web/v1/venue/slug/northside-market/dynamic/", "")
+	st := dyn["venue"].(map[string]any)["delivery_open_status"].(map[string]any)
+	if _, err := time.Parse(time.RFC3339, st["next_close"].(string)); err != nil {
+		t.Fatalf("next_close = %v", st["next_close"])
+	}
+}
+
+func TestWriteAndCheckoutRaceFree(t *testing.T) {
+	e := newEnv(t)
+	body := basketBody(lineJSON(milk, 1, `,"price":350`))
+	e.authed("POST", "/order-xp/v1/baskets", body)
+	var wg sync.WaitGroup
+	for i := 0; i < 8; i++ {
+		wg.Add(2)
+		go func() {
+			defer wg.Done()
+			e.call("POST", "/order-xp/v1/baskets", e.tok, body)
+		}()
+		go func() {
+			defer wg.Done()
+			e.call("POST", "/order-xp/web/v2/pages/checkout", e.tok, `{"purchase_plan":{"venue":{"id":"`+northside+`"}}}`)
+		}()
+	}
+	wg.Wait()
+}
+
+func TestMemoryStaysBounded(t *testing.T) {
+	e := newEnv(t)
+	for i := 0; i < maxCalls+50; i++ {
+		e.authed("GET", "/v2/delivery/info", "")
+	}
+	if n := len(e.s.Calls()); n != maxCalls {
+		t.Fatalf("kept %d calls, want %d", n, maxCalls)
+	}
+	for i := 0; i < 3*keepTokens; i++ {
+		e.post("/v1/wauth2/access_token", "", "grant_type=refresh_token&refresh_token="+DevRefreshToken)
+	}
+	e.s.mu.Lock()
+	defer e.s.mu.Unlock()
+	if len(e.s.access) > keepTokens || len(e.s.refresh) > keepTokens+1 {
+		t.Fatalf("tokens kept: %d access, %d refresh", len(e.s.access), len(e.s.refresh))
 	}
 }

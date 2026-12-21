@@ -131,12 +131,15 @@ func (s *Server) checkout(w http.ResponseWriter, r *http.Request) {
 	}
 	s.mu.Lock()
 	b := s.baskets[in.Plan.Venue.ID]
+	var sub int64
+	if b != nil {
+		sub = b.subtotal()
+	}
 	s.mu.Unlock()
 	if b == nil {
 		fail(w, http.StatusBadRequest, "empty_basket")
 		return
 	}
-	sub := b.subtotal()
 	var small int64
 	toasts := []any{}
 	if sub < orderMinimum {
@@ -154,6 +157,7 @@ func (s *Server) checkout(w http.ResponseWriter, r *http.Request) {
 	rows = append(rows, row("Service fee", serviceFee, "default"), row("Delivery (1.8 km)", deliveryFee, "default"), row("Total", total, "bold"))
 	writeJSON(w, 200, map[string]any{
 		"payable_amount": total, "checkout_rows": rows, "toasts": toasts, "toast": nil, "purchasing_disabled": nil,
+		"call_to_action":      map[string]any{"value": "Continue", "style": "DEFAULT", "enabled": true},
 		"telemetry":           map[string]any{"delivery_price": deliveryFee, "service_fee": serviceFee, "small_order_fee": small},
 		"purchase_validation": map[string]any{"end_amount": total, "delivery_price": deliveryFee, "bag_fee": bagFee},
 		"payment_breakdown": map[string]any{"total": amount(total), "parts": []any{map[string]any{

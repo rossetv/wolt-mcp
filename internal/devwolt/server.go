@@ -36,6 +36,12 @@ type Options struct {
 	SignInTokens  []string
 }
 
+// maxCalls is how many of the latest requests a Server remembers.
+const maxCalls = 1000
+
+// keepTokens is how many of the tokens it issued a Server still accepts.
+const keepTokens = 16
+
 // Call is one request the Server received.
 type Call struct{ Method, Host, Path string }
 
@@ -87,7 +93,7 @@ func (s *Server) FailNext(path string, status int) {
 	s.set(func() { s.failures[path] = append(s.failures[path], status) })
 }
 
-// Calls returns every request received so far, in order.
+// Calls returns the latest requests received (at most 1000), in order.
 func (s *Server) Calls() []Call {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -152,6 +158,9 @@ func route(method, p string) (host, name string, rest []string) {
 func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	s.mu.Lock()
 	s.calls = append(s.calls, Call{r.Method, r.Host, r.URL.Path})
+	if len(s.calls) > maxCalls {
+		s.calls = append(s.calls[:0], s.calls[len(s.calls)-maxCalls:]...)
+	}
 	delay := s.delay
 	var status int
 	if q := s.failures[r.URL.Path]; len(q) > 0 {
@@ -252,6 +261,8 @@ func (s *Server) token(w http.ResponseWriter, r *http.Request) {
 	s.n++
 	acc, ref := fmt.Sprintf("dev-access-%d", s.n), fmt.Sprintf("dev-refresh-%d", s.n)
 	s.access[acc], s.refresh[ref] = true, true
+	delete(s.access, fmt.Sprintf("dev-access-%d", s.n-keepTokens))
+	delete(s.refresh, fmt.Sprintf("dev-refresh-%d", s.n-keepTokens))
 	writeJSON(w, 200, map[string]any{"access_token": acc, "refresh_token": ref, "expires_in": 1800, "token_type": "Bearer"})
 }
 
@@ -289,6 +300,20 @@ func (s *Server) search(w http.ResponseWriter, r *http.Request) {
 		map[string]any{"name": "venues", "template": "search-result-list", "title": "Restaurants and stores", "items": items}}})
 }
 
+// nextClose is the coming 21:45 in Helsinki, the closing time the fake venues advertise.
+func nextClose() time.Time {
+	loc, err := time.LoadLocation("Europe/Helsinki")
+	if err != nil {
+		loc = time.UTC
+	}
+	now := time.Now().In(loc)
+	t := time.Date(now.Year(), now.Month(), now.Day(), 21, 45, 0, 0, loc)
+	if !t.After(now) {
+		t = t.AddDate(0, 0, 1)
+	}
+	return t
+}
+
 func (s *Server) dynamic(w http.ResponseWriter, slug string) {
 	st := storeBySlug(slug)
 	if st == nil {
@@ -296,7 +321,7 @@ func (s *Server) dynamic(w http.ResponseWriter, slug string) {
 		return
 	}
 	open := map[string]any{"value": "Open until 21:45", "style": map[string]any{"type": "OPEN", "icon": nil}, "is_open": true,
-		"next_close_time_localized": "21:45"} //nolint:misspell // field name of the real API
+		"next_close": nextClose().Format(time.RFC3339), "next_close_time_localized": "21:45"} //nolint:misspell // field name of the real API
 	writeJSON(w, 200, map[string]any{
 		"venue": map[string]any{"id": st.id, "name": st.name, "online": true, "open_status": open, "delivery_open_status": open,
 			"delivery_configs": []any{map[string]any{"label": "Standard", "method": "homedelivery", "schedule": "standard",
