@@ -22,8 +22,8 @@ import (
 )
 
 const (
-	maxBytes     = 5 << 20
-	maxPixels    = 16_000_000
+	maxBytes     = 2 << 20
+	maxPixels    = 4_000_000
 	maxSide      = 512
 	jpegQuality  = 80
 	fetchTimeout = 20 * time.Second
@@ -33,6 +33,10 @@ var allowedHosts = map[string]bool{
 	"wolt-menu-images-cdn.wolt.com": true,
 	"imageproxy.wolt.com":           true,
 }
+
+// slot lets one picture at a time be downloaded, decoded and encoded in the whole process, whichever
+// Fetcher asks, so the memory a picture takes is never held twice.
+var slot = make(chan struct{}, 1)
 
 // Image is a downscaled JPEG.
 type Image struct {
@@ -63,7 +67,14 @@ type Fetcher struct {
 func New(o Options) *Fetcher {
 	rt := o.Transport
 	if rt == nil {
-		rt = &http.Transport{Proxy: http.ProxyFromEnvironment}
+		rt = &http.Transport{
+			Proxy:                 http.ProxyFromEnvironment,
+			MaxIdleConns:          2,
+			MaxIdleConnsPerHost:   2,
+			IdleConnTimeout:       90 * time.Second,
+			TLSHandshakeTimeout:   10 * time.Second,
+			ResponseHeaderTimeout: 10 * time.Second,
+		}
 	}
 	gap := o.MinInterval
 	if gap == 0 {
@@ -78,6 +89,9 @@ func New(o Options) *Fetcher {
 		},
 	}
 }
+
+// Allowed is ValidateURL as a method, so a Fetcher can be passed where only the address check is wanted too.
+func (f *Fetcher) Allowed(raw string) error { return ValidateURL(raw) }
 
 // ValidateURL reports whether raw points at one of Wolt's image servers.
 func ValidateURL(raw string) error {
@@ -120,6 +134,12 @@ func (f *Fetcher) Fetch(ctx context.Context, rawURL string) (Image, error) {
 	if err := f.wait(ctx); err != nil {
 		return Image{}, err
 	}
+	select {
+	case slot <- struct{}{}:
+		defer func() { <-slot }()
+	case <-ctx.Done():
+		return Image{}, ctx.Err()
+	}
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, rawURL, nil)
 	if err != nil {
 		return Image{}, errors.New("images: invalid picture address")
@@ -145,7 +165,7 @@ func (f *Fetcher) Fetch(ctx context.Context, rawURL string) (Image, error) {
 		return Image{}, fmt.Errorf("images: read failed: %w", err)
 	}
 	if len(body) > maxBytes {
-		return Image{}, errors.New("images: picture larger than 5 MB")
+		return Image{}, errors.New("images: picture larger than 2 MB")
 	}
 	return process(body)
 }

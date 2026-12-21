@@ -13,7 +13,10 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"strings"
+	"sync"
+	"sync/atomic"
 	"testing"
+	"time"
 )
 
 func encodePNG(w, h int) []byte {
@@ -130,17 +133,51 @@ func TestFormatIsSniffedNotTrustedFromHeader(t *testing.T) {
 	}
 }
 
-func TestRefusesOver5MB(t *testing.T) {
-	big := append(encodePNG(10, 10), make([]byte, 5<<20)...)
+func TestRefusesOver2MB(t *testing.T) {
+	big := append(encodePNG(10, 10), make([]byte, 2<<20)...)
 	if _, err := newFetcher(t, serve(big)).Fetch(context.Background(), okURL); err == nil {
 		t.Fatal("oversize accepted")
 	}
 }
 
-func TestRefusesOver16Megapixels(t *testing.T) {
-	// A flat image compresses to a few KB but is 5000x4000 = 20 MP.
-	if _, err := newFetcher(t, serve(encodePNG(5000, 4000))).Fetch(context.Background(), okURL); err == nil {
-		t.Fatal("20 MP accepted")
+func TestPixelCapIsFourMegapixels(t *testing.T) {
+	// Flat images compress to a few KB: 2000x2000 is exactly 4 MP, 2001x2000 is over.
+	if _, err := newFetcher(t, serve(encodePNG(2000, 2000))).Fetch(context.Background(), okURL); err != nil {
+		t.Fatalf("4 MP refused: %v", err)
+	}
+	if _, err := newFetcher(t, serve(encodePNG(2001, 2000))).Fetch(context.Background(), okURL); err == nil {
+		t.Fatal("over 4 MP accepted")
+	}
+}
+
+func TestOnlyOnePictureIsHandledAtATimeAcrossFetchers(t *testing.T) {
+	var now, peak atomic.Int32
+	h := http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		n := now.Add(1)
+		for p := peak.Load(); n > p && !peak.CompareAndSwap(p, n); p = peak.Load() {
+		}
+		time.Sleep(20 * time.Millisecond)
+		now.Add(-1)
+		_, _ = w.Write(encodePNG(10, 10))
+	})
+	a, b := newFetcher(t, h), newFetcher(t, h)
+	var wg sync.WaitGroup
+	for i := 0; i < 6; i++ {
+		f := a
+		if i%2 == 1 {
+			f = b
+		}
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			if _, err := f.Fetch(context.Background(), okURL); err != nil {
+				t.Error(err)
+			}
+		}()
+	}
+	wg.Wait()
+	if peak.Load() != 1 {
+		t.Fatalf("%d pictures in flight at once", peak.Load())
 	}
 }
 
