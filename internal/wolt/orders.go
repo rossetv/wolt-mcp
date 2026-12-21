@@ -61,7 +61,7 @@ type OrderQuery struct {
 	StoreID    string
 	Since      time.Time
 	Until      time.Time
-	TotalMinor int64 // 0 matches any total
+	TotalMinor int64 // a tiebreak among orders in the window; 0 prefers the newest
 }
 
 type wireOrder struct {
@@ -228,8 +228,10 @@ func (c *Client) TrackOrder(ctx context.Context, tok, id string) (*Tracking, err
 	return t, nil
 }
 
-// FindOrder looks in the latest orders for one at the store, placed within the window, with the total
-// when one is given. It returns nil when there is none: Wolt may not show an order for a moment.
+// FindOrder looks in the latest orders for one at the store, placed within the window. The total
+// is only a tiebreak: the history's total can differ from the checkout's (a bag fee, weighed items,
+// rounding), so of several orders in the window the one whose total is closest wins, and with no
+// total the newest does. It returns nil when there is none: Wolt may not show an order for a moment.
 func (c *Client) FindOrder(ctx context.Context, tok string, q OrderQuery) (*Order, error) {
 	if err := CheckID(q.StoreID); err != nil {
 		return nil, err
@@ -238,9 +240,10 @@ func (c *Client) FindOrder(ctx context.Context, tok string, q OrderQuery) (*Orde
 	if err != nil {
 		return nil, err
 	}
+	var best *Order
 	looked := 0
 	for _, o := range hist {
-		if o.StoreID != q.StoreID || (q.TotalMinor != 0 && o.TotalMinor != q.TotalMinor) {
+		if o.StoreID != q.StoreID {
 			continue
 		}
 		if looked == maxLookups {
@@ -256,9 +259,18 @@ func (c *Client) FindOrder(ctx context.Context, tok string, q OrderQuery) (*Orde
 			continue
 		}
 		o.PlacedAt = d.PlacedAt
-		return &o, nil
+		if best == nil || (q.TotalMinor != 0 && absDiff(o.TotalMinor, q.TotalMinor) < absDiff(best.TotalMinor, q.TotalMinor)) {
+			best = &o
+		}
 	}
-	return nil, nil
+	return best, nil
+}
+
+func absDiff(a, b int64) int64 {
+	if a < b {
+		return b - a
+	}
+	return a - b
 }
 
 // OrderLink is the page that follows an order in Wolt, or "" when lang or id is not shaped like Wolt's.

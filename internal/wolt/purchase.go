@@ -8,7 +8,6 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
-	"sort"
 	"strings"
 	"time"
 )
@@ -211,79 +210,6 @@ func (c *Client) purchaseBody(r PurchaseRequest) (purchaseBody, error) {
 	return b, nil
 }
 
-// PurchaseDryRun builds the body Purchase would send and sends nothing.
-func (c *Client) PurchaseDryRun(r PurchaseRequest) ([]byte, error) {
-	b, err := c.purchaseBody(r)
-	if err != nil {
-		return nil, err
-	}
-	return json.Marshal(b)
-}
-
-// ShapeDiff lists where two JSON bodies differ in keys or kinds of value, ignoring the values. An
-// empty list means got has the shape of want.
-func ShapeDiff(got, want []byte) ([]string, error) {
-	var g, w any
-	if err := json.Unmarshal(got, &g); err != nil {
-		return nil, err
-	}
-	if err := json.Unmarshal(want, &w); err != nil {
-		return nil, err
-	}
-	var out []string
-	diffShape("", g, w, &out)
-	sort.Strings(out)
-	return out, nil
-}
-
-func kind(v any) string {
-	switch v.(type) {
-	case nil:
-		return "null"
-	case map[string]any:
-		return "object"
-	case []any:
-		return "array"
-	case string:
-		return "string"
-	case float64:
-		return "number"
-	}
-	return "bool"
-}
-
-func diffShape(path string, g, w any, out *[]string) {
-	// A null stands for an optional value the other side has.
-	if g == nil || w == nil {
-		return
-	}
-	if kind(g) != kind(w) {
-		*out = append(*out, fmt.Sprintf("%s: %s, want %s", path, kind(g), kind(w)))
-		return
-	}
-	switch gv := g.(type) {
-	case map[string]any:
-		wv := w.(map[string]any)
-		for k, v := range gv {
-			if x, ok := wv[k]; ok {
-				diffShape(path+"."+k, v, x, out)
-			} else {
-				*out = append(*out, path+"."+k+": not in want")
-			}
-		}
-		for k := range wv {
-			if _, ok := gv[k]; !ok {
-				*out = append(*out, path+"."+k+": missing")
-			}
-		}
-	case []any:
-		wv := w.([]any)
-		if len(gv) > 0 && len(wv) > 0 {
-			diffShape(path+"[]", gv[0], wv[0], out)
-		}
-	}
-}
-
 // OutcomeKind says what became of a purchase attempt.
 type OutcomeKind int
 
@@ -331,7 +257,7 @@ func (c *Client) Purchase(ctx context.Context, tok string, r PurchaseRequest) Ou
 	}
 	var raw json.RawMessage
 	err = c.Do(ctx, Request{Method: http.MethodPost, Host: HostRestaurant, Path: "/v2/purchases", Body: b, Token: tok}, &raw)
-	return parsePurchase(raw, err)
+	return parsePurchase(raw, err, r)
 }
 
 type configItem struct {
@@ -393,7 +319,9 @@ func wordsOf(raw json.RawMessage) string {
 	return ""
 }
 
-func parsePurchase(raw json.RawMessage, err error) Outcome {
+// parsePurchase reads Wolt's answer to the order. Only an answer that clearly ordered nothing is
+// NeedsApp; a 2xx that is not a confirmed order may still have made one, so it is Unknown.
+func parsePurchase(raw json.RawMessage, err error, r PurchaseRequest) Outcome {
 	if err != nil {
 		var se *StatusError
 		var re *RefusedError
@@ -429,17 +357,22 @@ func parsePurchase(raw json.RawMessage, err error) Outcome {
 	}
 	res := a.Results
 	if res == nil || CheckID(res.ID.OID) != nil {
-		return Outcome{Kind: OutcomeNeedsApp, Reason: unexpected(raw)}
+		return Outcome{Kind: OutcomeUnknown, Reason: unexpected(raw)}
 	}
-	if res.Status != "received" || res.Currency == "" || res.Amount <= 0 {
-		return Outcome{Kind: OutcomeNeedsApp, OrderID: res.ID.OID, Reason: unexpected(raw)}
+	if res.Status != "received" {
+		return Outcome{Kind: OutcomeUnknown, OrderID: res.ID.OID, Reason: unexpected(raw)}
 	}
-	return Outcome{Kind: OutcomeSuccess, OrderID: res.ID.OID, Charged: Money{Amount: res.Amount, Currency: res.Currency}, ETA: res.PreEstimate}
+	// What was shown is what is charged when Wolt's amount is not in the currency of the request.
+	charged := Money{Amount: r.Total, Currency: r.Currency}
+	if res.Currency == r.Currency && res.Amount > 0 {
+		charged.Amount = res.Amount
+	}
+	return Outcome{Kind: OutcomeSuccess, OrderID: res.ID.OID, Charged: charged, ETA: res.PreEstimate}
 }
 
 func unexpected(raw json.RawMessage) string {
 	if w := wordsOf(bytes.TrimSpace(raw)); w != "" {
 		return w
 	}
-	return "Wolt answered with a step that has to be finished in the Wolt app"
+	return "Wolt answered, but not with a confirmed order"
 }

@@ -602,8 +602,12 @@
       "purchasable_balance": 240,
       "restrictions": [
         {
-          "type": "age_verification",
-          "min_age": 18
+          "type": "delivery_handshake",
+          "age_limit": null
+        },
+        {
+          "type": "alcohol",
+          "age_limit": 18
         }
       ],
       "return_policy": null,

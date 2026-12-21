@@ -125,14 +125,70 @@ func TestPurchaseSuccess(t *testing.T) {
 	}
 }
 
+func TestPurchaseKeepsTheOrderIdOfAnUnconfirmedOrder(t *testing.T) {
+	c, _, _ := buyer(t, 200, `{"results": {"id": {"$oid": "abcdef012345678901234567"}, "status": "pending"}}`)
+	o := c.Purchase(context.Background(), "tok", goldenRequest(t))
+	if o.Kind != OutcomeUnknown || o.OrderID != "abcdef012345678901234567" {
+		t.Fatalf("outcome = %+v", o)
+	}
+}
+
+func TestPurchaseChargesTheQuotedTotalWhenTheAnswerCurrencyDiffers(t *testing.T) {
+	for name, cur := range map[string]string{"another currency": `"USD"`, "no currency": `null`} {
+		t.Run(name, func(t *testing.T) {
+			c, _, _ := buyer(t, 200, `{"results": {"id": {"$oid": "abcdef012345678901234567"}, "status": "received", "amount": 5, "currency": `+cur+`}}`)
+			o := c.Purchase(context.Background(), "tok", goldenRequest(t))
+			if o.Kind != OutcomeSuccess || o.Charged != (Money{3190, "EUR"}) {
+				t.Fatalf("outcome = %+v", o)
+			}
+		})
+	}
+}
+
+func TestRealShapedItemRestrictionsReachThePurchaseBody(t *testing.T) {
+	c, _ := serve(t, "item_search.json")
+	items, err := c.ItemsByID(context.Background(), "tok", "example-store", "EUR", []string{"3067f7b51f1016be633e471e"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	r := goldenRequest(t)
+	for _, it := range items {
+		if it.ID == "3067f7b51f1016be633e471e" {
+			if err := json.Unmarshal(it.Restrictions, &r.Items[0].Restrictions); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+	body, err := New().PurchaseDryRun(r)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var sent struct {
+		Items []struct {
+			Restrictions []struct {
+				Type     string `json:"type"`
+				AgeLimit *int   `json:"age_limit"`
+			} `json:"restrictions"`
+		} `json:"items"`
+	}
+	if err := json.Unmarshal(body, &sent); err != nil {
+		t.Fatal(err)
+	}
+	rs := sent.Items[0].Restrictions
+	if len(rs) != 2 || rs[0].Type != "delivery_handshake" || rs[0].AgeLimit != nil || rs[1].Type != "alcohol" || rs[1].AgeLimit == nil || *rs[1].AgeLimit != 18 {
+		t.Fatalf("restrictions = %+v", rs)
+	}
+}
+
 func TestPurchaseOutcomes(t *testing.T) {
 	for name, tc := range map[string]struct {
 		status int
 		answer string
 		kind   OutcomeKind
 	}{
-		"a card confirmation request":   {200, `{"results": null, "message": "Confirm the payment with your bank"}`, OutcomeNeedsApp},
-		"an order that is not received": {200, `{"results": {"id": {"$oid": "abcdef012345678901234567"}, "status": "pending", "amount": 1, "currency": "EUR"}}`, OutcomeNeedsApp},
+		"a 2xx without results":         {200, `{"results": null, "message": "Confirm the payment with your bank"}`, OutcomeUnknown},
+		"an order that is not received": {200, `{"results": {"id": {"$oid": "abcdef012345678901234567"}, "status": "pending", "amount": 1, "currency": "EUR"}}`, OutcomeUnknown},
+		"results that cannot be read":   {200, `{"results": "x"}`, OutcomeUnknown},
 		"a 4xx":                         {422, `{"message": "no"}`, OutcomeNeedsApp},
 		"a 4xx without words":           {409, ``, OutcomeNeedsApp},
 		"a 401":                         {401, ``, OutcomeRefused},
