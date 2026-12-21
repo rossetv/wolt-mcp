@@ -71,8 +71,8 @@ jobs:
 
   tests:
     name: Tests
-    # The PR gate: main only publishes an image once these passed on its pull request.
-    if: github.event_name == 'pull_request' && needs.changes.outputs.code == 'true'
+    # Runs on pull requests and again on main, so an image is only published from tested code.
+    if: needs.changes.outputs.code == 'true'
     needs: changes
     runs-on: ubuntu-latest
 
@@ -89,7 +89,7 @@ jobs:
 
   lint:
     name: Lint (gofmt, go vet, golangci-lint)
-    if: github.event_name == 'pull_request' && needs.changes.outputs.code == 'true'
+    if: needs.changes.outputs.code == 'true'
     needs: changes
     runs-on: ubuntu-latest
 
@@ -146,7 +146,7 @@ jobs:
 
   vulnerability-scan:
     name: Vulnerability scan (govulncheck)
-    if: github.event_name == 'pull_request' && needs.changes.outputs.code == 'true'
+    if: needs.changes.outputs.code == 'true'
     needs: changes
     runs-on: ubuntu-latest
 
@@ -282,11 +282,15 @@ jobs:
   docker-merge:
     name: Docker manifest push
     needs: [docker-build, tests, lint, secret-scan, vulnerability-scan, dependency-review, changes]
-    # Checks run on the pull request; on main they are skipped, which is not a failure. Any check
-    # that failed or was cancelled still stops the publish.
+    # On main the tests, lint and vulnerability scan must have succeeded; they are skipped only when
+    # nothing but documentation changed. The secret scan and dependency review are pull-request
+    # checks, so skipped is fine for them, but a failed or cancelled check still stops the publish.
     if: >-
       ${{ !cancelled() && github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
           && needs.docker-build.result == 'success'
+          && (needs.changes.outputs.code != 'true'
+              || (needs.tests.result == 'success' && needs.lint.result == 'success'
+                  && needs.vulnerability-scan.result == 'success'))
           && !contains(needs.*.result, 'failure') && !contains(needs.*.result, 'cancelled') }}
     runs-on: ubuntu-latest
 
