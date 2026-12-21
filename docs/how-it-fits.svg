@@ -1,0 +1,70 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="822" height="312" viewBox="0 0 822 312" role="img" aria-label="Claude reaches wolt-mcp's /mcp through Cloudflare Access; people link Wolt at the site; wolt-mcp talks to Wolt, and the Wolt app shows the same basket">
+<style>
+svg { --bg:#ffffff; --box:#ffffff; --own:#ddf4ff; --bd:#d1d9e0; --ownbd:#0969da; --tx:#1f2328; --qt:#59636e; --ln:#6e7781; --dot:#0969da }
+@media (prefers-color-scheme: dark) { svg { --bg:#0d1117; --box:#0d1117; --own:#121d2f; --bd:#3d444d; --ownbd:#4493f8; --tx:#f0f6fc; --qt:#9198a1; --ln:#7d8590; --dot:#4493f8 } }
+text { font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Helvetica, Arial, sans-serif; }
+.mono { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; }
+.tx { fill: var(--tx) } .qt { fill: var(--qt) }
+.bg { fill: var(--bg) }
+.box { fill: var(--box); stroke: var(--bd); stroke-width: 1 }
+.own { fill: var(--own); stroke: var(--ownbd); stroke-width: 1.2 }
+.ln { stroke: var(--ln); stroke-width: 1.2; fill: none; stroke-linecap: round; stroke-linejoin: round }
+.dot { fill: var(--dot); opacity: 0; animation: go 12s linear infinite }
+@keyframes go {
+  0% { transform: translate(186px, 108px); opacity: 0 }
+  3% { transform: translate(186px, 108px); opacity: 1 }
+  10% { transform: translate(226px, 108px) }
+  22% { transform: translate(376px, 108px) }
+  28% { transform: translate(430px, 108px) }
+  42% { transform: translate(602px, 108px) }
+  50% { transform: translate(656px, 108px); opacity: 1 }
+  52% { transform: translate(656px, 108px); opacity: 0 }
+  54% { transform: translate(731px, 140px); opacity: 0 }
+  57% { transform: translate(731px, 140px); opacity: 1 }
+  70% { transform: translate(731px, 186px); opacity: 1 }
+  76% { transform: translate(731px, 186px); opacity: 0 }
+  100% { transform: translate(731px, 186px); opacity: 0 }
+}
+@media (prefers-reduced-motion: reduce) { .dot { animation: none; opacity: 0 } }</style>
+<rect x="0" y="0" width="822" height="312" class="bg"/>
+<text x="411" y="30" class="tx" font-size="15" font-weight="600" text-anchor="middle" textLength="406.3" lengthAdjust="spacingAndGlyphs">Claude fills the basket; the Wolt app shows the same one</text>
+<rect x="16" y="76" width="170" height="64" rx="8" class="box"/>
+<text x="101" y="104" class="tx" font-size="14" font-weight="600" text-anchor="middle" textLength="47.2" lengthAdjust="spacingAndGlyphs">Claude</text>
+<text x="101" y="123" class="qt" font-size="12.5" font-weight="400" text-anchor="middle" textLength="108.7" lengthAdjust="spacingAndGlyphs">web or iPhone app</text>
+<rect x="16" y="186" width="170" height="64" rx="8" class="box"/>
+<text x="101" y="214" class="tx" font-size="14" font-weight="600" text-anchor="middle" textLength="89.3" lengthAdjust="spacingAndGlyphs">Your browser</text>
+<text x="101" y="233" class="qt" font-size="12.5" font-weight="400" text-anchor="middle" textLength="127.6" lengthAdjust="spacingAndGlyphs">sign in once, link Wolt</text>
+<rect x="226" y="64" width="150" height="198" rx="8" class="box"/>
+<text x="301" y="151" class="tx" font-size="14" font-weight="600" text-anchor="middle" textLength="122.2" lengthAdjust="spacingAndGlyphs">Cloudflare Access</text>
+<text x="301" y="170" class="qt" font-size="12.5" font-weight="400" text-anchor="middle" textLength="85.3" lengthAdjust="spacingAndGlyphs">lets in only the</text>
+<text x="301" y="186" class="qt" font-size="12.5" font-weight="400" text-anchor="middle" textLength="97.8" lengthAdjust="spacingAndGlyphs">people you allow</text>
+<rect x="416" y="44" width="200" height="218" rx="10" class="own"/>
+<text x="516" y="64" class="tx mono" font-size="14" font-weight="600" text-anchor="middle" textLength="67.4" lengthAdjust="spacingAndGlyphs">wolt-mcp</text>
+<rect x="430" y="76" width="172" height="64" rx="8" class="box"/>
+<text x="516" y="104" class="tx mono" font-size="14" font-weight="600" text-anchor="middle" textLength="33.7" lengthAdjust="spacingAndGlyphs">/mcp</text>
+<text x="516" y="123" class="qt" font-size="12.5" font-weight="400" text-anchor="middle" textLength="108.9" lengthAdjust="spacingAndGlyphs">the shopping tools</text>
+<rect x="430" y="186" width="172" height="64" rx="8" class="box"/>
+<text x="516" y="214" class="tx mono" font-size="14" font-weight="600" text-anchor="middle" textLength="8.4" lengthAdjust="spacingAndGlyphs">/</text>
+<text x="516" y="233" class="qt" font-size="12.5" font-weight="400" text-anchor="middle" textLength="104.3" lengthAdjust="spacingAndGlyphs">link Wolt, settings</text>
+<rect x="656" y="76" width="150" height="64" rx="8" class="box"/>
+<text x="731" y="104" class="tx" font-size="14" font-weight="600" text-anchor="middle" textLength="30.6" lengthAdjust="spacingAndGlyphs">Wolt</text>
+<text x="731" y="123" class="qt" font-size="12.5" font-weight="400" text-anchor="middle" textLength="104.6" lengthAdjust="spacingAndGlyphs">unofficial web API</text>
+<rect x="656" y="186" width="150" height="64" rx="8" class="box"/>
+<text x="731" y="206" class="tx" font-size="14" font-weight="600" text-anchor="middle" textLength="59.5" lengthAdjust="spacingAndGlyphs">Wolt app</text>
+<text x="731" y="225" class="qt" font-size="12.5" font-weight="400" text-anchor="middle" textLength="77.5" lengthAdjust="spacingAndGlyphs">same basket,</text>
+<text x="731" y="241" class="qt" font-size="12.5" font-weight="400" text-anchor="middle" textLength="72.6" lengthAdjust="spacingAndGlyphs">ready to pay</text>
+<line x1="186" y1="108" x2="225" y2="108" class="ln"/>
+<path d="M220 103.5 L225.5 108 L220 112.5" class="ln"/>
+<line x1="376" y1="108" x2="429" y2="108" class="ln"/>
+<path d="M424 103.5 L429.5 108 L424 112.5" class="ln"/>
+<line x1="602" y1="108" x2="655" y2="108" class="ln"/>
+<path d="M650 103.5 L655.5 108 L650 112.5" class="ln"/>
+<line x1="186" y1="218" x2="225" y2="218" class="ln"/>
+<path d="M220 213.5 L225.5 218 L220 222.5" class="ln"/>
+<line x1="376" y1="218" x2="429" y2="218" class="ln"/>
+<path d="M424 213.5 L429.5 218 L424 222.5" class="ln"/>
+<line x1="731" y1="140" x2="731" y2="185" class="ln"/>
+<path d="M726.5 180 L731 185.5 L735.5 180" class="ln"/>
+<text x="411" y="294" class="qt" font-size="12.5" font-weight="400" text-anchor="middle" textLength="486.9" lengthAdjust="spacingAndGlyphs">Each person links their own Wolt account. No user list: Access decides who gets in.</text>
+<circle cx="0" cy="0" r="4.5" class="dot"/>
+</svg>
