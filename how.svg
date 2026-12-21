@@ -1,0 +1,141 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="830" height="920" viewBox="0 0 830 920" font-family='-apple-system, BlinkMacSystemFont, "Segoe UI", "Noto Sans", Helvetica, Arial, sans-serif' role="img" aria-label="How wolt-mcp works: Claude and the browser reach the server through Cloudflare Access; the server keeps each person's Wolt sign-in, guards orders, and calls Wolt's web API">
+<style>
+.bg{fill:#ffffff}.tx{fill:#1f2328}.q{fill:#59636e}.blue{fill:#0969da}
+.box{fill:#ffffff;stroke:#d1d9e0}.group{fill:#f6f8fa;stroke:#d1d9e0}.nbox{fill:#ddf4ff;stroke:#0969da}.tag{fill:#ddf4ff;stroke:#0969da}
+.ln{stroke:#6e7781;stroke-width:1.25;fill:none}.ah{stroke:#6e7781;fill:none}
+.pill{fill:#f6f8fa;stroke:#d1d9e0}.pillon{fill:#ddf4ff;stroke:#0969da}
+.dot{fill:#0969da;opacity:0}.glow{fill:none;stroke:#0969da;stroke-width:2.5;opacity:0}.glowbad{fill:none;stroke:#cf222e;stroke-width:2.5;opacity:0}
+.bad{fill:#cf222e;opacity:0}.cross{stroke:#cf222e;stroke-width:2.5;fill:none;opacity:0}.hot{stroke:#0969da;stroke-width:2.5;fill:none;opacity:0}.pillon{opacity:0}
+.mono{font-family:ui-monospace, SFMono-Regular, "SF Mono", Menlo, Consolas, monospace}
+@media (prefers-color-scheme: dark){
+.bg{fill:#0d1117}.tx{fill:#f0f6fc}.q{fill:#9198a1}.blue{fill:#4493f8}
+.box{fill:#0d1117;stroke:#3d444d}.group{fill:#151b23;stroke:#3d444d}.nbox{fill:#121d2f;stroke:#4493f8}.tag{fill:#121d2f;stroke:#4493f8}
+.ln{stroke:#7d8590}.ah{stroke:#7d8590}.pill{fill:#151b23;stroke:#3d444d}.pillon{fill:#121d2f;stroke:#4493f8}
+.dot{fill:#4493f8}.glow{stroke:#4493f8}.glowbad{stroke:#f85149}.cross{stroke:#f85149}.bad{fill:#f85149}.hot{stroke:#4493f8}}
+@keyframes g0{0%,25%{opacity:1}25.5%,100%{opacity:0}}.g0{animation:g0 20s linear infinite}
+@keyframes g1{0%,24.5%{opacity:0}25%,50%{opacity:1}50.5%,100%{opacity:0}}.g1{animation:g1 20s linear infinite}
+@keyframes g2{0%,49.5%{opacity:0}50%,75%{opacity:1}75.5%,100%{opacity:0}}.g2{animation:g2 20s linear infinite}
+@keyframes g3{0%,74.5%{opacity:0}75%,100%{opacity:1}}.g3{animation:g3 20s linear infinite}
+@keyframes g4{0%,4.5%{opacity:1}5%,100%{opacity:0}}.g4{animation:g4 20s linear infinite}
+@keyframes d5{0%,2.99%{opacity:0;transform:translate(0,0)}3%{opacity:1;transform:translate(0,0)}7%{opacity:1;transform:translate(0px,54px)}7.4%,100%{opacity:0;transform:translate(0px,54px)}}.d5{animation:d5 20s linear infinite}
+@keyframes g6{0%,6%{opacity:0}6.5%,10%{opacity:1}10.5%,100%{opacity:0}}.g6{animation:g6 20s linear infinite}
+@keyframes d7{0%,8.99%{opacity:0;transform:translate(0,0)}9%{opacity:1;transform:translate(0,0)}13%{opacity:1;transform:translate(0px,94px)}13.4%,100%{opacity:0;transform:translate(0px,94px)}}.d7{animation:d7 20s linear infinite}
+@keyframes g8{0%,12%{opacity:0}12.5%,17.5%{opacity:1}18%,100%{opacity:0}}.g8{animation:g8 20s linear infinite}
+@keyframes d9{0%,16.49%{opacity:0;transform:translate(0,0)}16.5%{opacity:1;transform:translate(0,0)}19.5%{opacity:1;transform:translate(-60px,0px)}19.9%,100%{opacity:0;transform:translate(-60px,0px)}}.d9{animation:d9 20s linear infinite}
+@keyframes g10{0%,18.5%{opacity:0}19%,24.5%{opacity:1}25%,100%{opacity:0}}.g10{animation:g10 20s linear infinite}
+@keyframes g11{0%,24.5%{opacity:0}25%,29%{opacity:1}29.5%,100%{opacity:0}}.g11{animation:g11 20s linear infinite}
+@keyframes d12{0%,27.49%{opacity:0;transform:translate(0,0)}27.5%{opacity:1;transform:translate(0,0)}30.5%{opacity:1;transform:translate(0px,54px)}30.9%,100%{opacity:0;transform:translate(0px,54px)}}.d12{animation:d12 20s linear infinite}
+@keyframes g13{0%,29.5%{opacity:0}30%,32.5%{opacity:1}33%,100%{opacity:0}}.g13{animation:g13 20s linear infinite}
+@keyframes d14{0%,31.49%{opacity:0;transform:translate(0,0)}31.5%{opacity:1;transform:translate(0,0)}34.5%{opacity:1;transform:translate(0px,94px)}34.9%,100%{opacity:0;transform:translate(0px,94px)}}.d14{animation:d14 20s linear infinite}
+@keyframes g15{0%,33.5%{opacity:0}34%,38%{opacity:1}38.5%,100%{opacity:0}}.g15{animation:g15 20s linear infinite}
+@keyframes d16{0%,36.49%{opacity:0;transform:translate(0,0)}36.5%{opacity:1;transform:translate(0,0)}42%{opacity:1;transform:translate(0px,310px)}42.4%,100%{opacity:0;transform:translate(0px,310px)}}.d16{animation:d16 20s linear infinite}
+@keyframes g17{0%,41%{opacity:0}41.5%,45.5%{opacity:1}46%,100%{opacity:0}}.g17{animation:g17 20s linear infinite}
+@keyframes d18{0%,44.49%{opacity:0;transform:translate(0,0)}44.5%{opacity:1;transform:translate(0,0)}47%{opacity:1;transform:translate(190px,0px)}47.4%,100%{opacity:0;transform:translate(190px,0px)}}.d18{animation:d18 20s linear infinite}
+@keyframes g19{0%,46%{opacity:0}46.5%,50%{opacity:1}50.5%,100%{opacity:0}}.g19{animation:g19 20s linear infinite}
+@keyframes g20{0%,49.5%{opacity:0}50%,53%{opacity:1}53.5%,100%{opacity:0}}.g20{animation:g20 20s linear infinite}
+@keyframes d21{0%,51.49%{opacity:0;transform:translate(0,0)}51.5%{opacity:1;transform:translate(0,0)}54.5%{opacity:1;transform:translate(0px,54px)}54.9%,100%{opacity:0;transform:translate(0px,54px)}}.d21{animation:d21 20s linear infinite}
+@keyframes g22{0%,53.5%{opacity:0}54%,59%{opacity:1}59.5%,100%{opacity:0}}.g22{animation:g22 20s linear infinite}
+@keyframes g23{0%,58.5%{opacity:0}59%,63%{opacity:1}63.5%,100%{opacity:0}}.g23{animation:g23 20s linear infinite}
+@keyframes d24{0%,61.49%{opacity:0;transform:translate(0,0)}61.5%{opacity:1;transform:translate(0,0)}63.5%{opacity:1;transform:translate(0px,54px)}63.9%,100%{opacity:0;transform:translate(0px,54px)}}.d24{animation:d24 20s linear infinite}
+@keyframes d25{0%,63.49%{opacity:0;transform:translate(0,0)}63.5%{opacity:1;transform:translate(0,0)}65.5%{opacity:1;transform:translate(0px,94px)}65.9%,100%{opacity:0;transform:translate(0px,94px)}}.d25{animation:d25 20s linear infinite}
+@keyframes d26{0%,65.49%{opacity:0;transform:translate(0,0)}65.5%{opacity:1;transform:translate(0,0)}70%{opacity:1;transform:translate(0px,310px)}70.4%,100%{opacity:0;transform:translate(0px,310px)}}.d26{animation:d26 20s linear infinite}
+@keyframes g27{0%,69%{opacity:0}69.5%,75%{opacity:1}75.5%,100%{opacity:0}}.g27{animation:g27 20s linear infinite}
+@keyframes d28{0%,74.99%{opacity:0;transform:translate(0,0)}75%{opacity:1;transform:translate(0,0)}79%{opacity:1;transform:translate(0px,284px)}79.4%,100%{opacity:0;transform:translate(0px,284px)}}.d28{animation:d28 20s linear infinite}
+@keyframes g29{0%,78.5%{opacity:0}79%,85%{opacity:1}85.5%,100%{opacity:0}}.g29{animation:g29 20s linear infinite}
+@keyframes g30{0%,78.5%{opacity:0}79%,85%{opacity:1}85.5%,100%{opacity:0}}.g30{animation:g30 20s linear infinite}
+@keyframes g31{0%,79%{opacity:0}79.5%,85%{opacity:1}85.5%,100%{opacity:0}}.g31{animation:g31 20s linear infinite}
+@keyframes g32{0%,84.5%{opacity:0}85%,91.5%{opacity:1}92%,100%{opacity:0}}.g32{animation:g32 20s linear infinite}
+@keyframes g33{0%,85.5%{opacity:0}86%,91.5%{opacity:1}92%,100%{opacity:0}}.g33{animation:g33 20s linear infinite}
+@keyframes g34{0%,91%{opacity:0}91.5%,98%{opacity:1}98.5%,100%{opacity:0}}.g34{animation:g34 20s linear infinite}
+@keyframes g35{0%,92%{opacity:0}92.5%,98%{opacity:1}98.5%,100%{opacity:0}}.g35{animation:g35 20s linear infinite}
+@keyframes g36{0%,96%{opacity:0}96.5%,100%{opacity:1}}.g36{animation:g36 20s linear infinite}
+@media (prefers-reduced-motion: reduce){*{animation:none!important}}</style>
+<defs><marker id="ah" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="8" markerHeight="8" orient="auto-start-reverse"><path d="M1 1L9 5L1 9" class="ah" stroke-width="1.5"/></marker></defs>
+<rect width="830" height="920" class="bg"/>
+<rect x="77.4931640625" y="52" width="117.66829427083333" height="22" rx="11" class="pill"/>
+<rect x="77.4931640625" y="52" width="117.66829427083333" height="22" rx="11" class="g0 pillon"/>
+<rect x="203.16145833333331" y="52" width="120.65169270833333" height="22" rx="11" class="pill"/>
+<rect x="203.16145833333331" y="52" width="120.65169270833333" height="22" rx="11" class="g1 pillon"/>
+<rect x="331.81315104166663" y="52" width="93.58716159396701" height="22" rx="11" class="pill"/>
+<rect x="331.81315104166663" y="52" width="93.58716159396701" height="22" rx="11" class="g2 pillon"/>
+<rect x="433.40031263563367" y="52" width="169.85072496202255" height="22" rx="11" class="pill"/>
+<rect x="433.40031263563367" y="52" width="169.85072496202255" height="22" rx="11" class="g3 pillon"/>
+<rect x="20" y="352" width="790" height="412" rx="10" class="group"/>
+<path d="M123 190V244" class="ln" marker-end="url(#ah)"/>
+<path d="M707 190V244" class="ln" marker-end="url(#ah)"/>
+<path d="M123 298V392" class="ln" marker-end="url(#ah)"/>
+<path d="M707 298V392" class="ln" marker-end="url(#ah)"/>
+<path d="M270 455H330" class="ln" marker-end="url(#ah)"/>
+<path d="M560 455H500" class="ln" marker-end="url(#ah)"/>
+<path d="M186 518V572" class="ln" marker-end="url(#ah)"/>
+<path d="M54 518V828" class="ln" marker-end="url(#ah)"/>
+<path d="M320 864H510" class="ln" marker-end="url(#ah)"/>
+<path d="M376 635H414V628H452" class="ln" marker-end="url(#ah)"/><path d="M414 635V694H452" class="ln" marker-end="url(#ah)"/>
+<text x="20" y="36" class="tx" font-size="20" font-weight="600" textLength="194.1" lengthAdjust="spacingAndGlyphs">How wolt-mcp works</text>
+<text x="20" y="66" class="q" font-size="13" textLength="47.5" lengthAdjust="spacingAndGlyphs">Playing:</text>
+<text x="85.4931640625" y="67" class="tx" font-size="13" font-weight="500" textLength="91.5" lengthAdjust="spacingAndGlyphs">1  Linking once</text>
+<text x="211.16145833333331" y="67" class="tx" font-size="13" font-weight="500" textLength="94.2" lengthAdjust="spacingAndGlyphs">2  A usual shop</text>
+<text x="339.81315104166663" y="67" class="tx" font-size="13" font-weight="500" textLength="69.8" lengthAdjust="spacingAndGlyphs">3  Ordering</text>
+<text x="441.40031263563367" y="67" class="tx" font-size="13" font-weight="500" textLength="138.5" lengthAdjust="spacingAndGlyphs">4  When it goes wrong</text>
+<rect x="20" y="100" width="280" height="90" rx="8" class="box"/><text x="32" y="126" class="tx" font-size="14" font-weight="600" textLength="171.9" lengthAdjust="spacingAndGlyphs">Claude app on the iPhone</text><text x="32" y="148" class="q" font-size="13" textLength="209.4" lengthAdjust="spacingAndGlyphs">calls the tools at /mcp as a custom</text><text x="32" y="166" class="q" font-size="13" textLength="193.6" lengthAdjust="spacingAndGlyphs">connector; claude.ai on the web</text><text x="32" y="184" class="q" font-size="13" textLength="122.0" lengthAdjust="spacingAndGlyphs">works the same way</text>
+<rect x="530" y="100" width="280" height="90" rx="8" class="box"/><text x="542" y="126" class="tx" font-size="14" font-weight="600" textLength="145.7" lengthAdjust="spacingAndGlyphs">The person’s browser</text><text x="542" y="148" class="q" font-size="13" textLength="221.0" lengthAdjust="spacingAndGlyphs">reaches the site at / through Access,</text><text x="542" y="166" class="q" font-size="13" textLength="100.7" lengthAdjust="spacingAndGlyphs">to link Wolt once</text>
+<rect x="20" y="244" width="790" height="54" rx="8" class="box"/><text x="32" y="270" class="tx" font-size="14" font-weight="600" textLength="122.2" lengthAdjust="spacingAndGlyphs">Cloudflare Access</text><text x="32" y="292" class="q" font-size="13" textLength="386.6" lengthAdjust="spacingAndGlyphs">lets in only the people its policy names; no user list in the server</text>
+<rect x="36" y="392" width="234" height="126" rx="8" class="nbox"/><text x="48" y="418" class="tx" font-size="14" font-weight="600" textLength="70.7" lengthAdjust="spacingAndGlyphs">/mcp tools</text><text x="48" y="440" class="q" font-size="13" textLength="152.7" lengthAdjust="spacingAndGlyphs">find stores, search items,</text><text x="48" y="458" class="q" font-size="13" textLength="155.5" lengthAdjust="spacingAndGlyphs">pictures, change baskets,</text><text x="48" y="476" class="q" font-size="13" textLength="162.3" lengthAdjust="spacingAndGlyphs">exact bill, history, tracking;</text><text x="48" y="494" class="q" font-size="13" textLength="184.3" lengthAdjust="spacingAndGlyphs">ordering only when the person</text><text x="48" y="512" class="q" font-size="13" textLength="70.0" lengthAdjust="spacingAndGlyphs">turned it on</text>
+<rect x="330" y="392" width="170" height="126" rx="8" class="nbox"/><text x="342" y="418" class="tx" font-size="14" font-weight="600" textLength="94.4" lengthAdjust="spacingAndGlyphs">Account store</text><text x="342" y="440" class="q" font-size="13" textLength="115.2" lengthAdjust="spacingAndGlyphs">each person’s Wolt</text><text x="342" y="458" class="q" font-size="13" textLength="117.9" lengthAdjust="spacingAndGlyphs">sign-in, sealed with</text><text x="342" y="476" class="q" font-size="13" textLength="115.4" lengthAdjust="spacingAndGlyphs">the server key; one</text><text x="342" y="494" class="q" font-size="13" textLength="87.4" lengthAdjust="spacingAndGlyphs">file per person</text>
+<rect x="560" y="392" width="234" height="126" rx="8" class="nbox"/><text x="572" y="418" class="tx" font-size="14" font-weight="600" textLength="51.1" lengthAdjust="spacingAndGlyphs">Site at /</text><text x="572" y="440" class="q" font-size="13" textLength="165.1" lengthAdjust="spacingAndGlyphs">each person links their own</text><text x="572" y="458" class="q" font-size="13" textLength="170.5" lengthAdjust="spacingAndGlyphs">Wolt account, picks address</text><text x="572" y="476" class="q" font-size="13" textLength="164.9" lengthAdjust="spacingAndGlyphs">and card, turns ordering on</text><text x="572" y="494" class="q" font-size="13" textLength="91.0" lengthAdjust="spacingAndGlyphs">and sets a limit</text>
+<rect x="76" y="572" width="300" height="126" rx="8" class="nbox"/><text x="88" y="598" class="tx" font-size="14" font-weight="600" textLength="81.8" lengthAdjust="spacingAndGlyphs">Order guard</text><text x="88" y="620" class="q" font-size="13" textLength="239.5" lengthAdjust="spacingAndGlyphs">a one-time code for the exact store and</text><text x="88" y="638" class="q" font-size="13" textLength="229.0" lengthAdjust="spacingAndGlyphs">total; one order at a time per store; an</text><text x="88" y="656" class="q" font-size="13" textLength="225.2" lengthAdjust="spacingAndGlyphs">unclear outcome holds the store until</text><text x="88" y="674" class="q" font-size="13" textLength="214.6" lengthAdjust="spacingAndGlyphs">Wolt names the order or the person</text><text x="88" y="692" class="q" font-size="13" textLength="52.0" lengthAdjust="spacingAndGlyphs">settles it</text>
+<text x="400" y="584" class="q" font-size="12" textLength="333.5" lengthAdjust="spacingAndGlyphs">If Wolt’s answer to place_order is lost, the store is held and</text><text x="400" y="600" class="q" font-size="12" textLength="164.9" lengthAdjust="spacingAndGlyphs">prepare_order refuses. Then:</text>
+<text x="456" y="652" class="tx" font-size="13" textLength="293.0" lengthAdjust="spacingAndGlyphs">Wolt names the order: order_history finds it, and</text><text x="456" y="670" class="tx" font-size="13" textLength="106.7" lengthAdjust="spacingAndGlyphs">the store reopens</text>
+<text x="456" y="718" class="tx" font-size="13" textLength="270.2" lengthAdjust="spacingAndGlyphs">the person checks the Wolt app and says so:</text><text x="456" y="736" class="tx" font-size="13" textLength="193.2" lengthAdjust="spacingAndGlyphs">resolve_order reopens the store</text>
+<text x="458" y="632" class="q" font-size="12" font-weight="600" textLength="39.6" lengthAdjust="spacingAndGlyphs">placed</text>
+<text x="458" y="698" class="q" font-size="12" font-weight="600" textLength="62.2" lengthAdjust="spacingAndGlyphs">not placed</text>
+<text x="330" y="376" class="tx mono" font-size="13" font-weight="600" textLength="62.6" lengthAdjust="spacingAndGlyphs">wolt-mcp</text><text x="400.61328125" y="376" class="q" font-size="12" textLength="143.5" lengthAdjust="spacingAndGlyphs">one server, one container</text>
+<rect x="20" y="828" width="300" height="72" rx="8" class="box"/><text x="32" y="854" class="tx" font-size="14" font-weight="600" textLength="100.2" lengthAdjust="spacingAndGlyphs">Wolt’s web API</text><text x="32" y="876" class="q" font-size="13" textLength="187.6" lengthAdjust="spacingAndGlyphs">the same calls wolt.com makes</text>
+<rect x="510" y="828" width="300" height="72" rx="8" class="box"/><text x="522" y="854" class="tx" font-size="14" font-weight="600" textLength="88.7" lengthAdjust="spacingAndGlyphs">The Wolt app</text><text x="522" y="876" class="q" font-size="13" textLength="239.0" lengthAdjust="spacingAndGlyphs">shows the same basket; the person can</text><text x="522" y="894" class="q" font-size="13" textLength="104.7" lengthAdjust="spacingAndGlyphs">pay there instead</text>
+<text x="131" y="212" class="q" font-size="12" textLength="50.5" lengthAdjust="spacingAndGlyphs">tool calls</text>
+<text x="715" y="212" class="q" font-size="12" textLength="61.1" lengthAdjust="spacingAndGlyphs">web pages</text>
+<text x="131" y="320" class="q" font-size="12" textLength="139.1" lengthAdjust="spacingAndGlyphs">allowed person, by email</text>
+<text x="699" y="320" class="q" font-size="12" text-anchor="end" textLength="139.1" lengthAdjust="spacingAndGlyphs">allowed person, by email</text>
+<text x="300" y="447" class="q" font-size="12" text-anchor="middle" textLength="31.5" lengthAdjust="spacingAndGlyphs">reads</text>
+<text x="530" y="447" class="q" font-size="12" text-anchor="middle" textLength="32.1" lengthAdjust="spacingAndGlyphs">saves</text>
+<text x="194" y="540" class="q" font-size="12" textLength="156.7" lengthAdjust="spacingAndGlyphs">prepare_order, place_order,</text><text x="194" y="556" class="q" font-size="12" textLength="77.5" lengthAdjust="spacingAndGlyphs">resolve_order</text>
+<text x="62" y="788" class="q" font-size="12" textLength="240.2" lengthAdjust="spacingAndGlyphs">search, basket, bill, order, history, tracking</text>
+<text x="415" y="856" class="q" font-size="12" text-anchor="middle" textLength="79.1" lengthAdjust="spacingAndGlyphs">same account</text>
+<rect x="530" y="100" width="280" height="90" rx="8" class="g4 glow"/>
+<circle cx="707" cy="190" r="4.5" class="dot d5"/>
+<rect x="20" y="244" width="790" height="54" rx="8" class="g6 glow"/>
+<circle cx="707" cy="298" r="4.5" class="dot d7"/>
+<rect x="560" y="392" width="234" height="126" rx="8" class="g8 glow"/>
+<circle cx="560" cy="455" r="4.5" class="dot d9"/>
+<rect x="330" y="392" width="170" height="126" rx="8" class="g10 glow"/>
+<rect x="20" y="100" width="280" height="90" rx="8" class="g11 glow"/>
+<circle cx="123" cy="190" r="4.5" class="dot d12"/>
+<rect x="20" y="244" width="790" height="54" rx="8" class="g13 glow"/>
+<circle cx="123" cy="298" r="4.5" class="dot d14"/>
+<rect x="36" y="392" width="234" height="126" rx="8" class="g15 glow"/>
+<circle cx="54" cy="518" r="4.5" class="dot d16"/>
+<rect x="20" y="828" width="300" height="72" rx="8" class="g17 glow"/>
+<circle cx="320" cy="864" r="4.5" class="dot d18"/>
+<rect x="510" y="828" width="300" height="72" rx="8" class="g19 glow"/>
+<rect x="36" y="392" width="234" height="126" rx="8" class="g20 glow"/>
+<circle cx="186" cy="518" r="4.5" class="dot d21"/>
+<rect x="76" y="572" width="300" height="126" rx="8" class="g22 glow"/>
+<rect x="20" y="100" width="280" height="90" rx="8" class="g23 glow"/>
+<circle cx="123" cy="190" r="4.5" class="dot d24"/>
+<circle cx="123" cy="298" r="4.5" class="dot d25"/>
+<circle cx="54" cy="518" r="4.5" class="dot d26"/>
+<rect x="20" y="828" width="300" height="72" rx="8" class="g27 glow"/>
+<circle cx="54" cy="518" r="4.5" class="dot d28"/>
+<path d="M48 796L60 808M60 796L48 808" class="g29 cross"/>
+<text x="68" y="807" class="g30 bad" font-size="12" font-weight="600" textLength="67.7" lengthAdjust="spacingAndGlyphs">answer lost</text>
+<rect x="76" y="572" width="300" height="126" rx="8" class="g31 glowbad"/>
+<path d="M376 635H414V628H452" class="g32 hot"/>
+<rect x="20" y="828" width="300" height="72" rx="8" class="g33 glow"/>
+<path d="M376 635H414V694H452" class="g34 hot"/>
+<rect x="510" y="828" width="300" height="72" rx="8" class="g35 glow"/>
+<rect x="76" y="572" width="300" height="126" rx="8" class="g36 glow"/>
+<rect x="219.76171875" y="383" width="38.23828125" height="18" rx="9" class="tag"/><text x="238.880859375" y="396" class="blue" font-size="12" font-weight="600" text-anchor="middle" textLength="24.2" lengthAdjust="spacingAndGlyphs">new</text>
+<rect x="449.76171875" y="383" width="38.23828125" height="18" rx="9" class="tag"/><text x="468.880859375" y="396" class="blue" font-size="12" font-weight="600" text-anchor="middle" textLength="24.2" lengthAdjust="spacingAndGlyphs">new</text>
+<rect x="743.76171875" y="383" width="38.23828125" height="18" rx="9" class="tag"/><text x="762.880859375" y="396" class="blue" font-size="12" font-weight="600" text-anchor="middle" textLength="24.2" lengthAdjust="spacingAndGlyphs">new</text>
+<rect x="325.76171875" y="563" width="38.23828125" height="18" rx="9" class="tag"/><text x="344.880859375" y="576" class="blue" font-size="12" font-weight="600" text-anchor="middle" textLength="24.2" lengthAdjust="spacingAndGlyphs">new</text>
+</svg>
