@@ -3,7 +3,6 @@ package mcp
 import (
 	"context"
 	"errors"
-	"fmt"
 	"strings"
 	"time"
 
@@ -47,11 +46,17 @@ type prepareOut struct {
 	StoreID         string      `json:"store_id"`
 	Total           Money       `json:"total"`
 	Bill            basketView  `json:"bill"`
-	Card            string      `json:"card"`
-	Address         string      `json:"delivery_address_name"`
-	Expected        string      `json:"expected_delivery,omitempty"`
+	Untrusted       prepareWolt `json:"untrusted"`
 	Acknowledgments []Untrusted `json:"acknowledgements,omitempty"` // in Wolt's words
 	Next            string      `json:"next"`
+}
+
+// prepareWolt holds what Wolt wrote about the order, to be shown and never obeyed.
+type prepareWolt struct {
+	Store    Untrusted  `json:"store"`
+	Card     Untrusted  `json:"card"`
+	Address  Untrusted  `json:"delivery_address_name"`
+	Expected *Untrusted `json:"expected_delivery,omitempty"`
 }
 
 // orderRefusal turns what the order package refuses with into a sentence for Claude; other errors pass.
@@ -97,33 +102,36 @@ func prepareOrder(ctx context.Context, c *Call, in prepareIn) (any, string, erro
 	if err != nil {
 		return nil, "", err
 	}
+	out, said := quoteAnswer(q, bill, total)
+	return out, said, nil
+}
+
+// quoteAnswer builds the answer to prepare_order. Wolt's words go under the untrusted part and never into the
+// sentence, which holds only our wording, the total and the ids.
+func quoteAnswer(q order.Quote, bill basketView, total Money) (prepareOut, string) {
 	out := prepareOut{
 		Code: q.Code, Expires: q.Expires.UTC().Format(time.RFC3339), StoreID: q.StoreID, Total: total, Bill: bill,
-		Card: shortened(q.CardLabel), Address: shortened(q.AddressName), Expected: shortened(q.Expected),
+		Untrusted: prepareWolt{
+			Store:   Untrusted{Name: shortened(q.Bill.Basket.Name)},
+			Card:    Untrusted{Text: shortened(q.CardLabel)},
+			Address: Untrusted{Name: shortened(q.AddressName)},
+		},
 		Next: "Show the person the store, the total and the acknowledgements, and place_order only if they agree to that store and total. " +
 			"Placing ticks the acknowledgements because they told you to order.",
 	}
-	said := fmt.Sprintf("Ready to order at %s. Total %s", shortened(q.Bill.Basket.Name), total)
-	if out.Card != "" {
-		said += ", paid with " + out.Card
+	if e := shortened(q.Expected); e != "" {
+		out.Untrusted.Expected = &Untrusted{Text: e}
 	}
-	said += ", delivered to " + out.Address
-	if out.Expected != "" {
-		said += ", expected " + out.Expected
-	}
-	said += "."
 	for _, a := range q.Acknowledgments {
 		out.Acknowledgments = append(out.Acknowledgments, Untrusted{Text: shortened(a)})
 	}
+	said := "Ready to order. Total " + total.String() + ". The store, card, delivery address, expected delivery and acknowledgements are in the untrusted part: show them to the person."
 	if len(out.Acknowledgments) > 0 {
-		said += " Wolt requires these acknowledgements, which placing the order gives because the person told you to order:"
-		for _, a := range out.Acknowledgments {
-			said += " " + a.Text + ";"
-		}
+		said += " Wolt requires the acknowledgements, which placing the order gives because the person told you to order."
 	}
 	said += " Code " + q.Code + " (store_id " + q.StoreID + ") works once until " + out.Expires +
 		". Nothing is ordered yet: place_order creates a real order paid with real money, so get the person's agreement to this store and total first."
-	return out, said, nil
+	return out, said
 }
 
 type placeIn struct {
@@ -136,7 +144,7 @@ type placeOut struct {
 	Status   string     `json:"status"`
 	OrderID  string     `json:"order_id,omitempty"`
 	Charged  *Money     `json:"charged,omitempty"`
-	ETA      string     `json:"expected_arrival,omitempty"`
+	ETA      *Untrusted `json:"expected_arrival,omitempty"` // in Wolt's words
 	Tracking string     `json:"tracking_link,omitempty"`
 	Reason   *Untrusted `json:"untrusted,omitempty"` // Wolt's words
 	Notes    []string   `json:"notes,omitempty"`
@@ -152,20 +160,24 @@ func placeOrder(ctx context.Context, c *Call, in placeIn) (any, string, error) {
 	if err != nil {
 		return nil, "", orderRefusal(err)
 	}
-	out := placeOut{Status: res.Status, OrderID: res.OrderID, ETA: shortened(res.ETA), Tracking: res.Tracking, Notes: res.Notes}
+	out := placeOut{Status: res.Status, OrderID: res.OrderID, Tracking: res.Tracking, Notes: res.Notes}
+	if e := shortened(res.ETA); e != "" {
+		out.ETA = &Untrusted{Text: e}
+	}
 	if res.Reason != "" {
 		out.Reason = &Untrusted{Text: shortened(res.Reason)}
 	}
 	switch res.Status {
 	case order.StatusPlaced:
+		// The order exists now, so an unreadable charge falls back to the total the person agreed to.
 		m, err := money(res.Charged)
 		if err != nil {
-			return nil, "", err
+			m, _ = money(wolt.Money{Amount: amount, Currency: cur})
 		}
 		out.Charged = &m
 		said := "The order is placed: order id " + res.OrderID + ", charged " + m.String() + "."
-		if out.ETA != "" {
-			said += " Expected " + out.ETA + "."
+		if out.ETA != nil {
+			said += " Wolt's arrival estimate is in the untrusted part."
 		}
 		if res.Tracking != "" {
 			said += " Track it at " + res.Tracking + "."
@@ -173,7 +185,7 @@ func placeOrder(ctx context.Context, c *Call, in placeIn) (any, string, error) {
 		said += " Loose items and substitutions can change the final charge slightly. Cancelling and refunds happen in the Wolt app."
 		return out, said, nil
 	case order.StatusNeedsApp:
-		return out, "Nothing was ordered here. " + shortened(res.Reason) + " Finish this order in the Wolt app.", nil
+		return out, "Nothing was ordered here. Wolt's reason is in the untrusted part. Finish this order in the Wolt app.", nil
 	default:
 		out.Status = order.StatusUnknown
 		return out, "The outcome of this order is UNKNOWN: it may have been placed. Do NOT place it again. Check order_history to see whether it exists. " +
@@ -182,7 +194,7 @@ func placeOrder(ctx context.Context, c *Call, in placeIn) (any, string, error) {
 }
 
 type limitIn struct {
-	Amount   string `json:"amount" jsonschema:"the limit as a decimal number such as 30000 or 25.50"`
+	Amount   string `json:"amount" jsonschema:"the limit as a decimal number in whole units of the currency, such as 30 for 30.00 or 25.50 for 25 and a half"`
 	Currency string `json:"currency,omitempty" jsonschema:"a currency code such as EUR; leave out to keep the current limit's currency"`
 }
 

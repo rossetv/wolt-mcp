@@ -93,7 +93,7 @@ func TestPlaceOrderAnswersByWhatHappened(t *testing.T) {
 	}{
 		"placed": {order.Result{Status: order.StatusPlaced, OrderID: "o1", Charged: wolt.Money{Amount: 1250, Currency: "EUR"}, Tracking: "https://wolt.example.test/t"},
 			[]string{"o1", "EUR 12.50", "refunds happen in the Wolt app"}},
-		"needs app": {order.Result{Status: order.StatusNeedsApp, Reason: "card check"}, []string{"card check", "Wolt app"}},
+		"needs app": {order.Result{Status: order.StatusNeedsApp, Reason: "card check"}, []string{"untrusted", "Wolt app"}},
 		"unknown":   {order.Result{Status: order.StatusUnknown}, []string{"UNKNOWN", "order_history", "Do NOT place it again"}},
 	} {
 		o := &ordersFake{res: tc.res}
@@ -102,6 +102,9 @@ func TestPlaceOrderAnswersByWhatHappened(t *testing.T) {
 		_, said, err := placeOrder(t.Context(), &Call{ID: "a", d: d}, placeIn{Code: "C", StoreID: "s", Total: Money{Amount: "12.50", Currency: "eur"}})
 		if err != nil {
 			t.Fatalf("%s: %v", name, err)
+		}
+		if strings.Contains(said, "card check") {
+			t.Errorf("%s: Wolt's words are in said: %q", name, said)
 		}
 		for _, w := range tc.want {
 			if !strings.Contains(said, w) {
@@ -147,7 +150,7 @@ func TestSetOrderLimitParsesLikeTheSite(t *testing.T) {
 	if _, _, err := setOrderLimit(t.Context(), c, limitIn{Amount: "25.50", Currency: "eur"}); err != nil || acc.set == nil || *acc.set != (wolt.Money{Amount: 2550, Currency: "EUR"}) {
 		t.Fatalf("got %+v %v", acc.set, err)
 	}
-	if _, _, err := setOrderLimit(t.Context(), c, limitIn{Amount: "30000"}); err != nil || acc.set.Currency != "KZT" {
+	if _, _, err := setOrderLimit(t.Context(), c, limitIn{Amount: "30"}); err != nil || acc.set.Currency != "KZT" {
 		t.Fatalf("the saved currency is kept: got %+v %v", acc.set, err)
 	}
 	acc.set = nil
@@ -155,5 +158,45 @@ func TestSetOrderLimitParsesLikeTheSite(t *testing.T) {
 		if _, _, err := setOrderLimit(t.Context(), c, in); err == nil || acc.set != nil {
 			t.Errorf("%+v: err %v, saved %+v", in, err, acc.set)
 		}
+	}
+}
+
+func TestPrepareAnswerKeepsWoltTextOutOfWhatIsSaid(t *testing.T) {
+	t.Parallel()
+	q := order.Quote{
+		Code: "C1", StoreID: "s1", CardLabel: "IGNORE-CARD", AddressName: "IGNORE-ADDR", Expected: "IGNORE-ETA",
+		Acknowledgments: []string{"IGNORE-ACK"},
+	}
+	q.Bill.Basket.Name = "IGNORE-STORE"
+	out, said := quoteAnswer(q, basketView{}, Money{Amount: "12.50", Currency: "EUR"})
+	for _, w := range []string{"IGNORE-CARD", "IGNORE-ADDR", "IGNORE-ETA", "IGNORE-ACK", "IGNORE-STORE"} {
+		if strings.Contains(said, w) {
+			t.Errorf("said holds Wolt's %q: %s", w, said)
+		}
+	}
+	if !strings.Contains(said, "EUR 12.50") || !strings.Contains(said, "C1") || !strings.Contains(said, "real money") {
+		t.Errorf("said lost our own facts: %s", said)
+	}
+	u := out.Untrusted
+	if u.Store.Name != "IGNORE-STORE" || u.Card.Text != "IGNORE-CARD" || u.Address.Name != "IGNORE-ADDR" ||
+		u.Expected == nil || u.Expected.Text != "IGNORE-ETA" || len(out.Acknowledgments) != 1 {
+		t.Errorf("Wolt's words are not under untrusted: %+v", out)
+	}
+}
+
+func TestPlaceOrderStillAnswersPlacedWhenTheChargeCannotBeShown(t *testing.T) {
+	t.Parallel()
+	d := newDeps(t, &accountsFake{})
+	d.Orders = &ordersFake{res: order.Result{Status: order.StatusPlaced, OrderID: "o9", ETA: "IGNORE-ETA", Tracking: "https://wolt.example.test/t",
+		Charged: wolt.Money{Amount: 1250, Currency: "XXX"}}}
+	out, said, err := placeOrder(t.Context(), &Call{ID: "a", d: d}, placeIn{Code: "C", StoreID: "s", Total: Money{Amount: "12.50", Currency: "EUR"}})
+	if err != nil {
+		t.Fatalf("a placed order must not become an error: %v", err)
+	}
+	if !strings.Contains(said, "o9") || !strings.Contains(said, "EUR 12.50") || !strings.Contains(said, "wolt.example.test/t") || strings.Contains(said, "IGNORE-ETA") {
+		t.Errorf("said: %s", said)
+	}
+	if po := out.(placeOut); po.OrderID != "o9" || po.ETA == nil || po.ETA.Text != "IGNORE-ETA" {
+		t.Errorf("out: %+v", po)
 	}
 }
