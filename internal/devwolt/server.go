@@ -39,8 +39,9 @@ type Options struct {
 // maxCalls is how many of the latest requests a Server remembers.
 const maxCalls = 1000
 
-// keepTokens is how many access tokens of one sign-in a Server still accepts. A refresh token
-// lasts until it is used, so one account's activity never ends another's.
+// keepTokens is how many access tokens of one sign-in a Server still accepts. A sign-in keeps
+// only its newest issued refresh token, so unused ones never pile up, and one account's
+// activity never ends another's.
 const keepTokens = 4
 
 // Call is one request the Server received.
@@ -53,6 +54,7 @@ type Server struct {
 	signIn    map[string]bool
 	access    map[string]bool
 	chains    map[string][]string // access tokens of a sign-in, oldest first
+	latest    map[string]string   // the newest refresh token issued for a sign-in
 	n         int
 	signedOut bool
 	delay     time.Duration
@@ -67,7 +69,7 @@ type Server struct {
 
 // New returns a Server with no baskets.
 func New(o Options) *Server {
-	s := &Server{refresh: map[string]string{}, signIn: map[string]bool{}, access: map[string]bool{}, chains: map[string][]string{},
+	s := &Server{refresh: map[string]string{}, signIn: map[string]bool{}, access: map[string]bool{}, chains: map[string][]string{}, latest: map[string]string{},
 		failures: map[string][]int{}, baskets: map[string]*basket{}}
 	if len(o.RefreshTokens) == 0 {
 		o.RefreshTokens = []string{DevRefreshToken}
@@ -287,7 +289,10 @@ func (s *Server) token(w http.ResponseWriter, r *http.Request) {
 	if chain != used { // the tokens a Server starts with stay valid; the ones it issues work once
 		delete(s.refresh, used)
 	}
-	s.access[acc], s.refresh[ref] = true, chain
+	if old, ok := s.latest[chain]; ok {
+		delete(s.refresh, old)
+	}
+	s.access[acc], s.refresh[ref], s.latest[chain] = true, chain, ref
 	s.chains[chain] = append(s.chains[chain], acc)
 	for len(s.chains[chain]) > keepTokens {
 		delete(s.access, s.chains[chain][0])
