@@ -581,17 +581,43 @@ func TestARefreshWaitsForAnotherProcessAndUsesWhatItStored(t *testing.T) {
 	}
 }
 
-func TestANewerPairFetchedWhileAnotherWasStoredIsKept(t *testing.T) {
+func TestAPairFetchedWhileAnotherWasStoredLeavesTheStoredOne(t *testing.T) {
 	e := newEnv(t).linked(t)
 	now := e.clk.Now()
 	theirs := &Session{Access: "theirs", Refresh: "theirs-r", ExpiresAt: now.Add(time.Hour), RefreshedAt: now}
 	_ = e.store.Update(e.id, func(r *Record) error { r.Session = theirs; return nil })
 	got, err := e.sess.persist(e.id, "used-long-ago", wolt.Tokens{Access: "ours", Refresh: "ours-r", ExpiresAt: now.Add(2 * time.Hour)})
-	if err != nil || got != "ours" || e.state(t).Session.Refresh != "ours-r" {
-		t.Fatalf("the later-lasting pair was thrown away: %q %v", got, err)
+	if err != nil || got != "theirs" || e.state(t).Session.Refresh != "theirs-r" {
+		t.Fatalf("a refresh overwrote a session stored meanwhile: %q %v", got, err)
 	}
-	got, err = e.sess.persist(e.id, "used-long-ago", wolt.Tokens{Access: "old", Refresh: "old-r", ExpiresAt: now})
-	if err != nil || got != "ours" || e.state(t).Session.Refresh != "ours-r" {
-		t.Fatalf("an older pair replaced a newer one: %q %v", got, err)
+}
+
+func TestALinkDuringARefreshIsNotOverwrittenByIt(t *testing.T) {
+	e := newEnv(t).linked(t)
+	e.clk.Advance(time.Hour)
+	linkDone := make(chan error, 1)
+	// The refresh is at Wolt; the person links meanwhile. The link must wait for the refresh, so it lands last.
+	relink := func() {
+		go func() {
+			linkDone <- e.sess.LinkWithSignInLink(context.Background(), e.id, "https://wolt.com/en/me/magic_login?token="+devwolt.DevSignInToken)
+		}()
+		select {
+		case err := <-linkDone:
+			linkDone <- err
+		case <-time.After(300 * time.Millisecond):
+		}
+		e.clk.Advance(time.Minute)
+	}
+	e.beforeToken.Store(&relink)
+	var refreshed string
+	err := e.sess.WithSession(context.Background(), e.id, func(_ context.Context, tok string) error { refreshed = tok; return nil })
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := <-linkDone; err != nil {
+		t.Fatal(err)
+	}
+	if r := e.state(t); r.State != Linked || r.Session == nil || r.Session.Access == refreshed {
+		t.Fatalf("the refresh overwrote the new link: %+v", r.Session)
 	}
 }

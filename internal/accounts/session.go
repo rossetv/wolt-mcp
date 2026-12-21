@@ -212,12 +212,12 @@ func (s *Sessions) refresh(ctx context.Context, id, stale string, force bool) (s
 }
 
 // persist stores the new tokens. When the stored refresh token is no longer the one that was used,
-// someone else stored a session meanwhile: the one that lasts longer is kept.
+// someone else stored a session meanwhile (a new link): theirs is kept.
 func (s *Sessions) persist(id, used string, t wolt.Tokens) (string, error) {
 	now := s.cfg.Now()
 	access := t.Access
 	err := s.store.Update(id, func(r *Record) error {
-		if r.Session != nil && r.Session.Refresh != used && r.State == Linked && !t.ExpiresAt.After(r.Session.ExpiresAt) {
+		if r.Session != nil && r.Session.Refresh != used && r.State == Linked {
 			access = r.Session.Access
 			return errNoChange
 		}
@@ -297,6 +297,12 @@ func (s *Sessions) link(ctx context.Context, id string, exchange func() (wolt.To
 		s.log(id).Warn("could not check the new wolt session; keeping it", "err", err)
 		unchecked = true
 	}
+	// A refresh that began with the old refresh token must not store its result over this link.
+	unlock, err := s.store.LockRefresh(id)
+	if err != nil {
+		return err
+	}
+	defer unlock()
 	now := s.cfg.Now()
 	err = s.store.Update(id, func(r *Record) error {
 		r.Session = &Session{Access: t.Access, Refresh: t.Refresh, ExpiresAt: t.ExpiresAt, RefreshedAt: now}
