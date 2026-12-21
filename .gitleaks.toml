@@ -17,3 +17,19 @@ regexes = [
   '''(?i)@users\.noreply\.github\.com$''',
   '''(?i)^git@github\.com$''',
 ]
+
+# Two test fixtures that look like secrets but are made up. Each is matched by
+# its file and its exact line, so nothing else in a test file is skipped.
+[[allowlists]]
+description = "fake credentials in the credential-stripping test URL"
+condition = "AND"
+regexTarget = "line"
+paths = ['''internal/images/images_test\.go$''']
+regexes = ['''https://user:[^@\s"]+@imageproxy\.wolt\.com/a\.jpg''']
+
+[[allowlists]]
+description = "base64 filler string in the vault test"
+condition = "AND"
+regexTarget = "line"
+paths = ['''internal/vault/vault_test\.go$''']
+regexes = ['''secret := "c3VwZXJzZWNyZXRzdXBlcnNlY3JldA=="''']
