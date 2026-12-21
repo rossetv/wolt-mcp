@@ -122,6 +122,9 @@ func TestPrepareRefuses(t *testing.T) {
 			if !ok || !strings.Contains(r.Error(), "Wolt app") {
 				t.Fatalf("want a refusal, got %v", err)
 			}
+			if strings.Contains(r.Error(), "Milk") {
+				t.Fatalf("a refusal carries a Wolt item name: %v", r)
+			}
 			if qs.Len() != 0 {
 				t.Fatal("a refused order kept a quote")
 			}
@@ -263,9 +266,13 @@ func TestUsedCodesAreBoundedToo(t *testing.T) {
 func TestFingerprintSeesWhatIsShown(t *testing.T) {
 	b := happy().bill
 	b.Basket = happy().baskets[0]
-	base := Fingerprint(b, "c1", "a1")
-	if base != Fingerprint(b, "c1", "a1") {
+	acks := []string{"Order must be received in person"}
+	base := Fingerprint(b, "c1", "a1", acks)
+	if base != Fingerprint(b, "c1", "a1", acks) {
 		t.Fatal("not stable")
+	}
+	if Fingerprint(b, "c1", "a1", append(acks, "Beer: Age-restricted item (18+)")) == base {
+		t.Error("a new acknowledgement is not seen")
 	}
 	changes := map[string]func(*shop.Bill) (string, string){
 		"card":    func(*shop.Bill) (string, string) { return "c2", "a1" },
@@ -282,7 +289,7 @@ func TestFingerprintSeesWhatIsShown(t *testing.T) {
 	for name, ch := range changes {
 		bb := b
 		card, addr := ch(&bb)
-		if Fingerprint(bb, card, addr) == base {
+		if Fingerprint(bb, card, addr, acks) == base {
 			t.Errorf("%s change not seen", name)
 		}
 	}

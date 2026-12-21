@@ -21,14 +21,16 @@ const (
 // Attempt is one try at placing an order. It lives in the account record so a
 // restart cannot forget a purchase that may have gone through.
 type Attempt struct {
-	Key        string       `json:"key"` // AttemptKey of the order code
-	Store      string       `json:"store"`
-	Total      wolt.Money   `json:"total"`
-	State      AttemptState `json:"state"`
-	StartedAt  time.Time    `json:"started_at"`
-	FinishedAt time.Time    `json:"finished_at,omitzero"`
-	OrderID    string       `json:"order_id,omitempty"`
-	Outcome    string       `json:"outcome,omitempty"`
+	Key   string     `json:"key"` // AttemptKey of the order code
+	Store string     `json:"store"`
+	Total wolt.Money `json:"total"`
+	// Fingerprint is that of the quote that was sent, to tell later whether a basket is the same order.
+	Fingerprint string       `json:"fingerprint,omitempty"`
+	State       AttemptState `json:"state"`
+	StartedAt   time.Time    `json:"started_at"`
+	FinishedAt  time.Time    `json:"finished_at,omitzero"`
+	OrderID     string       `json:"order_id,omitempty"`
+	Outcome     string       `json:"outcome,omitempty"`
 }
 
 // AttemptKey is the hex SHA-256 of an order code; the code itself is never stored.

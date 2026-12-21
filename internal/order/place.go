@@ -19,6 +19,8 @@ const (
 	DefaultSendTimeout = 60 * time.Second
 	// historySlack widens the window in which a lost order is looked for in the history.
 	historySlack = 2 * time.Minute
+	// attemptsKeptFor is how long finished attempts stay on the record.
+	attemptsKeptFor = 7 * 24 * time.Hour
 )
 
 // Placement statuses.
@@ -111,22 +113,12 @@ func (p *Placer) Place(ctx context.Context, account, code, storeID string, total
 		}
 		return Result{}, refusePlace("Check order_history.", "this code was used and what happened to it is not known")
 	}
-	found, err := p.reconcile(ctx, account, storeID)
+	found, earlier, err := p.reconcile(ctx, account, storeID)
 	if err != nil {
 		return Result{}, err
 	}
 	if found != nil {
-		// The earlier order exists and its basket is likely still there: a new request would order twice.
-		var res Result
-		q, err := qs.Settle(account, code, storeID, total, func(q Quote) any {
-			res = p.alreadyPlaced(q, found)
-			return res
-		})
-		if err != nil {
-			return Result{}, err
-		}
-		p.dropBasket(ctx, account, q, &res)
-		return res, nil
+		return p.settleFound(ctx, account, code, storeID, total, found, earlier)
 	}
 
 	fresh, err := p.Preparer.Preview(ctx, account, shop.Venue{ID: storeID})
@@ -142,9 +134,6 @@ func (p *Placer) Place(ctx context.Context, account, code, storeID string, total
 		return Result{}, err
 	}
 
-	if taken.Used { // not reached under the lock; a used code never sends
-		return Result{}, refusePlace("Check order_history.", "this code was used and what happened to it is not known")
-	}
 	res := p.send(ctx, account, code, fresh)
 	taken.Record(res)
 	return res, nil
@@ -156,8 +145,9 @@ func (p *Placer) send(ctx context.Context, account, code string, q Quote) Result
 	started := p.now()
 	key := accounts.AttemptKey(code)
 	err := p.Attempts.Update(account, func(r *accounts.Record) error {
+		accounts.PruneAttempts(r, started, attemptsKeptFor)
 		r.Attempts = append(r.Attempts, accounts.Attempt{
-			Key: key, Store: q.StoreID, Total: q.Total, State: accounts.AttemptSending, StartedAt: started})
+			Key: key, Store: q.StoreID, Total: q.Total, Fingerprint: q.Fingerprint, State: accounts.AttemptSending, StartedAt: started})
 		return nil
 	})
 	if err != nil {
@@ -279,35 +269,81 @@ func (p *Placer) finish(account, key string, state accounts.AttemptState, orderI
 	}
 }
 
-// reconcile looks for an earlier order whose outcome is unknown in the person's history. One that
-// is found is recorded as placed and returned. One that is not found keeps the store locked until LockFor has
-// passed since it started.
-func (p *Placer) reconcile(ctx context.Context, account, storeID string) (*wolt.Order, error) {
+// settleFound answers a place request when the history shows an earlier, unconfirmed order. It never
+// sends. When the basket is the one that order was made from, the answer is that order and the
+// basket is removed, whatever the state of the code. When it is another basket, the request is
+// refused and the basket left. The earlier attempt is recorded as placed only once that is done.
+func (p *Placer) settleFound(ctx context.Context, account, code, storeID string, total wolt.Money, found *wolt.Order, earlier accounts.Attempt) (Result, error) {
+	same := func(fingerprint string) bool { return earlier.Fingerprint != "" && fingerprint == earlier.Fingerprint }
+	other := refusePlace("Check order_history.",
+		"order %s was already placed at this store; this basket is a different order, so nothing was sent", found.ID)
+
+	var res Result
+	q, err := p.Preparer.Quotes.Settle(account, code, storeID, total, func(q Quote) any {
+		if !same(q.Fingerprint) {
+			return other.Error()
+		}
+		res = p.alreadyPlaced(q, found)
+		return res
+	})
+	switch {
+	case err == nil:
+		if !same(q.Fingerprint) {
+			p.finish(account, earlier.Key, accounts.AttemptPlaced, found.ID, "found in order history")
+			return Result{}, other
+		}
+		p.dropBasket(ctx, account, q, &res)
+	case errors.Is(err, ErrMismatch):
+		return Result{}, err
+	default:
+		// The code is no longer usable, so the basket as it stands is checked instead.
+		fresh, perr := p.Preparer.Preview(ctx, account, shop.Venue{ID: storeID})
+		switch {
+		case perr != nil:
+			res = p.alreadyPlaced(Quote{Total: earlier.Total}, found)
+			res.Notes = append(res.Notes, "The basket could not be checked, so it was left; clear it in the Wolt app if it is still there.")
+		case !same(fresh.Fingerprint):
+			p.finish(account, earlier.Key, accounts.AttemptPlaced, found.ID, "found in order history")
+			return Result{}, other
+		default:
+			res = p.alreadyPlaced(fresh, found)
+			p.dropBasket(ctx, account, fresh, &res)
+		}
+	}
+	p.finish(account, earlier.Key, accounts.AttemptPlaced, found.ID, "found in order history")
+	return res, nil
+}
+
+// reconcile looks in the person's history for the order of an earlier attempt at this store whose
+// outcome is unknown, however long ago it started. One that is found is returned with its attempt.
+// One that is not found refuses the new order until LockFor has passed since it started; after that
+// it is no longer waited for, but is still looked for each time.
+func (p *Placer) reconcile(ctx context.Context, account, storeID string) (*wolt.Order, accounts.Attempt, error) {
 	rec, err := p.Attempts.Get(account)
 	if err != nil {
-		return nil, refusePlace("Try again shortly.", "the person's earlier orders could not be read")
+		return nil, accounts.Attempt{}, refusePlace("Try again shortly.", "the person's earlier orders could not be read")
 	}
 	now := p.now()
 	for _, a := range rec.Attempts {
 		if a.Store != storeID || (a.State != accounts.AttemptUnknown && a.State != accounts.AttemptSending) {
 			continue
 		}
-		if now.Sub(a.StartedAt) >= p.lockFor() {
-			continue
-		}
 		var found *wolt.Order
 		lookErr := p.session(ctx, account, func(ctx context.Context, tok string) error {
 			var err error
 			found, err = p.Wolt.FindOrder(ctx, tok, wolt.OrderQuery{
-				StoreID: storeID, Since: a.StartedAt.Add(-historySlack), Until: now.Add(historySlack), TotalMinor: a.Total.Amount})
+				StoreID: storeID, Since: a.StartedAt.Add(-historySlack),
+				Until: a.StartedAt.Add(p.sendTimeout() + historySlack), TotalMinor: a.Total.Amount})
 			return err
 		})
-		if lookErr == nil && found != nil {
-			p.finish(account, a.Key, accounts.AttemptPlaced, found.ID, "found in order history")
-			return found, nil
+		// When Wolt named the order, only that order in the history counts.
+		if lookErr == nil && found != nil && (a.OrderID == "" || found.ID == a.OrderID) {
+			return found, a, nil
 		}
-		return nil, refusePlace("Check order_history; do not order again until it shows the earlier order or has had time to.",
-			"an earlier order's outcome is unknown")
+		if lookErr != nil || now.Sub(a.StartedAt) < p.lockFor() {
+			return nil, accounts.Attempt{}, refusePlace("Check order_history; do not order again until it shows the earlier order or has had time to.",
+				"an earlier order's outcome is unknown")
+		}
 	}
-	return nil, nil
+	return nil, accounts.Attempt{}, nil
 }

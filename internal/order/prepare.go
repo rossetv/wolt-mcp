@@ -105,7 +105,7 @@ func (p *Preparer) build(ctx context.Context, tok, account string, v shop.Venue,
 	}
 	for _, l := range b.Items {
 		if !l.Available {
-			return Quote{}, refuse("%q is not available", l.Name)
+			return Quote{}, refuse("item %s is not available", l.ID)
 		}
 	}
 
@@ -188,7 +188,7 @@ func (p *Preparer) build(ctx context.Context, tok, account string, v shop.Venue,
 		Card: card, CardLabel: card.Label(), Address: addr, AddressName: addr.Name,
 		Expected: expected, Acknowledgments: acks,
 		Items: lines, DeliveryPrice: deliveryPrice(co, info.DeliveryFee.Amount), PreEstimate: info.EstimateLabel,
-		Fingerprint: Fingerprint(bill, card.ID, addr.ID),
+		Fingerprint: Fingerprint(bill, card.ID, addr.ID, acks),
 	}, nil
 }
 
@@ -211,7 +211,7 @@ func (p *Preparer) purchaseItems(ctx context.Context, tok string, b wolt.Basket)
 	for _, l := range b.Items {
 		it, ok := byID[l.ID]
 		if !ok {
-			return nil, refuse("Wolt no longer lists %q", l.Name)
+			return nil, refuse("Wolt no longer lists item %s", l.ID)
 		}
 		pi := wolt.PurchaseItem{
 			ID: l.ID, Count: l.Count, Name: []wolt.LocalName{{Value: l.Name, Lang: "en"}},
@@ -226,12 +226,12 @@ func (p *Preparer) purchaseItems(ctx context.Context, tok string, b wolt.Basket)
 		}
 		if len(it.Restrictions) > 0 {
 			if err := json.Unmarshal(it.Restrictions, &pi.Restrictions); err != nil {
-				return nil, refuse("Wolt's restrictions for %q could not be read", l.Name)
+				return nil, refuse("Wolt's restrictions for item %s could not be read", l.ID)
 			}
 		}
 		if len(l.Options) > 0 {
 			if err := json.Unmarshal(l.Options, &pi.Options); err != nil {
-				return nil, refuse("the options of %q could not be read", l.Name)
+				return nil, refuse("the options of item %s could not be read", l.ID)
 			}
 		}
 		out = append(out, pi)

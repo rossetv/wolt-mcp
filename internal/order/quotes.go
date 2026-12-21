@@ -60,8 +60,8 @@ type Quote struct {
 }
 
 // Fingerprint summarises what a person is agreeing to: the lines, every fee and total, the card
-// and the address. Two equal fingerprints mean the order is as it was shown.
-func Fingerprint(b shop.Bill, cardID, addressID string) string {
+// and the address, and the notices and restrictions that are ticked on the person's behalf. Two equal fingerprints mean the order is as it was shown.
+func Fingerprint(b shop.Bill, cardID, addressID string, acks []string) string {
 	h := sha256.New()
 	enc := json.NewEncoder(h)
 	_ = enc.Encode(struct {
@@ -70,8 +70,9 @@ func Fingerprint(b shop.Bill, cardID, addressID string) string {
 		Rows            []wolt.Row
 		Total, Payable  wolt.Money
 		Card, Address   string
+		Acks            []string
 	}{b.Basket.VenueID, b.Basket.Currency, b.Basket.Items, b.Checkout.Rows, b.Checkout.Total,
-		b.Checkout.Payable, cardID, addressID})
+		b.Checkout.Payable, cardID, addressID, acks})
 	return hex.EncodeToString(h.Sum(nil))
 }
 
