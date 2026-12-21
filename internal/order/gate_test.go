@@ -374,7 +374,7 @@ func (s *sim) step(ctx context.Context, op string, st *shopSim, codes *[]Quote, 
 		s.refill(st, arg == "same")
 	case "resolve":
 		ordered := arg == "ordered"
-		_, err := s.p.Resolve(ctx, simAccount, st.id, ordered, "")
+		_, err := s.p.Resolve(ctx, simAccount, st.id, ordered, "an email from Wolt")
 		s.mu.Lock()
 		defer s.mu.Unlock()
 		if err != nil {

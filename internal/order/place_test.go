@@ -9,6 +9,7 @@ import (
 	"os"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -77,6 +78,8 @@ type world struct {
 	lose bool
 	// deleteFails makes every basket removal fail.
 	deleteFails bool
+	// lookupFails makes every look-up of an order's details fail.
+	lookupFails bool
 }
 
 func (w *world) Purchase(ctx context.Context, tok string, r wolt.PurchaseRequest) wolt.Outcome {
@@ -93,6 +96,9 @@ func (w *world) Purchase(ctx context.Context, tok string, r wolt.PurchaseRequest
 	return out
 }
 func (w *world) OrderByID(ctx context.Context, tok, id string) (*wolt.Tracking, error) {
+	if w.lookupFails {
+		return nil, &wolt.TransientError{Reason: "status 503"}
+	}
 	return w.c.OrderByID(ctx, tok, id)
 }
 func (w *world) OrderHistory(ctx context.Context, tok string, limit int) ([]wolt.Order, error) {
@@ -204,8 +210,11 @@ func TestUsingTheCodeAgainReturnsTheFirstResultAndSendsNothing(t *testing.T) {
 		t.Fatal(err)
 	}
 	again, err := w.place(q)
-	if err != nil || again.OrderID != first.OrderID || again.Status != StatusPlaced {
+	if err != nil || again.OrderID != first.OrderID || again.Status != StatusPlaced || !again.Reused || first.Reused {
 		t.Fatalf("again = %+v, %v", again, err)
+	}
+	if _, err := w.p.Place(context.Background(), "acct", q.Code, cornerID, q.Total); !errors.Is(err, ErrMismatch) {
+		t.Fatalf("a used code asked for at another store: %v", err)
 	}
 	if n := len(w.fake.Purchases()); n != 1 {
 		t.Fatalf("%d purchases", n)
@@ -268,6 +277,9 @@ func TestACardConfirmationIsLeftToTheAppAndNotRetried(t *testing.T) {
 		res, err := w.place(q)
 		if err != nil || res.Status != status || res.Reason == "" {
 			t.Fatalf("mode %d: %+v, %v", mode, res, err)
+		}
+		if mode == devwolt.PurchaseCardConfirmation && !strings.Contains(strings.Join(res.Notes, " "), "check the Wolt app") {
+			t.Fatalf("an unknown order does not send the person to the Wolt app: %v", res.Notes)
 		}
 		if again, _ := w.place(q); again.Status != status {
 			t.Fatalf("mode %d: again = %+v", mode, again)
@@ -742,4 +754,146 @@ func TestABasketThatCannotBeRemovedBlocksTheStoreUntilItIsGone(t *testing.T) {
 	if a := w.acc.attempts(); a[0].BasketPending {
 		t.Fatalf("attempts = %+v", a)
 	}
+}
+
+// aroundSend and pausedWolt run a hook inside a Placer's calls, once: before the first write of an
+// attempt, and before the first read of the baskets.
+type aroundSend struct {
+	AttemptStore
+	onUpdate func()
+	fired    atomic.Bool
+}
+
+func (a *aroundSend) Update(id string, fn func(*accounts.Record) error) error {
+	if a.fired.CompareAndSwap(false, true) {
+		a.onUpdate()
+	}
+	return a.AttemptStore.Update(id, fn)
+}
+
+type pausedWolt struct {
+	Wolt
+	onBaskets func()
+	fired     atomic.Bool
+}
+
+func (p *pausedWolt) Baskets(ctx context.Context, tok string) ([]wolt.Basket, error) {
+	if p.fired.CompareAndSwap(false, true) {
+		p.onBaskets()
+	}
+	return p.Wolt.Baskets(ctx, tok)
+}
+
+func TestACodeTakenByAnotherCallAtAnotherStoreSendsNothingFromThatStore(t *testing.T) {
+	w := newWorld(t)
+	q := w.milkOrder(t)
+	w.fill(t, cornerID, shop.Line{ItemID: beer, Quantity: 6})
+
+	// A call for the other store has checked the code is unused and is pricing its basket when the call
+	// for the right store takes the code, and then finishes before that call has recorded its attempt.
+	paused, release, done := make(chan struct{}), make(chan struct{}), make(chan error, 1)
+	w.p.Preparer.Wolt = &pausedWolt{Wolt: w.p.Preparer.Wolt, onBaskets: func() { close(paused); <-release }}
+	w.p.Attempts = &aroundSend{AttemptStore: w.acc, onUpdate: func() {
+		close(release)
+		if err := <-done; err == nil {
+			t.Error("the call for another store was not refused")
+		}
+	}}
+	go func() {
+		_, err := w.p.Place(context.Background(), "acct", q.Code, cornerID, q.Total)
+		done <- err
+	}()
+	<-paused
+	res, err := w.place(q)
+	if err != nil || res.Status != StatusPlaced {
+		t.Fatalf("result = %+v, %v", res, err)
+	}
+	got := w.fake.Purchases()
+	if len(got) != 1 || !bytes.Contains(got[0], []byte(northside)) || bytes.Contains(got[0], []byte(cornerID)) {
+		t.Fatalf("purchases = %q", got)
+	}
+}
+
+func TestAChangedCodeUsedAgainSaysToPrepareAgainOnce(t *testing.T) {
+	w := newWorld(t)
+	q := w.milkOrder(t)
+	w.fill(t, northside, shop.Line{ItemID: rye, Quantity: 1})
+	for i := range 2 {
+		_, err := w.place(q)
+		if err == nil || strings.Count(strings.ToLower(err.Error()), "prepare the order again") != 1 {
+			t.Fatalf("call %d: %v", i, err)
+		}
+	}
+}
+
+func TestAnOrderPlacedEarlierAtTheStoreIsNotTakenForTheUnclearOne(t *testing.T) {
+	w := newWorld(t)
+	if _, err := w.place(w.milkOrder(t)); err != nil {
+		t.Fatal(err)
+	}
+	w.fake.SetPurchaseMode(devwolt.PurchaseCut)
+	if _, err := w.place(w.milkOrder(t)); err != nil {
+		t.Fatal(err)
+	}
+	w.now = noon.Add(notOrderedAfter)
+	if _, err := w.resolve(false); err != nil {
+		t.Fatalf("the earlier order, which has its own attempt, blocked it: %v", err)
+	}
+}
+
+func TestThePersonLookingInTheAppSkipsTheWaitButNotTheHistoryCheck(t *testing.T) {
+	w := newWorld(t)
+	w.fake.SetPurchaseMode(devwolt.PurchaseCut)
+	if _, err := w.place(w.milkOrder(t)); err != nil {
+		t.Fatal(err)
+	}
+	w.now = noon.Add(time.Minute)
+	ctx := WithPersonChecked(context.Background())
+	live := w.fake.AddOrder(northside, map[string]int{milk: 8}, devwolt.StatusReceived, noon.Add(30*time.Second))
+	_, err := w.p.Resolve(ctx, "acct", northside, false, "the person saw nothing in the Wolt app")
+	refusedAs(t, err, VerbResolve, live)
+}
+
+func TestThePersonLookingInTheAppOpensTheStoreWithinTheWait(t *testing.T) {
+	w := newWorld(t)
+	w.fake.SetPurchaseMode(devwolt.PurchaseCut)
+	if _, err := w.place(w.milkOrder(t)); err != nil {
+		t.Fatal(err)
+	}
+	w.now = noon.Add(time.Minute)
+	if _, err := w.p.Resolve(WithPersonChecked(context.Background()), "acct", northside, false, "the person saw nothing in the Wolt app"); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestNotOrderedNeedsEvidence(t *testing.T) {
+	w := newWorld(t)
+	w.fake.SetPurchaseMode(devwolt.PurchaseCut)
+	if _, err := w.place(w.milkOrder(t)); err != nil {
+		t.Fatal(err)
+	}
+	w.now = noon.Add(notOrderedAfter)
+	for _, ev := range []string{"", " \n\t "} {
+		_, err := w.p.Resolve(context.Background(), "acct", northside, false, ev)
+		refusedAs(t, err, VerbResolve, "evidence")
+	}
+	if a := w.acc.attempts(); a[len(a)-1].State != accounts.AttemptUnknown {
+		t.Fatalf("attempts = %+v", a)
+	}
+	if _, err := w.p.Resolve(context.Background(), "acct", northside, true, ""); err != nil {
+		t.Fatalf("ordered needs no evidence: %v", err)
+	}
+}
+
+func TestAFailedLookupOfAnOrderOffersTheSafeChoice(t *testing.T) {
+	w := newWorld(t)
+	w.fake.SetPurchaseMode(devwolt.PurchaseCut)
+	if _, err := w.place(w.milkOrder(t)); err != nil {
+		t.Fatal(err)
+	}
+	w.fake.AddOrder(northside, map[string]int{milk: 8}, devwolt.StatusReceived, noon.Add(time.Minute))
+	w.lookupFails = true
+	w.now = noon.Add(notOrderedAfter)
+	_, err := w.resolve(false)
+	refusedAs(t, err, VerbResolve, "could not be checked", "resolve_order with ordered", "safe choice")
 }

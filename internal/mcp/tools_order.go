@@ -18,7 +18,7 @@ func registerOrder(r *registry) {
 	writeTool(r, "prepare_order",
 		"STEP 1 OF 2 TO ORDER FOR REAL. Prices the person's basket at one store exactly as Wolt would charge it and gives the final bill "+
 			"(every line and fee, the total), the card (label only), the delivery address name, the expected delivery, the acknowledgements "+
-			"Wolt requires, and a short-lived single-use code. It orders nothing yet. "+
+			"Wolt requires, and a short-lived single-use code. It orders nothing yet. Give it the store field from find_stores. "+
 			"WARNING: the next step, place_order, creates a REAL order paid with REAL MONEY. Before calling place_order you MUST show the person "+
 			"the store and the total, mention the acknowledgements, and get their clear agreement to that store and total. "+
 			"If it refuses, tell the person why and that they finish the order in the Wolt app.",
@@ -38,8 +38,9 @@ func registerOrder(r *registry) {
 			"saw in the Wolt app, and say in evidence what it is. outcome is \"ordered\" or \"not_ordered\". If you are unsure, ask the person "+
 			"rather than guess not_ordered: not_ordered opens ordering at that store again, and a wrong one can lead to a second real order. "+
 			"An order missing from order_history is NOT proof that nothing was ordered: Wolt can take a while to list a new order. "+
-			"not_ordered is refused until 10 minutes after the order was started (the answer says when to try again) and when the history "+
-			"shows a later order at that store; ordered is accepted at any time and never sends anything.",
+			"not_ordered needs evidence, and is refused until 10 minutes after the order was started (the answer says when to try again) "+
+			"unless the person looked in the Wolt app themselves and you set person_checked_app to true; it is refused whenever the history "+
+			"shows a later order at that store. ordered is accepted at any time and never sends anything.",
 		true, resolveOrder)
 	writeTool(r, "set_order_limit",
 		"Set the most the person allows for one order. This changes how much Claude can spend: only use it when the person says the amount "+
@@ -48,7 +49,7 @@ func registerOrder(r *registry) {
 }
 
 type prepareIn struct {
-	Store string `json:"store" jsonschema:"the store's slug, exactly as search_stores gave it"`
+	Store string `json:"store" jsonschema:"the store field of a store from find_stores, exactly as it gave it"`
 }
 
 type prepareOut struct {
@@ -178,6 +179,10 @@ func placeOrder(ctx context.Context, c *Call, in placeIn) (any, string, error) {
 	if res.Reason != "" {
 		out.Reason = &Untrusted{Text: shortened(res.Reason)}
 	}
+	reused := ""
+	if res.Reused {
+		reused = "This code was already used, so nothing new was sent: this is the answer from its first use. "
+	}
 	switch res.Status {
 	case order.StatusPlaced:
 		// The order exists now, so an unreadable charge falls back to the total the person agreed to.
@@ -186,7 +191,7 @@ func placeOrder(ctx context.Context, c *Call, in placeIn) (any, string, error) {
 			m, _ = money(wolt.Money{Amount: amount, Currency: cur})
 		}
 		out.Charged = &m
-		said := "The order is placed"
+		said := reused + "The order is placed"
 		if wolt.CheckID(res.OrderID) == nil {
 			said += ": order id " + res.OrderID
 		}
@@ -198,22 +203,28 @@ func placeOrder(ctx context.Context, c *Call, in placeIn) (any, string, error) {
 			said += " Track it at " + res.Tracking + "."
 		}
 		said += " Loose items and substitutions can change the final charge slightly. Cancelling and refunds happen in the Wolt app."
+		if res.BasketLeft {
+			said += " The basket could not be removed: it can be cleared in the Wolt app, and ordering at this store stays blocked until it is gone."
+		}
 		return out, said, nil
 	case order.StatusNeedsApp:
-		return out, "Nothing was ordered here. Wolt's reason is in the untrusted part. Finish this order in the Wolt app.", nil
+		return out, reused + "Nothing was ordered here. Wolt's reason is in the untrusted part. Finish this order in the Wolt app.", nil
 	default:
 		out.Status = order.StatusUnknown
-		return out, "The outcome of this order is UNKNOWN: it may have been placed. Do NOT place it again. Ordering at this store stays blocked " +
+		return out, reused + "The outcome of this order is UNKNOWN: it may have been placed. Do NOT place it again. Ordering at this store stays blocked " +
 			"until you find out whether it went through: check order_history first, and any other tools you have (an order email from Wolt, " +
 			"a card transaction for about this total). An order missing from order_history is not proof that nothing was ordered: Wolt can take " +
-			"a while to list a new one. Tell the person what you found, then record it with resolve_order.", nil
+			"a while to list a new one. Also ask the person to check the Wolt app: it may be waiting for something, such as a card confirmation, " +
+			"and they finish the order there if it asks. Tell the person what you found, then record it with resolve_order.", nil
 	}
 }
 
 type resolveIn struct {
 	StoreID  string `json:"store_id" jsonschema:"the store_id of the order of unclear outcome, as prepare_order gave it"`
 	Outcome  string `json:"outcome" jsonschema:"ordered or not_ordered"`
-	Evidence string `json:"evidence,omitempty" jsonschema:"a short note of what shows the outcome, such as an order email from Wolt, a card transaction or what the person saw in the Wolt app"`
+	Evidence string `json:"evidence,omitempty" jsonschema:"a short note of what shows the outcome, such as an order email from Wolt, a card transaction or what the person saw in the Wolt app; required for not_ordered"`
+	// PersonChecked is for a person who looked in the Wolt app and found no such order.
+	PersonChecked bool `json:"person_checked_app,omitempty" jsonschema:"true only when the person looked in the Wolt app themselves; lets not_ordered be recorded before the 10 minutes are over, never when the history shows a later order"`
 }
 
 type resolveOut struct {
@@ -227,6 +238,12 @@ func resolveOrder(ctx context.Context, c *Call, in resolveIn) (any, string, erro
 	ordered := in.Outcome == "ordered"
 	if (!ordered && in.Outcome != "not_ordered") || wolt.CheckID(in.StoreID) != nil {
 		return nil, "", refuse("Give the store_id from prepare_order and an outcome of ordered or not_ordered.")
+	}
+	if !ordered && strings.TrimSpace(in.Evidence) == "" {
+		return nil, "", refuse("not_ordered needs evidence: say what shows nothing was ordered, such as what the person saw in the Wolt app.")
+	}
+	if in.PersonChecked {
+		ctx = order.WithPersonChecked(ctx)
 	}
 	res, err := c.Deps().Orders.Resolve(ctx, c.ID, in.StoreID, ordered, in.Evidence)
 	if err != nil {
@@ -279,5 +296,10 @@ func setOrderLimit(ctx context.Context, c *Call, in limitIn) (any, string, error
 	if err != nil {
 		return nil, "", err
 	}
-	return limitOut{Limit: shown}, "The per-order limit is now " + shown.String() + ". Claude may place orders up to that amount once the person agrees to them.", nil
+	said := "The per-order limit is now " + shown.String() + ". Claude may place orders up to that amount once the person agrees to them."
+	if set, err := d.Accounts.Settings(ctx, c.ID); err == nil && !set.Ordering {
+		said = "The per-order limit is now " + shown.String() + ", but ordering is turned off for this person, so no order can be placed " +
+			"until they turn it on at the site."
+	}
+	return limitOut{Limit: shown}, said, nil
 }

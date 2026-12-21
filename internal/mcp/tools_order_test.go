@@ -2,6 +2,7 @@ package mcp
 
 import (
 	"context"
+	"encoding/json"
 	"strings"
 	"testing"
 
@@ -19,14 +20,16 @@ type ordersFake struct {
 	asked   wolt.Money
 	calls   int
 	ordered *bool
+	checked bool
 }
 
 func (o *ordersFake) Prepare(context.Context, string, shop.Venue) (order.Quote, error) {
 	return order.Quote{}, o.err
 }
 
-func (o *ordersFake) Resolve(_ context.Context, _, _ string, ordered bool, _ string) (order.Result, error) {
+func (o *ordersFake) Resolve(ctx context.Context, _, _ string, ordered bool, _ string) (order.Result, error) {
 	o.calls++
+	o.checked = order.PersonChecked(ctx)
 	o.ordered = &ordered
 	return o.res, o.err
 }
@@ -39,12 +42,13 @@ func (o *ordersFake) Place(_ context.Context, _, _, _ string, total wolt.Money) 
 
 type limitAccounts struct {
 	accountsFake
-	set   *wolt.Money
-	limit *wolt.Money
+	set      *wolt.Money
+	limit    *wolt.Money
+	ordering bool
 }
 
 func (a *limitAccounts) Settings(context.Context, string) (accounts.Settings, error) {
-	return accounts.Settings{Limit: a.limit}, nil
+	return accounts.Settings{Limit: a.limit, Ordering: a.ordering}, nil
 }
 
 func (a *limitAccounts) SetLimit(_ context.Context, _ string, m wolt.Money) error {
@@ -68,6 +72,9 @@ func TestTheOrderToolsWarnAboutRealMoney(t *testing.T) {
 		t.Fatal(err)
 	}
 	for _, tool := range list.Tools {
+		if b, _ := json.Marshal(tool); strings.Contains(string(b), "search_stores") {
+			t.Errorf("%s refers to a tool that does not exist: %s", tool.Name, b)
+		}
 		switch tool.Name {
 		case "prepare_order":
 			if !strings.Contains(tool.Description, "REAL MONEY") || !strings.Contains(tool.Description, "agreement") {
@@ -245,6 +252,69 @@ func TestResolveOrderPassesTheOutcomeAndRefusesAnythingElseWithoutCallingIt(t *t
 		d.Orders = o
 		if _, _, err := resolveOrder(t.Context(), &Call{ID: "a", d: d}, in); err == nil || o.calls != 0 {
 			t.Errorf("%+v: err %v, %d calls", in, err, o.calls)
+		}
+	}
+}
+
+func TestPlaceOrderSaysWhenTheCodeWasUsedAndWhenTheBasketStays(t *testing.T) {
+	t.Parallel()
+	const id = "a1f0c2d3e4b5968778695a4b"
+	for name, tc := range map[string]struct {
+		res  order.Result
+		want []string
+	}{
+		"placed again":  {order.Result{Status: order.StatusPlaced, OrderID: id, Charged: wolt.Money{Amount: 1250, Currency: "EUR"}, Reused: true}, []string{"already used", "nothing new was sent"}},
+		"refused again": {order.Result{Status: order.StatusNeedsApp, Reused: true}, []string{"already used", "nothing new was sent"}},
+		"unknown again": {order.Result{Status: order.StatusUnknown, Reused: true}, []string{"already used", "nothing new was sent", "UNKNOWN"}},
+		"basket stays":  {order.Result{Status: order.StatusPlaced, OrderID: id, Charged: wolt.Money{Amount: 1250, Currency: "EUR"}, BasketLeft: true}, []string{"basket could not be removed", "Wolt app"}},
+		"unknown":       {order.Result{Status: order.StatusUnknown}, []string{"check the Wolt app", "card confirmation", "finish the order there"}},
+	} {
+		d := newDeps(t, &accountsFake{})
+		d.Orders = &ordersFake{res: tc.res}
+		_, said, err := placeOrder(t.Context(), &Call{ID: "a", d: d}, placeIn{Code: "C", StoreID: "s", Total: Money{Amount: "12.50", Currency: "EUR"}})
+		if err != nil {
+			t.Fatalf("%s: %v", name, err)
+		}
+		for _, w := range tc.want {
+			if !strings.Contains(said, w) {
+				t.Errorf("%s: %q lacks %q", name, said, w)
+			}
+		}
+		if strings.Contains(said, "already used") != tc.res.Reused {
+			t.Errorf("%s: %q", name, said)
+		}
+	}
+}
+
+func TestResolveOrderNotOrderedNeedsEvidenceAndTheAppLookIsPassedOn(t *testing.T) {
+	t.Parallel()
+	const store = "8103c4446a50ecfeeda48265"
+	for _, ev := range []string{"", "  "} {
+		o := &ordersFake{}
+		d := newDeps(t, &accountsFake{})
+		d.Orders = o
+		if _, _, err := resolveOrder(t.Context(), &Call{ID: "a", d: d}, resolveIn{StoreID: store, Outcome: "not_ordered", Evidence: ev}); err == nil || o.calls != 0 {
+			t.Errorf("evidence %q: err %v, %d calls", ev, err, o.calls)
+		}
+	}
+	for _, checked := range []bool{true, false} {
+		o := &ordersFake{res: order.Result{Notes: []string{"Recorded."}}}
+		d := newDeps(t, &accountsFake{})
+		d.Orders = o
+		_, _, err := resolveOrder(t.Context(), &Call{ID: "a", d: d}, resolveIn{StoreID: store, Outcome: "not_ordered", Evidence: "saw nothing in the app", PersonChecked: checked})
+		if err != nil || o.checked != checked {
+			t.Errorf("person_checked_app %v: err %v, passed on %v", checked, err, o.checked)
+		}
+	}
+}
+
+func TestSetOrderLimitSaysWhenOrderingIsOff(t *testing.T) {
+	t.Parallel()
+	for _, on := range []bool{true, false} {
+		acc := &limitAccounts{limit: &wolt.Money{Amount: 1, Currency: "EUR"}, ordering: on}
+		_, said, err := setOrderLimit(t.Context(), &Call{ID: "a", d: newDeps(t, acc)}, limitIn{Amount: "25"})
+		if err != nil || strings.Contains(said, "turned off") == on || (!on && !strings.Contains(said, "site")) {
+			t.Errorf("ordering %v: %q, %v", on, said, err)
 		}
 	}
 }

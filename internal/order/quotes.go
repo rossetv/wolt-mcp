@@ -34,10 +34,13 @@ var (
 	// ErrExpired means the code is too old.
 	ErrExpired = errors.New("order: that code has expired; prepare the order again")
 	// ErrMismatch means the store or total is not what the code was made for. The code stays usable.
-	ErrMismatch = errors.New("order: the store or total is not the one that was shown")
+	ErrMismatch = errors.New("order: the store or total is not the one that was shown; prepare the order again")
 	// ErrChanged means the basket, fees, card or address are no longer what was shown. The code is spent.
-	ErrChanged = errors.New("order: the basket, fees, card or address changed; prepare the order again")
+	ErrChanged = errors.New("order: " + changedReason + "; prepare the order again")
 )
+
+// changedReason is what a spent code answers with when it is used again after ErrChanged.
+const changedReason = "the basket, fees, card or address changed"
 
 // Quote is everything a person agrees to, and everything placing the order needs.
 type Quote struct {
@@ -202,15 +205,19 @@ func (t Taken) Record(outcome any) {
 	}
 }
 
-// Prior gives what the first use of a code recorded, and whether the code was used. It spends nothing.
-func (s *Quotes) Prior(account, code string) (outcome any, used bool) {
+// Prior gives what the first use of a code recorded, and whether the code was used. It spends
+// nothing. A used code asked for at another store than it was made for is ErrMismatch.
+func (s *Quotes) Prior(account, code, storeID string) (outcome any, used bool, err error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	s.prune(s.now())
 	if e := s.entries[code]; e != nil && e.q.Account == account && e.used {
-		return e.outcome, true
+		if e.q.StoreID != storeID {
+			return nil, true, ErrMismatch
+		}
+		return e.outcome, true, nil
 	}
-	return nil, false
+	return nil, false, nil
 }
 
 // DropStore drops the account's unused codes for the store; used ones go on answering.
@@ -226,7 +233,7 @@ func (s *Quotes) DropStore(account, storeID string) {
 
 // Take spends the code. It checks that the code belongs to the account, is fresh, was made for
 // this store and total, and that fingerprint (worked out from a fresh quote) is the one shown. A
-// code that is already used gives its first outcome and checks nothing else. A wrong store or
+// code that is already used gives its first outcome, if it is for this store. A wrong store or
 // total leaves the code usable; a changed fingerprint spends it, so the order must be prepared again.
 func (s *Quotes) Take(account, code, storeID string, total wolt.Money, fingerprint string) (Taken, error) {
 	now := s.now()
@@ -238,6 +245,9 @@ func (s *Quotes) Take(account, code, storeID string, total wolt.Money, fingerpri
 		return Taken{}, ErrUnknown
 	}
 	if e.used {
+		if e.q.StoreID != storeID {
+			return Taken{}, ErrMismatch
+		}
 		return Taken{Quote: e.q, Used: true, Prior: e.outcome, s: s}, nil
 	}
 	if e.q.StoreID != storeID || e.q.Total != total {
@@ -245,7 +255,7 @@ func (s *Quotes) Take(account, code, storeID string, total wolt.Money, fingerpri
 	}
 	e.used = true
 	if e.q.Fingerprint != fingerprint {
-		e.outcome = ErrChanged.Error()
+		e.outcome = changedReason
 		return Taken{}, ErrChanged
 	}
 	return Taken{Quote: e.q, s: s}, nil

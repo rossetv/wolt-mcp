@@ -24,6 +24,8 @@ type fake struct {
 	cards   []wolt.Card
 	info    wolt.VenueInfo
 	bill    shop.Bill
+	// item shapes what ItemsByID gives for each id.
+	item func(*wolt.Item)
 }
 
 func (f *fake) WithSession(ctx context.Context, _ string, fn func(context.Context, string) error) error {
@@ -43,7 +45,11 @@ func (f *fake) PaymentMethods(context.Context, string, string, string) ([]wolt.C
 func (f *fake) ItemsByID(_ context.Context, _, _, _ string, ids []string) ([]wolt.Item, error) {
 	var out []wolt.Item
 	for _, id := range ids {
-		out = append(out, wolt.Item{ID: id, Name: id, Price: eur(900)})
+		it := wolt.Item{ID: id, Name: id, Price: eur(900)}
+		if f.item != nil {
+			f.item(&it)
+		}
+		out = append(out, it)
 	}
 	return out, nil
 }
@@ -110,8 +116,14 @@ func TestPrepareRefuses(t *testing.T) {
 		"no basket":         func(f *fake) { f.baskets = nil },
 		"basket without id": func(f *fake) { f.baskets[0].ID = "" },
 		"empty basket":      func(f *fake) { f.baskets[0].Items = nil },
-		"no address":        func(f *fake) { f.set.AddressID = "" },
-		"no card":           func(f *fake) { f.cards[0].Enabled = false },
+		"no address chosen among several": func(f *fake) {
+			f.set.AddressID = ""
+			f.addrs = append(f.addrs, wolt.Address{ID: "a2", Name: "Work"})
+		},
+		"chosen address gone":     func(f *fake) { f.set.AddressID = "a9" },
+		"item sold by weight":     func(f *fake) { f.baskets[0].Items[0].Weighted = &wolt.WeightedInfo{Count: 1, PurchasedGrams: 500} },
+		"item now sold by weight": func(f *fake) { f.item = func(it *wolt.Item) { it.ByWeight = true } },
+		"no card":                 func(f *fake) { f.cards[0].Enabled = false },
 	}
 	for name, mutate := range cases {
 		t.Run(name, func(t *testing.T) {
@@ -130,6 +142,94 @@ func TestPrepareRefuses(t *testing.T) {
 				t.Fatal("a refused order kept a quote")
 			}
 		})
+	}
+}
+
+func TestTheOnlySavedAddressIsUsedWhenNoneIsChosen(t *testing.T) {
+	f := happy()
+	f.set.AddressID = ""
+	p, _ := prep(f)
+	q, err := p.Prepare(context.Background(), "acc", venue)
+	if err != nil || q.Address.ID != "a1" {
+		t.Fatalf("%v %+v", err, q.Address)
+	}
+}
+
+func TestAWeightedBasketIsRefusedNamingTheLineByItsCheckedID(t *testing.T) {
+	f := happy()
+	f.baskets[0].Items[0].ID = "8d3adf81d8bd50a1bfaf646f"
+	f.baskets[0].Items[0].Weighted = &wolt.WeightedInfo{Count: 1, PurchasedGrams: 500}
+	p, _ := prep(f)
+	_, err := p.Prepare(context.Background(), "acc", venue)
+	r, ok := IsRefusal(err)
+	if !ok || !strings.Contains(r.Error(), "sold by weight") || !strings.Contains(r.Error(), "8d3adf81d8bd50a1bfaf646f") || !strings.Contains(r.Error(), "Wolt app") {
+		t.Fatalf("err = %v", err)
+	}
+}
+
+func TestTheItemsCarryWhatWoltGaveAndTheMenusLanguage(t *testing.T) {
+	f := happy()
+	f.item = func(it *wolt.Item) { it.AlcoholPermille = 125 }
+	f.info.EstimateLabel = "30-40 min"
+	f.baskets[0].Items[0].Name = "Maito"
+	p, _ := prep(f)
+	p.Lang = "fi"
+	q, err := p.Prepare(context.Background(), "acc", venue)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := q.Items[0].AlcoholPercentage; got != 125 {
+		t.Fatalf("alcohol_percentage = %d, want the item's alcohol_permille unchanged", got)
+	}
+	if n := q.Items[0].Name[0]; n.Value != "Maito" || n.Lang != "fi" {
+		t.Fatalf("name = %+v", n)
+	}
+	if q.PreEstimate != "30-40" || p.purchaseRequest(q).PreEstimate != "30-40" {
+		t.Fatalf("estimate = %q", q.PreEstimate)
+	}
+}
+
+func TestPreEstimateIsTheBareRangeOrNothing(t *testing.T) {
+	for label, want := range map[string]string{"30-40 min": "30-40", "30–40 min": "30-40", "25 min": "", "": "", "about 1 h": ""} {
+		if got := preEstimate(label); got != want {
+			t.Errorf("%q: %q, want %q", label, got, want)
+		}
+	}
+}
+
+func TestRefusalsSayWhatThePersonCanDo(t *testing.T) {
+	f := happy()
+	f.set.Ordering = false
+	p, _ := prep(f)
+	_, err := p.Prepare(context.Background(), "acc", venue)
+	if r, ok := IsRefusal(err); !ok || !strings.Contains(r.Error(), "turns ordering on at this server's site") {
+		t.Fatalf("ordering off: %v", err)
+	}
+
+	f = happy()
+	f.bill.Checkout.Total, f.bill.Checkout.Payable = eur(1250), eur(1250)
+	p, _ = prep(f)
+	_, err = p.Prepare(context.Background(), "acc", venue)
+	if r, ok := IsRefusal(err); !ok || !strings.Contains(r.Error(), "EUR 12.50") || !strings.Contains(r.Error(), "EUR 10.00") || !strings.Contains(r.Error(), "set_order_limit") {
+		t.Fatalf("above the limit: %v", err)
+	}
+
+	if !strings.Contains(ErrMismatch.Error(), "prepare the order again") {
+		t.Fatalf("wrong store or total: %v", ErrMismatch)
+	}
+}
+
+func TestAUsedCodeIsNotGivenForAnotherStore(t *testing.T) {
+	qs := &Quotes{Now: func() time.Time { return noon }}
+	q, _ := qs.Add(newQuote("acc"))
+	if _, err := qs.Take("acc", q.Code, "v1", eur(1000), "fp"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := qs.Take("acc", q.Code, "v2", eur(1000), "fp"); !errors.Is(err, ErrMismatch) {
+		t.Fatalf("take: %v", err)
+	}
+	if _, used, err := qs.Prior("acc", q.Code, "v2"); !used || !errors.Is(err, ErrMismatch) {
+		t.Fatalf("prior: %v %v", used, err)
 	}
 }
 

@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"regexp"
 	"strings"
 
 	"github.com/rossetv/wolt-mcp/internal/accounts"
@@ -78,15 +79,16 @@ type Preparer struct {
 	Quotes   *Quotes
 }
 
-// Preview is the quote as the basket stands now, or a *Refusal when the order cannot be placed
-// safely. It keeps no code.
-func (p *Preparer) Preview(ctx context.Context, account string, v shop.Venue) (Quote, error) {
+// Preview is the quote as the basket stands now, with item names in lang (the language the menu was
+// read in), or a *Refusal when the order cannot be placed safely. It keeps no code.
+func (p *Preparer) Preview(ctx context.Context, account string, v shop.Venue, lang string) (Quote, error) {
 	set, err := p.Accounts.Settings(ctx, account)
 	if err != nil {
 		return Quote{}, err
 	}
 	if !set.Ordering {
-		return Quote{}, refuse("ordering is turned off for this person")
+		return Quote{}, &Refusal{Reason: "ordering is turned off for this person",
+			Advice: "The person turns ordering on at this server's site, or finishes this order in the Wolt app."}
 	}
 	if set.Limit == nil || set.Limit.Amount <= 0 {
 		return Quote{}, refuse("no spending limit is set")
@@ -95,13 +97,13 @@ func (p *Preparer) Preview(ctx context.Context, account string, v shop.Venue) (Q
 	var q Quote
 	err = p.Accounts.WithSession(ctx, account, func(ctx context.Context, tok string) error {
 		var err error
-		q, err = p.build(ctx, tok, account, v, set)
+		q, err = p.build(ctx, tok, account, v, set, lang)
 		return err
 	})
 	return q, err
 }
 
-func (p *Preparer) build(ctx context.Context, tok, account string, v shop.Venue, set accounts.Settings) (Quote, error) {
+func (p *Preparer) build(ctx context.Context, tok, account string, v shop.Venue, set accounts.Settings, lang string) (Quote, error) {
 	baskets, err := p.Wolt.Baskets(ctx, tok)
 	if err != nil {
 		return Quote{}, err
@@ -117,6 +119,9 @@ func (p *Preparer) build(ctx context.Context, tok, account string, v shop.Venue,
 	for _, l := range b.Items {
 		if !l.Available {
 			return Quote{}, refuse("%s is not available", named("item", l.ID))
+		}
+		if l.Weighted != nil {
+			return Quote{}, byWeight(l.ID)
 		}
 	}
 
@@ -181,7 +186,7 @@ func (p *Preparer) build(ctx context.Context, tok, account string, v shop.Venue,
 			acks = append(acks, s)
 		}
 	}
-	lines, err := p.purchaseItems(ctx, tok, b)
+	lines, err := p.purchaseItems(ctx, tok, b, lang)
 	if err != nil {
 		return Quote{}, err
 	}
@@ -198,14 +203,14 @@ func (p *Preparer) build(ctx context.Context, tok, account string, v shop.Venue,
 		Account: account, StoreID: v.ID, Bill: bill, Total: co.Total,
 		Card: card, CardLabel: card.Label(), Address: addr, AddressName: addr.Name,
 		Expected: expected, Acknowledgments: acks,
-		Items: lines, DeliveryPrice: deliveryPrice(co, info.DeliveryFee.Amount), PreEstimate: info.EstimateLabel,
+		Items: lines, DeliveryPrice: deliveryPrice(co, info.DeliveryFee.Amount), PreEstimate: preEstimate(info.EstimateLabel),
 		Fingerprint: Fingerprint(bill, card.ID, addr.ID, acks),
 	}, nil
 }
 
 // purchaseItems turns the basket's lines into the lines the order carries, each with the
 // restrictions Wolt gave for its item: they are how the acknowledgements are ticked.
-func (p *Preparer) purchaseItems(ctx context.Context, tok string, b wolt.Basket) ([]wolt.PurchaseItem, error) {
+func (p *Preparer) purchaseItems(ctx context.Context, tok string, b wolt.Basket, lang string) ([]wolt.PurchaseItem, error) {
 	ids := make([]string, len(b.Items))
 	for i, l := range b.Items {
 		ids[i] = l.ID
@@ -224,9 +229,12 @@ func (p *Preparer) purchaseItems(ctx context.Context, tok string, b wolt.Basket)
 		if !ok {
 			return nil, refuse("Wolt no longer lists %s", named("item", l.ID))
 		}
+		if it.ByWeight {
+			return nil, byWeight(l.ID)
+		}
 		pi := wolt.PurchaseItem{
-			ID: l.ID, Count: l.Count, Name: []wolt.LocalName{{Value: l.Name, Lang: "en"}},
-			AlcoholPercentage: it.AlcoholPermille / 10, BasePrice: it.Price.Amount, EndAmount: l.Price,
+			ID: l.ID, Count: l.Count, Name: []wolt.LocalName{{Value: l.Name, Lang: lang}},
+			AlcoholPercentage: it.AlcoholPermille, BasePrice: it.Price.Amount, EndAmount: l.Price,
 			ProductHierarchyTags: it.ProductTags, Category: firstOf(it.CategoryIDs),
 			Checksum: it.Checksum, VATCategoryCode: it.VATCategoryCode,
 			VATPercentage: it.VATPercentage, VATPercentageDecimal: it.VATPercentageDecimal,
@@ -261,6 +269,23 @@ func deliveryPrice(co wolt.Checkout, fallback int64) int64 {
 	}
 	return fallback
 }
+
+// byWeight refuses a basket with a line sold by weight: how such a line is ordered has not been seen.
+func byWeight(id string) error {
+	return &Refusal{Reason: "this basket has items sold by weight (" + named("item", id) + ")", Advice: "Order it in the Wolt app."}
+}
+
+// preEstimate is the bare range of a delivery estimate label, such as "30-40" from "30-40 min", as
+// the order carries it; empty when the label holds no range.
+func preEstimate(label string) string {
+	m := estimateRange.FindStringSubmatch(label)
+	if m == nil {
+		return ""
+	}
+	return m[1] + "-" + m[2]
+}
+
+var estimateRange = regexp.MustCompile(`^\s*(\d{1,3})\s*[-–]\s*(\d{1,3})\b`)
 
 func firstOf(s []string) string {
 	if len(s) > 0 {
@@ -301,12 +326,17 @@ func withinLimit(total, limit wolt.Money) error {
 		return refuse("the limit is in %s but the order is in %s", limit.Currency, total.Currency)
 	}
 	if total.Amount > limit.Amount {
-		return refuse("the total is above the spending limit")
+		return &Refusal{Reason: "the total " + moneyText(total) + " is above the spending limit of " + moneyText(limit),
+			Advice: "The person can change the limit with set_order_limit, or finish this order in the Wolt app."}
 	}
 	return nil
 }
 
+// findAddress is the chosen address, or the only saved one when none is chosen.
 func findAddress(addrs []wolt.Address, id string) (wolt.Address, bool) {
+	if id == "" && len(addrs) == 1 {
+		return addrs[0], true
+	}
 	for _, a := range addrs {
 		if id != "" && a.ID == id {
 			return a, true
