@@ -135,7 +135,7 @@ func TestPrepareRefuses(t *testing.T) {
 			if !ok || !strings.Contains(r.Error(), "Wolt app") {
 				t.Fatalf("want a refusal, got %v", err)
 			}
-			if strings.Contains(r.Error(), "Milk") && !strings.Contains(r.Error(), "sold by weight") {
+			if strings.Contains(r.Error(), "Milk") {
 				t.Fatalf("a refusal carries a Wolt item name: %v", r)
 			}
 			if qs.Len() != 0 {
@@ -155,7 +155,7 @@ func TestTheOnlySavedAddressIsUsedWhenNoneIsChosen(t *testing.T) {
 	}
 }
 
-func TestAWeightedBasketIsRefusedNamingTheLineByItsName(t *testing.T) {
+func TestAWeightedBasketIsRefusedNamingTheLineByItsCheckedID(t *testing.T) {
 	f := happy()
 	f.baskets[0].Items[0].ID = "8d3adf81d8bd50a1bfaf646f"
 	f.baskets[0].Items[0].Name = "Bananas"
@@ -163,7 +163,7 @@ func TestAWeightedBasketIsRefusedNamingTheLineByItsName(t *testing.T) {
 	p, _ := prep(f)
 	_, err := p.Prepare(context.Background(), "acc", venue)
 	r, ok := IsRefusal(err)
-	if !ok || !strings.Contains(r.Error(), "sold by weight") || !strings.Contains(r.Error(), f.baskets[0].Items[0].Name) || strings.Contains(r.Error(), "8d3adf81d8bd50a1bfaf646f") || !strings.Contains(r.Error(), "Wolt app") {
+	if !ok || !strings.Contains(r.Error(), "sold by weight") || strings.Contains(r.Error(), "Bananas") || !strings.Contains(r.Error(), "8d3adf81d8bd50a1bfaf646f") || !strings.Contains(r.Error(), "Wolt app") {
 		t.Fatalf("err = %v", err)
 	}
 }
