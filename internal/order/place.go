@@ -333,10 +333,10 @@ func (p *Placer) reconcile(ctx context.Context, account, storeID string) (*wolt.
 			var err error
 			found, err = p.Wolt.FindOrder(ctx, tok, wolt.OrderQuery{
 				StoreID: storeID, Since: a.StartedAt.Add(-historySlack),
-				Until: a.StartedAt.Add(p.sendTimeout() + historySlack), TotalMinor: a.Total.Amount})
+				Until: a.StartedAt.Add(p.sendTimeout() + historySlack), TotalMinor: a.Total.Amount, OrderID: a.OrderID})
 			return err
 		})
-		// When Wolt named the order, only that order in the history counts.
+		// When Wolt named the order, only that order counts, and it is looked for by id.
 		if lookErr == nil && found != nil && (a.OrderID == "" || found.ID == a.OrderID) {
 			return found, a, nil
 		}

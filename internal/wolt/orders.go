@@ -61,7 +61,8 @@ type OrderQuery struct {
 	StoreID    string
 	Since      time.Time
 	Until      time.Time
-	TotalMinor int64 // a tiebreak among orders in the window; 0 prefers the newest
+	TotalMinor int64  // a tiebreak among orders in the window; 0 prefers the newest
+	OrderID    string // when set, the order with this id wherever it is in the history; the window and total are ignored
 }
 
 type wireOrder struct {
@@ -231,7 +232,7 @@ func (c *Client) TrackOrder(ctx context.Context, tok, id string) (*Tracking, err
 // FindOrder looks in the latest orders for one at the store, placed within the window. The total
 // is only a tiebreak: the history's total can differ from the checkout's (a bag fee, weighed items,
 // rounding), so of several orders in the window the one whose total is closest wins, and with no
-// total the newest does. It returns nil when there is none: Wolt may not show an order for a moment.
+// total the newest does. With an order id it returns that order alone. It returns nil when there is none: Wolt may not show an order for a moment.
 func (c *Client) FindOrder(ctx context.Context, tok string, q OrderQuery) (*Order, error) {
 	if err := CheckID(q.StoreID); err != nil {
 		return nil, err
@@ -239,6 +240,20 @@ func (c *Client) FindOrder(ctx context.Context, tok string, q OrderQuery) (*Orde
 	hist, err := c.OrderHistory(ctx, tok, maxHistory)
 	if err != nil {
 		return nil, err
+	}
+	if q.OrderID != "" {
+		for _, o := range hist {
+			if o.ID != q.OrderID || o.StoreID != q.StoreID {
+				continue
+			}
+			d, err := c.details(ctx, tok, o.ID)
+			if err != nil {
+				return nil, err
+			}
+			o.PlacedAt = d.PlacedAt
+			return &o, nil
+		}
+		return nil, nil
 	}
 	var best *Order
 	looked := 0

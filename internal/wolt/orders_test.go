@@ -193,3 +193,30 @@ func TestTrackOrderUsesTheAppsWordsForEachStageOfADelivery(t *testing.T) {
 		}
 	}
 }
+
+func TestFindOrderByIDFindsTheNamedOrderWhateverItsTotalOrTime(t *testing.T) {
+	const nearID, farID = "c3d2e4f5a6b7889970685a4b", "d4e3f5a6b7c8990a81796b5c"
+	order := func(id string, minor int) string {
+		return `{"purchase_id":"` + id + `","timestamp":"14/03/2027, 19:05","total":"EUR1.00",` +
+			`"telemetry":{"end_amount":` + strconv.Itoa(minor) + `},` +
+			`"venue":{"id":"` + northID + `","slug":"northside-market","name":"Northside Market"}}`
+	}
+	c := testClient(t, func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/order-xp/web/v1/pages/orders" {
+			_, _ = w.Write([]byte(`{"orders":[` + order(nearID, 2440) + `,` + order(farID, 5000) + `]}`))
+			return
+		}
+		_, _ = w.Write([]byte(`{"order_details":[{"order_id":"` + r.URL.Query().Get("purchases") + `","payment_time":{"$date":1805000700000}}]}`))
+	})
+	paid := time.UnixMilli(1805000700000)
+	q := OrderQuery{StoreID: northID, TotalMinor: 2430, Since: paid.Add(-time.Minute), Until: paid.Add(time.Minute), OrderID: farID}
+	o, err := c.FindOrder(context.Background(), "tok", q)
+	if err != nil || o == nil || o.ID != farID {
+		t.Fatalf("order = %+v, err = %v", o, err)
+	}
+	q.OrderID = "e5f4a6b7c8d9a0b192807c6d"
+	o, err = c.FindOrder(context.Background(), "tok", q)
+	if err != nil || o != nil {
+		t.Fatalf("absent id: order = %+v, err = %v", o, err)
+	}
+}
