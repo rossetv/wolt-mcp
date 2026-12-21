@@ -226,6 +226,7 @@ type clearedView struct {
 type clearOut struct {
 	Cleared  []clearedView `json:"cleared"`
 	NoBasket []string      `json:"no_basket_at,omitempty"` // named stores that had no open basket
+	Left     []Untrusted   `json:"left,omitempty"`         // names of stores whose basket appeared while clearing and was not cleared
 }
 
 func clearBaskets(ctx context.Context, c *Call, in clearIn) (any, string, error) {
@@ -236,9 +237,8 @@ func clearBaskets(ctx context.Context, c *Call, in clearIn) (any, string, error)
 		return nil, "", refuse("Give either stores or all, not both.")
 	}
 	out := clearOut{Cleared: []clearedView{}}
-	var left []string
 	err := c.Session(ctx, func(ctx context.Context, tok string) error {
-		out, left = clearOut{Cleared: []clearedView{}}, nil
+		out = clearOut{Cleared: []clearedView{}}
 		// The baskets are read twice: first to know which stores to lock, then under the locks,
 		// so one made in between is not missed.
 		all, err := c.Deps().Wolt.Baskets(ctx, tok)
@@ -265,7 +265,7 @@ func clearBaskets(ctx context.Context, c *Call, in clearIn) (any, string, error)
 			if in.All || slicesAny(in.Stores, b) {
 				if !slices.Contains(venues, b.VenueID) {
 					// Made after the stores were locked: not cleared without its lock.
-					left = append(left, shortened(b.Name))
+					out.Left = append(out.Left, Untrusted{Name: shortened(b.Name)})
 					continue
 				}
 				ids = append(ids, b.ID)
@@ -285,8 +285,8 @@ func clearBaskets(ctx context.Context, c *Call, in clearIn) (any, string, error)
 		return nil, "", err
 	}
 	note := ""
-	if len(left) > 0 {
-		note = fmt.Sprintf(" %d basket(s) appeared while clearing and were left (%s); ask again to clear them.", len(left), strings.Join(left, ", "))
+	if n := len(out.Left); n > 0 {
+		note = fmt.Sprintf(" %d basket(s) appeared while clearing and were left; ask again to clear them.", n)
 	}
 	if len(out.Cleared) == 0 {
 		return out, "Nothing was cleared: there was no open basket there." + note, nil

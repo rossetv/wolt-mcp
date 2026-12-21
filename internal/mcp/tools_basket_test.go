@@ -362,7 +362,7 @@ func TestClearBasketsAllLeavesABasketThatAppearsAtAnUnlockedStoreAndSaysSo(t *te
 		t.Fatal(err)
 	}
 	left := e.open(t)
-	if len(out.(clearOut).Cleared) != 1 || len(left) != 1 || left[0].VenueID != cornerID || !strings.Contains(said, "appeared while clearing") {
+	if len(out.(clearOut).Cleared) != 1 || len(out.(clearOut).Left) != 1 || out.(clearOut).Left[0].Name == "" || strings.Contains(said, out.(clearOut).Left[0].Name) || len(left) != 1 || left[0].VenueID != cornerID || !strings.Contains(said, "appeared while clearing") {
 		t.Errorf("out %+v left %+v: %s", out, left, said)
 	}
 }
