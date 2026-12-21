@@ -12,6 +12,9 @@ func TestParseSignInLink(t *testing.T) {
 		"https://wolt.com/en/me/magic_login?token=" + tok:             tok,
 		"  https://www.wolt.com/fi/me/magic_login?token=" + tok + " ": tok,
 		"https://wolt.com/en-GB/me/magic_login/?token=" + tok:         tok,
+		"https://wolt.com/me/magic_login?email=sam%40example.com&email_hash=AbC-123_x&token=" + tok +
+			"&attribution=GA1.1.1%3Aa-b%3Ac-d&ref=%2Fen%2Fdiscovery": tok,
+		"https://wolt.com/en/me/magic_login?token=" + tok + "&redirect=https://evil.example": tok,
 	}
 	for in, want := range ok {
 		if got, err := ParseSignInLink(in); err != nil || got != want {
@@ -30,7 +33,9 @@ func TestParseSignInLink(t *testing.T) {
 		"https://wolt.com/en/me/magic_login",
 		"https://wolt.com/en/me/magic_login?token=short",
 		"https://wolt.com/en/me/magic_login?token=" + tok + "&token=" + tok,
-		"https://wolt.com/en/me/magic_login?token=" + tok + "&redirect=https://evil.example",
+		"https://wolt.com/me/other?token=" + tok,
+		"https://wolt.com/xx/yy/me/magic_login?token=" + tok,
+		"https://wolt.com/en/me/magic_login?email=sam%40example.com",
 		"https://wolt.com/en/me/magic_login?token=" + tok + "%0d%0a",
 		"https://wolt.com/en/me/magic_login?token=" + strings.Repeat("a", 4097),
 		"https://wolt.com/en/me/magic_login?token=" + tok + "#frag",

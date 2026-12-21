@@ -11,13 +11,14 @@ var (
 	errBadLink   = errors.New("this is not a Wolt sign-in link: copy the link from the email exactly as it is, or use the cookie method instead")
 	errBadCookie = errors.New("this is not a Wolt session cookie value: copy the value of the __wrtoken cookie exactly, or use the sign-in link instead")
 
-	linkPath    = regexp.MustCompile(`^/[a-z]{2,3}(-[A-Za-z]{2,4})?/me/magic_login/?$`)
+	linkPath    = regexp.MustCompile(`^(/[a-z]{2,3}(-[A-Za-z]{2,4})?)?/me/magic_login/?$`)
 	linkToken   = regexp.MustCompile(`^[A-Za-z0-9._~-]+$`)
 	cookieValue = regexp.MustCompile(`^[A-Za-z0-9._~+/=-]+$`)
 )
 
 // ParseSignInLink takes the token out of a pasted Wolt sign-in link. It only parses: the link is
-// never fetched, and the error never holds the pasted text.
+// never fetched, and the error never holds the pasted text. Other query fields Wolt adds (email,
+// email_hash, attribution, ref) are ignored and kept nowhere.
 func ParseSignInLink(pasted string) (string, error) {
 	u, err := url.Parse(strings.TrimSpace(pasted))
 	if err != nil || u.Scheme != "https" || u.User != nil || u.Fragment != "" {
@@ -29,9 +30,8 @@ func ParseSignInLink(pasted string) (string, error) {
 	if !linkPath.MatchString(u.Path) {
 		return "", errBadLink
 	}
-	q := u.Query()
-	tokens := q["token"]
-	if len(q) != 1 || len(tokens) != 1 || !shaped(linkToken, tokens[0], 4096) {
+	tokens := u.Query()["token"]
+	if len(tokens) != 1 || !shaped(linkToken, tokens[0], 4096) {
 		return "", errBadLink
 	}
 	return tokens[0], nil
