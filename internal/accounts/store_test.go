@@ -452,30 +452,3 @@ func TestDeletingARecordRemovesItsLockFiles(t *testing.T) {
 		}
 	}
 }
-
-func TestOldUnreadableRecordFilesArePurgedAndRecentOnesKept(t *testing.T) {
-	s, dir := newStore(t)
-	_ = s.Create("good", noon)
-	breakRecord(t, s, dir, "oldlost", "good")
-	breakRecord(t, s, dir, "newlost", "good")
-	old := noon.Add(-100 * 24 * time.Hour)
-	if err := os.Chtimes(filepath.Join(dir, "accounts", "oldlost.json"), old, old); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.Chtimes(filepath.Join(dir, "accounts", "newlost.json"), noon, noon); err != nil {
-		t.Fatal(err)
-	}
-	n, err := s.PurgeUnreadable(noon, 90*24*time.Hour)
-	if err != nil || n != 1 {
-		t.Fatalf("purged %d, %v", n, err)
-	}
-	if _, err := os.Stat(filepath.Join(dir, "accounts", "oldlost.json")); !errors.Is(err, os.ErrNotExist) {
-		t.Fatalf("the old unreadable file is still there: %v", err)
-	}
-	if _, err := os.Stat(filepath.Join(dir, "accounts", "newlost.json")); err != nil {
-		t.Fatalf("a recent unreadable file was removed: %v", err)
-	}
-	if _, err := s.Get("good"); err != nil {
-		t.Fatalf("a readable record was touched: %v", err)
-	}
-}

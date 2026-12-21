@@ -623,7 +623,7 @@ func TestALinkDuringARefreshIsNotOverwrittenByIt(t *testing.T) {
 	}
 }
 
-func TestSweepDeletesOldUnreadableRecordFiles(t *testing.T) {
+func TestSweepLeavesOldUnreadableRecordFilesInPlace(t *testing.T) {
 	e := newEnv(t).linked(t)
 	b, err := os.ReadFile(e.store.path(e.id))
 	if err != nil {
@@ -638,7 +638,7 @@ func TestSweepDeletesOldUnreadableRecordFiles(t *testing.T) {
 		t.Fatal(err)
 	}
 	e.sess.Sweep(context.Background())
-	if _, err := os.Stat(lost); !errors.Is(err, os.ErrNotExist) {
-		t.Fatalf("the old unreadable file survived a sweep: %v", err)
+	if _, err := os.Stat(lost); err != nil {
+		t.Fatalf("a sweep removed an unreadable file, which may hold an open order under another key: %v", err)
 	}
 }

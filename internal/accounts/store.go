@@ -407,43 +407,6 @@ func purgeable(r Record, now time.Time, purgeAfter time.Duration) bool {
 	return true
 }
 
-// PurgeUnreadable deletes record files that cannot be opened and were last written more than
-// purgeAfter ago. A key change gives everyone a new id, so such files are never replaced. It returns
-// how many it deleted.
-func (s *Store) PurgeUnreadable(now time.Time, purgeAfter time.Duration) (int, error) {
-	bad, err := s.Unreadable()
-	if err != nil {
-		return 0, err
-	}
-	n := 0
-	for _, id := range bad {
-		err := func() error {
-			defer s.lockID(id)()
-			unlock, err := vault.Lock(s.path(id))
-			if err != nil {
-				return err
-			}
-			defer unlock()
-			fi, err := os.Stat(s.path(id))
-			if err != nil || now.Sub(fi.ModTime()) <= purgeAfter {
-				return nil
-			}
-			if _, err := s.read(id); !errors.Is(err, errUnreadable) {
-				return nil
-			}
-			if err := s.remove(id); err != nil {
-				return err
-			}
-			n++
-			return nil
-		}()
-		if err != nil {
-			return n, err
-		}
-	}
-	return n, nil
-}
-
 // PurgeDue lists accounts not used for purgeAfter, whatever their state, except those holding an open order attempt.
 func (s *Store) PurgeDue(now time.Time, purgeAfter time.Duration) ([]string, error) {
 	var out []string

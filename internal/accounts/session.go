@@ -338,7 +338,7 @@ func (s *Sessions) Run(ctx context.Context) {
 	}
 }
 
-// Sweep deletes accounts idle past PurgeAfter (and unreadable records not written for that long) and refreshes each linked, active account whose
+// Sweep deletes accounts idle past PurgeAfter and refreshes each linked, active account whose
 // session has not been refreshed for a day. Accounts idle past IdleAfter, and expired ones, are left alone.
 func (s *Sessions) Sweep(ctx context.Context) {
 	now := s.cfg.Now()
@@ -358,11 +358,6 @@ func (s *Sessions) Sweep(ctx context.Context) {
 			gone[id] = true
 			s.log(id).Info("idle account deleted")
 		}
-	}
-	if n, err := s.store.PurgeUnreadable(now, s.cfg.PurgeAfter); err != nil {
-		s.cfg.Log.Warn("purging unreadable records failed", "err", err)
-	} else if n > 0 {
-		s.cfg.Log.Info("old unreadable account records deleted", "count", n)
 	}
 	idle, err := s.store.Idle(now, s.cfg.IdleAfter)
 	if err != nil {
