@@ -3,6 +3,8 @@ package accounts
 import (
 	"context"
 	"errors"
+	"io"
+	"log/slog"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -443,8 +445,8 @@ func TestLinkClearsAddressAndCardChoices(t *testing.T) {
 func TestPurgeSkipsAccountUsedSinceItWasListed(t *testing.T) {
 	e := newEnv(t)
 	now := noon.Add(100 * 24 * time.Hour)
-	if err := e.store.DeleteIfUnused(e.id, now, 90*24*time.Hour); err != nil {
-		t.Fatal(err)
+	if del, err := e.store.DeleteIfUnused(e.id, now, 90*24*time.Hour); err != nil || !del {
+		t.Fatalf("deleted=%v err=%v", del, err)
 	}
 	if _, err := e.store.Get(e.id); !errors.Is(err, ErrNotFound) {
 		t.Fatal("an unused account was kept")
@@ -452,10 +454,72 @@ func TestPurgeSkipsAccountUsedSinceItWasListed(t *testing.T) {
 	if err := e.store.Create(e.id, now.Add(-time.Hour)); err != nil {
 		t.Fatal(err)
 	}
-	if err := e.store.DeleteIfUnused(e.id, now, 90*24*time.Hour); err != nil {
-		t.Fatal(err)
+	if del, err := e.store.DeleteIfUnused(e.id, now, 90*24*time.Hour); err != nil || del {
+		t.Fatalf("deleted=%v err=%v", del, err)
 	}
 	if _, err := e.store.Get(e.id); err != nil {
 		t.Fatal("a recently used account was deleted")
 	}
+}
+
+// touchOnDelete touches every other record whenever a deletion is logged, so a record is used
+// between Sweep listing it and Sweep trying to delete it.
+type touchOnDelete struct {
+	slog.Handler
+	touch func()
+	msgs  *[]string
+}
+
+func (h touchOnDelete) Handle(ctx context.Context, r slog.Record) error {
+	*h.msgs = append(*h.msgs, r.Message)
+	if r.Message == "idle account deleted" {
+		h.touch()
+	}
+	return h.Handler.Handle(ctx, r)
+}
+
+func TestSweepKeepsAccountUsedAfterItWasListed(t *testing.T) {
+	e := newEnv(t)
+	old := noon.Add(-100 * 24 * time.Hour)
+	ids := []string{"0000000000000001", "0000000000000002"}
+	for _, id := range ids {
+		if err := e.store.Create(id, old); err != nil {
+			t.Fatal(err)
+		}
+	}
+	_ = e.store.Update(e.id, func(r *Record) error { r.LastUsed = noon; return nil })
+	var msgs []string
+	var deleted []string
+	h := touchOnDelete{Handler: slog.NewTextHandler(io.Discard, nil), msgs: &msgs}
+	h.touch = func() {
+		for _, id := range ids {
+			if _, err := e.store.Get(id); err == nil {
+				_ = e.store.Update(id, func(r *Record) error { r.LastUsed = noon; return nil })
+			}
+		}
+	}
+	e.sess.cfg.Log = slog.New(h)
+	e.sess.Sweep(context.Background())
+	for _, id := range ids {
+		if _, err := e.store.Get(id); err != nil {
+			deleted = append(deleted, id)
+		}
+	}
+	if len(deleted) != 1 {
+		t.Fatalf("%d of 2 listed accounts deleted, want only the one nobody used", len(deleted))
+	}
+	n := 0
+	for _, m := range msgs {
+		if m == "idle account deleted" {
+			n++
+		}
+	}
+	if n != 1 {
+		t.Fatalf("%d deletions logged, want 1", n)
+	}
+}
+
+func (h touchOnDelete) WithAttrs(a []slog.Attr) slog.Handler {
+	h.Handler = h.Handler.WithAttrs(a)
+	return h
 }

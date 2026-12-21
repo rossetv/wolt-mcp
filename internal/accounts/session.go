@@ -325,12 +325,16 @@ func (s *Sessions) Sweep(ctx context.Context) {
 	}
 	gone := map[string]bool{}
 	for _, id := range purge {
-		gone[id] = true
-		if err := s.store.DeleteIfUnused(id, now, s.cfg.PurgeAfter); err != nil {
+		deleted, err := s.store.DeleteIfUnused(id, now, s.cfg.PurgeAfter)
+		if err != nil {
+			gone[id] = true
 			s.log(id).Warn("purging account failed", "err", err)
 			continue
 		}
-		s.log(id).Info("idle account deleted")
+		if deleted {
+			gone[id] = true
+			s.log(id).Info("idle account deleted")
+		}
 	}
 	idle, err := s.store.Idle(now, s.cfg.IdleAfter)
 	if err != nil {
