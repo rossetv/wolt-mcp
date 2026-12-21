@@ -59,8 +59,8 @@
         "restrictions": [],
         "original_price": 369,
         "weighted_item_info": {
-          "weight_in_grams": 700,
-          "price_per_kg": 329
+          "count": 1,
+          "purchased_weight_in_grams": 700
         }
       }
     ],
