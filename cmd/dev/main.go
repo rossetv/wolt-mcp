@@ -117,7 +117,7 @@ func build(o options) (http.Handler, error) {
 		AudienceSite: strings.Repeat("a", 64), AudienceMCP: strings.Repeat("c", 64),
 		Language: "en", MaxAccounts: 5, IdleAfter: 30 * 24 * time.Hour, PurgeAfter: 90 * 24 * time.Hour,
 		DataDir: o.dataDir, KeyFile: o.keyFile, Ordering: o.ordering,
-		LockFor: 30 * time.Minute, QuoteTTL: 5 * time.Minute,
+		QuoteTTL: 5 * time.Minute,
 	}
 	var hosts []wolt.Option
 	for _, h := range []wolt.Host{wolt.HostRestaurant, wolt.HostConsumer, wolt.HostAuth, wolt.HostPayment} {

@@ -36,7 +36,7 @@ func TestWebDefaults(t *testing.T) {
 		AudienceSite: audA, AudienceMCP: audB,
 		Language: "en", MaxAccounts: 5, IdleAfter: 30 * 24 * time.Hour, PurgeAfter: 90 * 24 * time.Hour,
 		DataDir: "/data", KeyFile: "/run/secrets/wolt_mcp_key", Listen: ":8080", HealthListen: "127.0.0.1:8081",
-		Ordering: false, LockFor: 30 * time.Minute, QuoteTTL: 300 * time.Second,
+		Ordering: false, QuoteTTL: 300 * time.Second,
 	}
 	if c != want {
 		t.Fatalf("got %+v\nwant %+v", c, want)
@@ -72,7 +72,7 @@ func TestOverridesAreRead(t *testing.T) {
 	env := webEnv()
 	for k, v := range map[string]string{
 		"LANGUAGE": "fi", "MAX_ACCOUNTS": "2", "IDLE_DAYS": "10", "PURGE_DAYS": "20", "DATA_DIR": "/x",
-		"KEY_FILE": "/y", "LISTEN": ":1", "HEALTH_LISTEN": ":2", "ORDERING": "on", "LOCK_MINUTES": "5", "QUOTE_SECONDS": "30",
+		"KEY_FILE": "/y", "LISTEN": ":1", "HEALTH_LISTEN": ":2", "ORDERING": "on", "QUOTE_SECONDS": "30",
 	} {
 		env["WOLT_MCP_"+k] = v
 	}
@@ -82,7 +82,7 @@ func TestOverridesAreRead(t *testing.T) {
 	}
 	if c.Language != "fi" || c.MaxAccounts != 2 || c.IdleAfter != 240*time.Hour || c.PurgeAfter != 480*time.Hour ||
 		c.DataDir != "/x" || c.KeyFile != "/y" || c.Listen != ":1" || c.HealthListen != ":2" || !c.Ordering ||
-		c.LockFor != 5*time.Minute || c.QuoteTTL != 30*time.Second {
+		c.QuoteTTL != 30*time.Second {
 		t.Fatalf("got %+v", c)
 	}
 }
@@ -109,7 +109,6 @@ func TestEachBadSettingIsRefused(t *testing.T) {
 		{"ordering other", Local, map[string]string{"ORDERING": "yes"}, "", "ORDERING is wrong"},
 		{"quote too low", Local, map[string]string{"QUOTE_SECONDS": "29"}, "", "QUOTE_SECONDS is wrong"},
 		{"quote too high", Local, map[string]string{"QUOTE_SECONDS": "901"}, "", "QUOTE_SECONDS is wrong"},
-		{"lock zero", Local, map[string]string{"LOCK_MINUTES": "0"}, "", "LOCK_MINUTES is wrong"},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {

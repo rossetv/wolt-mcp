@@ -102,7 +102,6 @@ the server exits.
 | `LISTEN` | `:8080` | site and `/mcp` |
 | `HEALTH_LISTEN` | `127.0.0.1:8081` | health check; answers with counts only |
 | `ORDERING` | `off` | `on` makes the ordering tools available |
-| `LOCK_MINUTES` | `30` | how long a store stays locked after an order of unknown outcome |
 | `QUOTE_SECONDS` | `300` | how long a prepared order's code stays valid (30 to 900) |
 
 The image checks itself with `/wolt-mcp health`.

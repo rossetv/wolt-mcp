@@ -47,7 +47,6 @@ type Config struct {
 	Listen       string
 	HealthListen string
 	Ordering     bool
-	LockFor      time.Duration
 	QuoteTTL     time.Duration
 }
 
@@ -141,7 +140,6 @@ func load(getenv func(string) string, userConfigDir func() (string, error), mode
 		bad("WOLT_MCP_ORDERING is wrong: it must be on or off")
 	}
 
-	c.LockFor = time.Duration(number("LOCK_MINUTES", 30, 1, 1_000_000)) * time.Minute
 	c.QuoteTTL = time.Duration(number("QUOTE_SECONDS", 300, 30, 900)) * time.Second
 
 	if len(problems) > 0 {
