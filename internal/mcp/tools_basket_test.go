@@ -1,0 +1,238 @@
+package mcp
+
+import (
+	"context"
+	"net/http/httptest"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/rossetv/wolt-mcp/internal/accounts"
+	"github.com/rossetv/wolt-mcp/internal/devwolt"
+	"github.com/rossetv/wolt-mcp/internal/shop"
+	"github.com/rossetv/wolt-mcp/internal/wolt"
+)
+
+const (
+	northsideID = "8103c4446a50ecfeeda48265"
+	cornerID    = "415423f56be2c870389b5259"
+	milkID      = "8d3adf81d8bd50a1bfaf646f"
+	beerID      = "3067f7b51f1016be633e471e"
+)
+
+// basketAccounts is the account fake with a saved address.
+type basketAccounts struct {
+	accountsFake
+	addresses accounts.AddressChoices
+	token     string
+}
+
+func (a *basketAccounts) WithSession(ctx context.Context, id string, fn func(context.Context, string) error) error {
+	if a.err != nil {
+		return a.err
+	}
+	return fn(ctx, a.token)
+}
+
+func (a *basketAccounts) Addresses(context.Context, string) (accounts.AddressChoices, error) {
+	return a.addresses, a.err
+}
+
+// quoter prices with the real shop.Quote, or gives no bill.
+type quoter struct {
+	c      *wolt.Client
+	noBill bool
+}
+
+func (q quoter) Update(context.Context, string, string, shop.Venue, []shop.Line) (wolt.Basket, []shop.Outcome, error) {
+	return wolt.Basket{}, nil, nil
+}
+
+func (q quoter) Quote(ctx context.Context, tok string, b wolt.Basket, addr wolt.Address) (shop.Bill, error) {
+	if q.noBill {
+		return shop.Bill{Basket: b, Subtotal: wolt.Money{Amount: 149, Currency: b.Currency}}, nil
+	}
+	return shop.Quote(ctx, q.c, tok, b, addr)
+}
+
+type basketEnv struct {
+	c   *Call
+	w   *wolt.Client
+	tok string
+}
+
+func newBasketEnv(t *testing.T, noBill bool) basketEnv {
+	t.Helper()
+	ts := httptest.NewServer(devwolt.New(devwolt.Options{}))
+	t.Cleanup(ts.Close)
+	var opts []wolt.Option
+	for _, h := range []wolt.Host{wolt.HostRestaurant, wolt.HostConsumer, wolt.HostAuth, wolt.HostPayment} {
+		opts = append(opts, wolt.WithBaseURL(h, ts.URL))
+	}
+	w := wolt.New(append(opts, wolt.WithLimiter(wolt.NewLimiter(1000, 1000, time.Now)))...)
+	tk, err := w.Refresh(t.Context(), devwolt.DevRefreshToken)
+	if err != nil {
+		t.Fatal(err)
+	}
+	acc := &basketAccounts{addresses: accounts.AddressChoices{
+		Addresses: []wolt.Address{{ID: "addr1", Name: "Home", Lat: 60.17, Lon: 24.94}}, ChosenID: "addr1"}}
+	acc.token = tk.Access
+	d := newDeps(t, acc)
+	d.Wolt, d.Shop = w, quoter{c: w, noBill: noBill}
+	return basketEnv{c: &Call{ID: "ann", d: d}, w: w, tok: tk.Access}
+}
+
+func (e basketEnv) put(t *testing.T, venue, id, name string, count int, price int64) {
+	t.Helper()
+	line := wolt.WriteLine{ID: id, Count: count, Name: name, Price: price}
+	if err := e.w.WriteBasket(t.Context(), e.tok, venue, "EUR", []wolt.WriteLine{line}); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func (e basketEnv) open(t *testing.T) []wolt.Basket {
+	t.Helper()
+	bs, err := e.w.Baskets(t.Context(), e.tok)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return bs
+}
+
+func TestViewBasketsShowsWoltsBillNotesAndTheGapToTheMinimum(t *testing.T) {
+	t.Parallel()
+	e := newBasketEnv(t, false)
+	e.put(t, northsideID, milkID, "Whole milk 1 l", 2, 298)
+	out, said, err := viewBaskets(t.Context(), e.c, viewIn{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	bs := out.(viewOut).Baskets
+	if len(bs) != 1 || !strings.Contains(said, "1 open basket") {
+		t.Fatalf("baskets %+v said %q", bs, said)
+	}
+	b := bs[0]
+	if !b.Priced || b.Total == nil || b.Total.Amount != "8.06" || len(b.Bill) == 0 {
+		t.Fatalf("bill = %+v", b)
+	}
+	labels := map[string]string{}
+	for _, r := range b.Bill {
+		labels[r.Untrusted.Text] = r.Amount.Amount
+	}
+	if labels["Small order fee"] != "1.50" || labels["Item subtotal"] != "2.98" {
+		t.Errorf("rows = %v", labels)
+	}
+	if len(b.Notes) != 1 || !strings.Contains(b.Notes[0].Text, "small order fee") {
+		t.Errorf("notes = %+v", b.Notes)
+	}
+	if b.Minimum == nil || b.Short == nil || b.Short.Amount != "7.02" || b.Minimum.Amount != "10.00" {
+		t.Errorf("minimum %+v short %+v", b.Minimum, b.Short)
+	}
+	if b.Link != "https://wolt.com/en/fin/helsinki/venue/northside-market" || b.Untrusted.Name != "Northside Market" {
+		t.Errorf("link %q name %q", b.Link, b.Untrusted.Name)
+	}
+	if l := b.Lines[0]; l.Quantity != 2 || l.Price.Amount != "2.98" || l.Untrusted.Name != "Whole milk 1 l" {
+		t.Errorf("line = %+v", l)
+	}
+}
+
+func TestViewBasketsForOneStoreLeavesTheOthersOut(t *testing.T) {
+	t.Parallel()
+	e := newBasketEnv(t, false)
+	e.put(t, northsideID, milkID, "Whole milk 1 l", 1, 149)
+	e.put(t, cornerID, beerID, "Lager", 1, 189)
+	out, _, err := viewBaskets(t.Context(), e.c, viewIn{Store: "Corner-Grocer"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if bs := out.(viewOut).Baskets; len(bs) != 1 || bs[0].StoreID != cornerID {
+		t.Fatalf("baskets = %+v", bs)
+	}
+	out, said, _ := viewBaskets(t.Context(), e.c, viewIn{Store: "nowhere"})
+	if len(out.(viewOut).Baskets) != 0 || !strings.Contains(said, "no open basket") {
+		t.Errorf("said %q", said)
+	}
+}
+
+func TestViewBasketsWithoutAWoltBillSaysFeesAreInTheAppAndKeepsTheRest(t *testing.T) {
+	t.Parallel()
+	e := newBasketEnv(t, true)
+	e.put(t, northsideID, milkID, "Whole milk 1 l", 1, 149)
+	out, _, err := viewBaskets(t.Context(), e.c, viewIn{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	b := out.(viewOut).Baskets[0]
+	if b.Priced || b.Total != nil || len(b.Bill) != 0 || !strings.Contains(b.Message, "Wolt app") {
+		t.Errorf("basket = %+v", b)
+	}
+	if len(b.Lines) != 1 || b.Subtotal.Amount != "1.49" || b.Link == "" {
+		t.Errorf("the rest was lost: %+v", b)
+	}
+}
+
+func TestViewBasketsWithNoSavedAddressStillShowsTheLines(t *testing.T) {
+	t.Parallel()
+	e := newBasketEnv(t, false)
+	e.c.d.Accounts.(*basketAccounts).addresses = accounts.AddressChoices{}
+	e.put(t, northsideID, milkID, "Whole milk 1 l", 1, 149)
+	out, _, err := viewBaskets(t.Context(), e.c, viewIn{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if b := out.(viewOut).Baskets[0]; b.Priced || len(b.Lines) != 1 {
+		t.Errorf("basket = %+v", b)
+	}
+}
+
+func TestClearBasketsRemovesOneStoreAndSaysWhich(t *testing.T) {
+	t.Parallel()
+	e := newBasketEnv(t, false)
+	e.put(t, northsideID, milkID, "Whole milk 1 l", 1, 149)
+	e.put(t, cornerID, beerID, "Lager", 1, 189)
+	out, said, err := clearBaskets(t.Context(), e.c, clearIn{Stores: []string{"northside-market", "nowhere"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	o := out.(clearOut)
+	if len(o.Cleared) != 1 || o.Cleared[0].StoreID != northsideID || o.Cleared[0].Untrusted.Name != "Northside Market" ||
+		len(o.NoBasket) != 1 || !strings.Contains(said, "Cleared 1") {
+		t.Fatalf("out %+v said %q", o, said)
+	}
+	if left := e.open(t); len(left) != 1 || left[0].VenueID != cornerID {
+		t.Errorf("left = %+v", left)
+	}
+}
+
+func TestClearBasketsAllRemovesEveryBasketAndNothingElseIsAsked(t *testing.T) {
+	t.Parallel()
+	e := newBasketEnv(t, false)
+	e.put(t, northsideID, milkID, "Whole milk 1 l", 1, 149)
+	e.put(t, cornerID, beerID, "Lager", 1, 189)
+	if _, _, err := clearBaskets(t.Context(), e.c, clearIn{}); err == nil {
+		t.Fatal("clearing with no store and no all was allowed")
+	}
+	if len(e.open(t)) != 2 {
+		t.Fatal("a refused clear removed baskets")
+	}
+	out, _, err := clearBaskets(t.Context(), e.c, clearIn{All: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(out.(clearOut).Cleared) != 2 || len(e.open(t)) != 0 {
+		t.Errorf("out %+v left %+v", out, e.open(t))
+	}
+}
+
+func TestBasketToolsAnswerAPersonWhoIsNotLinkedWithTheLinkText(t *testing.T) {
+	t.Parallel()
+	e := newBasketEnv(t, false)
+	e.c.d.Accounts.(*basketAccounts).err = accounts.ErrNotLinked
+	_, _, err := viewBaskets(t.Context(), e.c, viewIn{})
+	_, _, err2 := clearBaskets(t.Context(), e.c, clearIn{All: true})
+	for _, err := range []error{err, err2} {
+		if err == nil || !strings.Contains(problemText(err, site), site) {
+			t.Errorf("err = %v", err)
+		}
+	}
+}
