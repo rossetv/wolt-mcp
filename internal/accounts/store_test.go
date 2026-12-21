@@ -1,0 +1,208 @@
+package accounts
+
+import (
+	"errors"
+	"fmt"
+	"os"
+	"path/filepath"
+	"sync"
+	"testing"
+	"time"
+
+	"github.com/rossetv/wolt-mcp/internal/vault"
+	"github.com/rossetv/wolt-mcp/internal/wolt"
+)
+
+var noon = time.Date(2026, 3, 1, 12, 0, 0, 0, time.UTC)
+
+func newStore(t *testing.T) (*Store, string) {
+	t.Helper()
+	v, err := vault.New([]byte("0123456789abcdef0123456789abcdef"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	dir := t.TempDir()
+	return New(v, dir), dir
+}
+
+func TestUpdateKeepsBothWritersFields(t *testing.T) {
+	s, _ := newStore(t)
+	if err := s.Create("aa", noon); err != nil {
+		t.Fatal(err)
+	}
+	var wg sync.WaitGroup
+	for i := 0; i < 20; i++ {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			_ = s.Update("aa", func(r *Record) error {
+				r.Attempts = append(r.Attempts, Attempt{Key: fmt.Sprint(i)})
+				return nil
+			})
+		}()
+	}
+	wg.Wait()
+	rec, _ := s.Get("aa")
+	if len(rec.Attempts) != 20 {
+		t.Fatalf("lost updates: %d of 20", len(rec.Attempts))
+	}
+}
+
+func TestUpdateFailureWritesNothingAndMissingIsNotCreated(t *testing.T) {
+	s, _ := newStore(t)
+	if err := s.Update("bb", func(*Record) error { return nil }); !errors.Is(err, ErrNotFound) {
+		t.Fatalf("got %v", err)
+	}
+	if _, err := s.Get("bb"); !errors.Is(err, ErrNotFound) {
+		t.Fatalf("Get created a record: %v", err)
+	}
+	_ = s.Create("bb", noon)
+	_ = s.Update("bb", func(r *Record) error { r.State = Linked; return errors.New("no") })
+	if rec, _ := s.Get("bb"); rec.State != NotLinked {
+		t.Fatal("failed update was saved")
+	}
+}
+
+func TestRecordMovedToAnotherIDDoesNotOpen(t *testing.T) {
+	s, dir := newStore(t)
+	_ = s.Create("aa", noon)
+	if err := os.Rename(filepath.Join(dir, "accounts", "aa.json"), filepath.Join(dir, "accounts", "bb.json")); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.Get("bb"); err == nil || errors.Is(err, ErrNotFound) {
+		t.Fatalf("expected open failure, got %v", err)
+	}
+}
+
+func TestCreateCapHoldsUnderConcurrency(t *testing.T) {
+	s, _ := newStore(t)
+	var wg sync.WaitGroup
+	var mu sync.Mutex
+	refused := 0
+	for i := 0; i < MaxAccounts+10; i++ {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			if err := s.Create(fmt.Sprintf("id%d", i), noon); errors.Is(err, ErrTooManyAccounts) {
+				mu.Lock()
+				refused++
+				mu.Unlock()
+			} else if err != nil {
+				t.Error(err)
+			}
+		}()
+	}
+	wg.Wait()
+	ids, _ := s.List()
+	if len(ids) != MaxAccounts || refused != 10 {
+		t.Fatalf("files %d refused %d", len(ids), refused)
+	}
+	if err := s.Create("id0", noon); err != nil && len(ids) > 0 {
+		// an existing id is not a new account
+		if _, gerr := s.Get("id0"); gerr == nil {
+			t.Fatalf("existing id refused: %v", err)
+		}
+	}
+}
+
+func TestTouchUsedWritesOnlyWhenAnHourOld(t *testing.T) {
+	s, _ := newStore(t)
+	_ = s.Create("aa", noon)
+	_ = s.TouchUsed("aa", noon.Add(30*time.Minute))
+	if r, _ := s.Get("aa"); !r.LastUsed.Equal(noon) {
+		t.Fatal("written too soon")
+	}
+	_ = s.TouchUsed("aa", noon.Add(61*time.Minute))
+	if r, _ := s.Get("aa"); !r.LastUsed.Equal(noon.Add(61 * time.Minute)) {
+		t.Fatal("not written after an hour")
+	}
+}
+
+func TestUnlinkKeepsAttemptsAndSettings(t *testing.T) {
+	s, _ := newStore(t)
+	_ = s.Create("aa", noon)
+	_ = s.Update("aa", func(r *Record) error {
+		r.State = Linked
+		r.Session = &Session{Access: "a", Refresh: "r"}
+		r.Settings.CardID = "c1"
+		r.Attempts = []Attempt{{Key: "k", State: AttemptUnknown}}
+		return nil
+	})
+	if err := s.Unlink("aa"); err != nil {
+		t.Fatal(err)
+	}
+	r, _ := s.Get("aa")
+	if r.Session != nil || r.State != NotLinked || len(r.Attempts) != 1 || r.Settings.CardID != "c1" {
+		t.Fatalf("%+v", r)
+	}
+}
+
+func TestCountsIdlePurgeAndDelete(t *testing.T) {
+	s, _ := newStore(t)
+	for _, id := range []string{"a1", "b2", "c3"} {
+		_ = s.Create(id, noon)
+	}
+	_ = s.Update("a1", func(r *Record) error { r.State = Linked; r.LastUsed = noon.Add(-48 * time.Hour); return nil })
+	_ = s.Update("b2", func(r *Record) error { r.State = Expired; r.LastUsed = noon.Add(-100 * 24 * time.Hour); return nil })
+	c, _ := s.Counts()
+	if c != (Counts{Accounts: 3, Linked: 1, Expired: 1}) {
+		t.Fatalf("%+v", c)
+	}
+	idle, _ := s.Idle(noon, 24*time.Hour)
+	if len(idle) != 1 || idle[0] != "a1" {
+		t.Fatalf("idle %v", idle)
+	}
+	purge, _ := s.PurgeDue(noon, 90*24*time.Hour)
+	if len(purge) != 1 || purge[0] != "b2" {
+		t.Fatalf("purge %v", purge)
+	}
+	_ = s.Delete("b2")
+	if _, err := s.Get("b2"); !errors.Is(err, ErrNotFound) {
+		t.Fatal("not deleted")
+	}
+}
+
+func TestBadIDRefused(t *testing.T) {
+	s, _ := newStore(t)
+	if err := s.Create("../x", noon); !errors.Is(err, ErrBadID) {
+		t.Fatal(err)
+	}
+}
+
+func TestMarkStaleSendingOnDisk(t *testing.T) {
+	s, _ := newStore(t)
+	_ = s.Create("aa", noon)
+	_ = s.Update("aa", func(r *Record) error {
+		r.Attempts = []Attempt{{Key: "k", Store: "s", State: AttemptSending, StartedAt: noon}}
+		return nil
+	})
+	_ = s.MarkStaleSending(noon.Add(time.Minute))
+	r, _ := s.Get("aa")
+	if r.Attempts[0].State != AttemptUnknown {
+		t.Fatal(r.Attempts[0].State)
+	}
+}
+
+func TestStoreLockedAndPrune(t *testing.T) {
+	rec := &Record{Attempts: []Attempt{
+		{Key: "1", Store: "s", State: AttemptUnknown, StartedAt: noon.Add(-10 * time.Minute)},
+		{Key: "2", Store: "t", State: AttemptPlaced, StartedAt: noon.Add(-time.Minute), FinishedAt: noon.Add(-48 * time.Hour)},
+		{Key: "3", Store: "u", State: AttemptFailed, StartedAt: noon, FinishedAt: noon},
+	}}
+	if !StoreLocked(rec, "s", noon, 30*time.Minute) || StoreLocked(rec, "s", noon, 5*time.Minute) {
+		t.Fatal("unknown lock window wrong")
+	}
+	if StoreLocked(rec, "t", noon, time.Hour) {
+		t.Fatal("placed attempt locks")
+	}
+	PruneAttempts(rec, noon, 24*time.Hour)
+	if FindAttempt(rec, "2") != nil || FindAttempt(rec, "1") == nil || FindAttempt(rec, "3") == nil {
+		t.Fatalf("%+v", rec.Attempts)
+	}
+}
+
+func TestValidateLimit(t *testing.T) {
+	if ValidateLimit(wolt.Money{Amount: 1000}) == nil || ValidateLimit(wolt.Money{Currency: "EUR"}) == nil || ValidateLimit(wolt.Money{Amount: 1, Currency: "EUR"}) != nil {
+		t.Fatal("limit validation wrong")
+	}
+}

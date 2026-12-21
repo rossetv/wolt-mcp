@@ -1,0 +1,324 @@
+// Package accounts keeps one encrypted record per person.
+package accounts
+
+import (
+	"encoding/json"
+	"errors"
+	"fmt"
+	"os"
+	"path/filepath"
+	"strings"
+	"sync"
+	"time"
+
+	"github.com/rossetv/wolt-mcp/internal/vault"
+)
+
+// MaxAccounts is the most records a server keeps.
+const MaxAccounts = 50
+
+// LocalID is the id used in local mode.
+const LocalID = "local"
+
+var (
+	ErrNotFound        = errors.New("accounts: no such account")
+	ErrTooManyAccounts = errors.New("accounts: too many accounts")
+	ErrBadID           = errors.New("accounts: bad account id")
+)
+
+// State is where an account stands with Wolt.
+type State string
+
+const (
+	NotLinked State = "not_linked"
+	Linked    State = "linked"
+	Expired   State = "expired"
+)
+
+// Session holds Wolt tokens.
+type Session struct {
+	Access      string    `json:"access"`
+	Refresh     string    `json:"refresh"`
+	ExpiresAt   time.Time `json:"expires_at"`
+	RefreshedAt time.Time `json:"refreshed_at"`
+}
+
+// Record is everything kept for one person. The email is not in it.
+type Record struct {
+	ID       string    `json:"id"`
+	Created  time.Time `json:"created"`
+	LastUsed time.Time `json:"last_used"`
+	State    State     `json:"state"`
+	Session  *Session  `json:"session,omitempty"`
+	Settings Settings  `json:"settings"`
+	Attempts []Attempt `json:"attempts,omitempty"`
+}
+
+// Counts are numbers only, for the health check.
+type Counts struct {
+	Accounts int `json:"accounts"`
+	Linked   int `json:"linked"`
+	Expired  int `json:"expired"`
+}
+
+const touchEvery = time.Hour
+
+// Store reads and writes sealed records under <dir>/accounts.
+type Store struct {
+	v   *vault.Vault
+	dir string
+	mus sync.Map // id -> *sync.Mutex
+}
+
+// New returns a Store keeping its files under dataDir.
+func New(v *vault.Vault, dataDir string) *Store {
+	return &Store{v: v, dir: filepath.Join(dataDir, "accounts")}
+}
+
+func validID(id string) bool {
+	if id == "" || len(id) > 64 {
+		return false
+	}
+	for _, c := range id {
+		if !(c >= '0' && c <= '9' || c >= 'a' && c <= 'z') {
+			return false
+		}
+	}
+	return true
+}
+
+func (s *Store) path(id string) string { return filepath.Join(s.dir, id+".json") }
+
+func (s *Store) mutex(id string) *sync.Mutex {
+	m, _ := s.mus.LoadOrStore(id, &sync.Mutex{})
+	return m.(*sync.Mutex)
+}
+
+func (s *Store) read(id string) (Record, error) {
+	var rec Record
+	b, err := os.ReadFile(s.path(id))
+	if errors.Is(err, os.ErrNotExist) {
+		return rec, ErrNotFound
+	}
+	if err != nil {
+		return rec, err
+	}
+	plain, err := s.v.Open(b, []byte(id))
+	if err != nil {
+		return rec, fmt.Errorf("accounts: open %s: %w", id, err)
+	}
+	if err := json.Unmarshal(plain, &rec); err != nil {
+		return rec, fmt.Errorf("accounts: decode %s: %w", id, err)
+	}
+	return rec, nil
+}
+
+func (s *Store) write(rec Record) error {
+	plain, err := json.Marshal(rec)
+	if err != nil {
+		return err
+	}
+	sealed, err := s.v.Seal(plain, []byte(rec.ID))
+	if err != nil {
+		return err
+	}
+	return vault.WriteFileAtomic(s.path(rec.ID), sealed)
+}
+
+// Update is the only way to change a record: it locks, re-reads from disk,
+// applies fn, and writes back. If fn fails nothing is written.
+func (s *Store) Update(id string, fn func(*Record) error) error {
+	if !validID(id) {
+		return ErrBadID
+	}
+	m := s.mutex(id)
+	m.Lock()
+	defer m.Unlock()
+	unlock, err := vault.Lock(s.path(id))
+	if err != nil {
+		return err
+	}
+	defer unlock()
+	rec, err := s.read(id)
+	if err != nil {
+		return err
+	}
+	if err := fn(&rec); err != nil {
+		return err
+	}
+	rec.ID = id
+	return s.write(rec)
+}
+
+// Get returns a copy of a record for reading. It never creates one.
+func (s *Store) Get(id string) (Record, error) {
+	if !validID(id) {
+		return Record{}, ErrBadID
+	}
+	return s.read(id)
+}
+
+// Create makes an empty, not-linked record. It does nothing if one exists, and
+// fails with ErrTooManyAccounts when MaxAccounts records already exist.
+func (s *Store) Create(id string, now time.Time) error {
+	if !validID(id) {
+		return ErrBadID
+	}
+	unlockDir, err := vault.Lock(filepath.Join(s.dir, "_dir"))
+	if err != nil {
+		return err
+	}
+	defer unlockDir()
+	m := s.mutex(id)
+	m.Lock()
+	defer m.Unlock()
+	if _, err := os.Stat(s.path(id)); err == nil {
+		return nil
+	}
+	ids, err := s.List()
+	if err != nil {
+		return err
+	}
+	if len(ids) >= MaxAccounts {
+		return ErrTooManyAccounts
+	}
+	unlock, err := vault.Lock(s.path(id))
+	if err != nil {
+		return err
+	}
+	defer unlock()
+	return s.write(Record{ID: id, Created: now, LastUsed: now, State: NotLinked})
+}
+
+// TouchUsed records use, but writes only when the stored time is over an hour old.
+func (s *Store) TouchUsed(id string, now time.Time) error {
+	rec, err := s.Get(id)
+	if err != nil {
+		return err
+	}
+	if now.Sub(rec.LastUsed) < touchEvery {
+		return nil
+	}
+	return s.Update(id, func(r *Record) error {
+		if now.Sub(r.LastUsed) >= touchEvery {
+			r.LastUsed = now
+		}
+		return nil
+	})
+}
+
+// Unlink drops the session. Attempts and settings stay.
+func (s *Store) Unlink(id string) error {
+	return s.Update(id, func(r *Record) error {
+		r.Session = nil
+		r.State = NotLinked
+		return nil
+	})
+}
+
+// Delete removes a record. A missing one is not an error.
+func (s *Store) Delete(id string) error {
+	if !validID(id) {
+		return ErrBadID
+	}
+	m := s.mutex(id)
+	m.Lock()
+	defer m.Unlock()
+	unlock, err := vault.Lock(s.path(id))
+	if err != nil {
+		return err
+	}
+	defer unlock()
+	if err := os.Remove(s.path(id)); err != nil && !errors.Is(err, os.ErrNotExist) {
+		return err
+	}
+	return nil
+}
+
+// List returns the ids of all records.
+func (s *Store) List() ([]string, error) {
+	ents, err := os.ReadDir(s.dir)
+	if errors.Is(err, os.ErrNotExist) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	var ids []string
+	for _, e := range ents {
+		if name, ok := strings.CutSuffix(e.Name(), ".json"); ok && !e.IsDir() && validID(name) {
+			ids = append(ids, name)
+		}
+	}
+	return ids, nil
+}
+
+// each calls fn on every readable record; unreadable files are skipped.
+func (s *Store) each(fn func(Record)) error {
+	ids, err := s.List()
+	if err != nil {
+		return err
+	}
+	for _, id := range ids {
+		if rec, err := s.read(id); err == nil {
+			fn(rec)
+		}
+	}
+	return nil
+}
+
+// Counts returns how many accounts exist and how many are linked or expired.
+func (s *Store) Counts() (Counts, error) {
+	var c Counts
+	err := s.each(func(r Record) {
+		c.Accounts++
+		switch r.State {
+		case Linked:
+			c.Linked++
+		case Expired:
+			c.Expired++
+		}
+	})
+	return c, err
+}
+
+// Idle lists linked accounts not used for idleAfter; they get no keep-alive.
+func (s *Store) Idle(now time.Time, idleAfter time.Duration) ([]string, error) {
+	var out []string
+	err := s.each(func(r Record) {
+		if r.State == Linked && now.Sub(r.LastUsed) > idleAfter {
+			out = append(out, r.ID)
+		}
+	})
+	return out, err
+}
+
+// PurgeDue lists accounts not used for purgeAfter, whatever their state.
+func (s *Store) PurgeDue(now time.Time, purgeAfter time.Duration) ([]string, error) {
+	var out []string
+	err := s.each(func(r Record) {
+		if now.Sub(r.LastUsed) > purgeAfter {
+			out = append(out, r.ID)
+		}
+	})
+	return out, err
+}
+
+// MarkStaleSending runs at startup: any Sending attempt on disk is from a
+// process that is gone, so it becomes Unknown.
+func (s *Store) MarkStaleSending(now time.Time) error {
+	ids, err := s.List()
+	if err != nil {
+		return err
+	}
+	for _, id := range ids {
+		err := s.Update(id, func(r *Record) error {
+			MarkStaleSending(r, now)
+			return nil
+		})
+		if err != nil && !errors.Is(err, ErrNotFound) {
+			return err
+		}
+	}
+	return nil
+}
