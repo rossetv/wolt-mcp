@@ -61,7 +61,14 @@ func New(opts ...Option) *Client {
 	if c.limiter == nil {
 		c.limiter = NewLimiter(5, 5, c.now)
 	}
-	at, err := newAllowTransport(&http.Transport{Proxy: http.ProxyFromEnvironment}, c.bases, c.ordering)
+	at, err := newAllowTransport(&http.Transport{
+		Proxy:                 http.ProxyFromEnvironment,
+		MaxIdleConns:          2,
+		MaxIdleConnsPerHost:   2,
+		IdleConnTimeout:       90 * time.Second,
+		TLSHandshakeTimeout:   10 * time.Second,
+		ResponseHeaderTimeout: 20 * time.Second,
+	}, c.bases, c.ordering)
 	c.err = err
 	c.http = &http.Client{
 		Timeout:   timeout,
