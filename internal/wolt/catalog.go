@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"net/http"
 	"net/url"
+	"regexp"
 	"strconv"
 	"strings"
 )
@@ -94,7 +95,7 @@ func (c *Client) SearchStores(ctx context.Context, tok, query string, lat, lon f
 	for _, s := range out.Sections {
 		for _, it := range s.Items {
 			v := it.Venue
-			if v == nil || v.ID == "" || v.Slug == "" {
+			if v == nil || v.ID == "" || CheckSlug(v.Slug) != nil {
 				continue
 			}
 			stores = append(stores, Store{
@@ -259,7 +260,7 @@ func (r rawItem) item(cur string, cats []string) Item {
 	if r.OriginalPrice != nil && *r.OriginalPrice != r.Price {
 		it.OriginalPrice = &Money{*r.OriginalPrice, cur}
 	}
-	if u := r.UnitPrice; u != nil && u.Unit != "" {
+	if u := r.UnitPrice; u != nil && unitRE.MatchString(u.Unit) {
 		it.UnitPrice = unitText(u.Price, u.Base, cur, u.Unit)
 	}
 	if r.MaxQty != nil {
@@ -277,6 +278,9 @@ func (r rawItem) item(cur string, cats []string) Item {
 	}
 	return it
 }
+
+// unitRE is what a unit may look like ("kilogram", "100 g"); other text is not shown as a unit.
+var unitRE = regexp.MustCompile(`^[\p{L}\p{N} .]{1,24}$`)
 
 func jsonEmpty(b json.RawMessage) bool { return len(b) == 0 || string(b) == "null" }
 
