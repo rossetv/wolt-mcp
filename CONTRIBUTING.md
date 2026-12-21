@@ -12,17 +12,16 @@ wolt-mcp needs Go 1.27.5.
 ```bash
 git clone https://github.com/rossetv/wolt-mcp.git
 cd wolt-mcp
-go run ./cmd/dev   # the whole app on http://127.0.0.1:8080, against a pretend bank
+go run ./cmd/dev   # the whole app on http://127.0.0.1:8080, against a fake Wolt and a fake Access
 ```
 
 ## Checks
 
-CI requires every check below; `make check` runs them all. `gitleaks`, `golangci-lint` and `govulncheck` need to be on `PATH`.
+CI requires every check below; `make check` runs them all. `gitleaks` and `golangci-lint` need to be on `PATH`.
 
 ```bash
 make check      # secret scan, gofmt, go vet, golangci-lint and tests
 make test       # go test
-make browser    # headless Chrome checks, phone and computer, light and dark
 make hooks      # install a pre-push hook that runs make check and the secret scan
 ```
 
