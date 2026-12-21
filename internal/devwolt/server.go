@@ -39,8 +39,9 @@ type Options struct {
 // maxCalls is how many of the latest requests a Server remembers.
 const maxCalls = 1000
 
-// keepTokens is how many of the tokens it issued a Server still accepts.
-const keepTokens = 16
+// keepTokens is how many access tokens of one sign-in a Server still accepts. A refresh token
+// lasts until it is used, so one account's activity never ends another's.
+const keepTokens = 4
 
 // Call is one request the Server received.
 type Call struct{ Method, Host, Path string }
@@ -48,9 +49,10 @@ type Call struct{ Method, Host, Path string }
 // Server is an http.Handler. All its methods are safe for concurrent use.
 type Server struct {
 	mu        sync.Mutex
-	refresh   map[string]bool
+	refresh   map[string]string // refresh token to the sign-in it came from
 	signIn    map[string]bool
 	access    map[string]bool
+	chains    map[string][]string // access tokens of a sign-in, oldest first
 	n         int
 	signedOut bool
 	delay     time.Duration
@@ -62,7 +64,7 @@ type Server struct {
 
 // New returns a Server with no baskets.
 func New(o Options) *Server {
-	s := &Server{refresh: map[string]bool{}, signIn: map[string]bool{}, access: map[string]bool{},
+	s := &Server{refresh: map[string]string{}, signIn: map[string]bool{}, access: map[string]bool{}, chains: map[string][]string{},
 		failures: map[string][]int{}, baskets: map[string]*basket{}}
 	if len(o.RefreshTokens) == 0 {
 		o.RefreshTokens = []string{DevRefreshToken}
@@ -71,7 +73,7 @@ func New(o Options) *Server {
 		o.SignInTokens = []string{DevSignInToken}
 	}
 	for _, t := range o.RefreshTokens {
-		s.refresh[t] = true
+		s.refresh[t] = t
 	}
 	for _, t := range o.SignInTokens {
 		s.signIn[t] = true
@@ -245,11 +247,14 @@ func (s *Server) token(w http.ResponseWriter, r *http.Request) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	var known bool
+	var chain, used string
 	switch r.PostForm.Get("grant_type") {
 	case "refresh_token":
-		known = s.refresh[r.PostForm.Get("refresh_token")]
+		used = r.PostForm.Get("refresh_token")
+		chain, known = s.refresh[used]
 	case "email_login":
-		known = s.signIn[r.PostForm.Get("token")]
+		chain = r.PostForm.Get("token")
+		known = s.signIn[chain]
 	default:
 		writeJSON(w, http.StatusBadRequest, map[string]any{"error": "unsupported_grant_type"})
 		return
@@ -260,9 +265,15 @@ func (s *Server) token(w http.ResponseWriter, r *http.Request) {
 	}
 	s.n++
 	acc, ref := fmt.Sprintf("dev-access-%d", s.n), fmt.Sprintf("dev-refresh-%d", s.n)
-	s.access[acc], s.refresh[ref] = true, true
-	delete(s.access, fmt.Sprintf("dev-access-%d", s.n-keepTokens))
-	delete(s.refresh, fmt.Sprintf("dev-refresh-%d", s.n-keepTokens))
+	if chain != used { // the tokens a Server starts with stay valid; the ones it issues work once
+		delete(s.refresh, used)
+	}
+	s.access[acc], s.refresh[ref] = true, chain
+	s.chains[chain] = append(s.chains[chain], acc)
+	for len(s.chains[chain]) > keepTokens {
+		delete(s.access, s.chains[chain][0])
+		s.chains[chain] = s.chains[chain][1:]
+	}
 	writeJSON(w, 200, map[string]any{"access_token": acc, "refresh_token": ref, "expires_in": 1800, "token_type": "Bearer"})
 }
 

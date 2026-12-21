@@ -237,12 +237,44 @@ func TestMemoryStaysBounded(t *testing.T) {
 	if n := len(e.s.Calls()); n != maxCalls {
 		t.Fatalf("kept %d calls, want %d", n, maxCalls)
 	}
+	_, out := e.post("/v1/wauth2/access_token", "", "grant_type=refresh_token&refresh_token="+DevRefreshToken)
+	ref, _ := out["refresh_token"].(string)
 	for i := 0; i < 3*keepTokens; i++ {
-		e.post("/v1/wauth2/access_token", "", "grant_type=refresh_token&refresh_token="+DevRefreshToken)
+		_, out := e.post("/v1/wauth2/access_token", "", "grant_type=refresh_token&refresh_token="+ref)
+		ref, _ = out["refresh_token"].(string)
 	}
 	e.s.mu.Lock()
 	defer e.s.mu.Unlock()
-	if len(e.s.access) > keepTokens || len(e.s.refresh) > keepTokens+1 {
+	if len(e.s.access) > keepTokens || len(e.s.refresh) != 2 { // the starting token and the latest issued
 		t.Fatalf("tokens kept: %d access, %d refresh", len(e.s.access), len(e.s.refresh))
+	}
+}
+
+func TestOneAccountsActivityKeepsAnotherRefreshTokenAlive(t *testing.T) {
+	e := newEnv(t)
+	e.s.mu.Lock()
+	e.s.refresh["idle-refresh"] = "idle-refresh"
+	e.s.mu.Unlock()
+	_, out := e.post("/v1/wauth2/access_token", "", "grant_type=refresh_token&refresh_token="+DevRefreshToken)
+	ref, _ := out["refresh_token"].(string)
+	for i := 0; i < 5*keepTokens; i++ {
+		_, out := e.post("/v1/wauth2/access_token", "", "grant_type=refresh_token&refresh_token="+ref)
+		ref, _ = out["refresh_token"].(string)
+	}
+	if code, _ := e.post("/v1/wauth2/access_token", "", "grant_type=refresh_token&refresh_token=idle-refresh"); code != 200 {
+		t.Fatalf("idle refresh token dropped: %d", code)
+	}
+}
+
+func TestARefreshTokenWorksOnce(t *testing.T) {
+	e := newEnv(t)
+	_, out := e.post("/v1/wauth2/access_token", "", "grant_type=refresh_token&refresh_token="+DevRefreshToken)
+	ref, _ := out["refresh_token"].(string)
+	body := "grant_type=refresh_token&refresh_token=" + ref
+	if code, _ := e.post("/v1/wauth2/access_token", "", body); code != 200 {
+		t.Fatalf("first use: %d", code)
+	}
+	if code, _ := e.post("/v1/wauth2/access_token", "", body); code != 400 {
+		t.Fatalf("second use: %d", code)
 	}
 }
