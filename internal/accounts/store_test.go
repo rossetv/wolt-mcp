@@ -201,7 +201,11 @@ func TestStoreLockedAndPrune(t *testing.T) {
 	if StoreLocked(rec, "t", noon, time.Hour) {
 		t.Fatal("placed attempt locks")
 	}
+	rec.Attempts = append(rec.Attempts, Attempt{Key: "4", Store: "v", State: AttemptUnknown, StartedAt: noon.Add(-91 * 24 * time.Hour)})
 	PruneAttempts(rec, noon, 24*time.Hour)
+	if FindAttempt(rec, "4") != nil {
+		t.Fatal("old unknown attempt kept")
+	}
 	if FindAttempt(rec, "2") != nil || FindAttempt(rec, "1") == nil || FindAttempt(rec, "3") == nil {
 		t.Fatalf("%+v", rec.Attempts)
 	}
@@ -210,5 +214,80 @@ func TestStoreLockedAndPrune(t *testing.T) {
 func TestValidateLimit(t *testing.T) {
 	if ValidateLimit(wolt.Money{Amount: 1000}) == nil || ValidateLimit(wolt.Money{Currency: "EUR"}) == nil || ValidateLimit(wolt.Money{Amount: 1, Currency: "EUR"}) != nil {
 		t.Fatal("limit validation wrong")
+	}
+}
+
+func TestTwoStoresOnOneFolderKeepBothWritersFields(t *testing.T) {
+	a, dir := newStore(t)
+	b := New(a.v, dir, 50)
+	if err := a.Create("aa", noon); err != nil {
+		t.Fatal(err)
+	}
+	var wg sync.WaitGroup
+	for i := 0; i < 30; i++ {
+		for _, w := range []struct {
+			s   *Store
+			set func(*Record)
+		}{
+			{a, func(r *Record) { r.Attempts = append(r.Attempts, Attempt{Key: fmt.Sprint(i)}) }},
+			{b, func(r *Record) { r.Settings.CardLabel += "x" }},
+		} {
+			wg.Add(1)
+			go func() {
+				defer wg.Done()
+				_ = w.s.Update("aa", func(r *Record) error { w.set(r); return nil })
+			}()
+		}
+	}
+	wg.Wait()
+	rec, _ := a.Get("aa")
+	if len(rec.Attempts) != 30 || len(rec.Settings.CardLabel) != 30 {
+		t.Fatalf("lost updates: %d attempts, %d label chars", len(rec.Attempts), len(rec.Settings.CardLabel))
+	}
+}
+
+func TestMarkStaleSendingSkipsUnreadableAndWritesOnlyChanges(t *testing.T) {
+	s, dir := newStore(t)
+	for _, id := range []string{"aa", "bb", "cc"} {
+		_ = s.Create(id, noon)
+	}
+	_ = s.Update("cc", func(r *Record) error {
+		r.Attempts = []Attempt{{Key: "k", Store: "s", State: AttemptSending, StartedAt: noon}}
+		return nil
+	})
+	// aa will not open: its file is another record's.
+	b, _ := os.ReadFile(filepath.Join(dir, "accounts", "bb.json"))
+	if err := os.WriteFile(filepath.Join(dir, "accounts", "aa.json"), b, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	stat := func(id string) time.Time {
+		fi, err := os.Stat(filepath.Join(dir, "accounts", id+".json"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		return fi.ModTime()
+	}
+	before := stat("bb")
+	time.Sleep(20 * time.Millisecond)
+	if err := s.MarkStaleSending(noon.Add(time.Minute)); err != nil {
+		t.Fatal(err)
+	}
+	if r, _ := s.Get("cc"); r.Attempts[0].State != AttemptUnknown {
+		t.Fatal("record after the unreadable one was not processed")
+	}
+	if !stat("bb").Equal(before) {
+		t.Fatal("unchanged record was rewritten")
+	}
+}
+
+func TestDeleteLeavesNoMutexBehind(t *testing.T) {
+	s, _ := newStore(t)
+	_ = s.Create("aa", noon)
+	_ = s.Update("aa", func(*Record) error { return nil })
+	if err := s.Delete("aa"); err != nil {
+		t.Fatal(err)
+	}
+	if n := len(s.mus); n != 0 {
+		t.Fatalf("%d mutexes kept", n)
 	}
 }

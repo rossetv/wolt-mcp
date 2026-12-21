@@ -77,13 +77,19 @@ func MarkStaleSending(rec *Record, now time.Time) bool {
 	return changed
 }
 
+// unknownKeepFor is how long an Unknown attempt is kept, far past any store lock.
+const unknownKeepFor = 90 * 24 * time.Hour
+
 // PruneAttempts drops Placed and Failed attempts finished more than keepFor
-// ago. Unknown and Sending ones stay until resolved.
+// ago, and Unknown ones started more than 90 days ago. Sending ones stay.
 func PruneAttempts(rec *Record, now time.Time, keepFor time.Duration) {
 	kept := rec.Attempts[:0]
 	for _, a := range rec.Attempts {
 		resolved := a.State == AttemptPlaced || a.State == AttemptFailed
 		if resolved && now.Sub(a.FinishedAt) > keepFor {
+			continue
+		}
+		if a.State == AttemptUnknown && now.Sub(a.StartedAt) > unknownKeepFor {
 			continue
 		}
 		kept = append(kept, a)

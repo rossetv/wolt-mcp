@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"log"
 	"os"
 	"path/filepath"
 	"strings"
@@ -65,12 +66,19 @@ type Store struct {
 	v   *vault.Vault
 	dir string
 	max int
-	mus sync.Map // id -> *sync.Mutex
+	mu  sync.Mutex // guards mus
+	mus map[string]*idMutex
+}
+
+// idMutex is a per-id mutex that is dropped from the map once nobody holds or waits for it.
+type idMutex struct {
+	sync.Mutex
+	refs int
 }
 
 // New returns a Store keeping its files under dataDir and at most maxAccounts records.
 func New(v *vault.Vault, dataDir string, maxAccounts int) *Store {
-	return &Store{v: v, dir: filepath.Join(dataDir, "accounts"), max: maxAccounts}
+	return &Store{v: v, dir: filepath.Join(dataDir, "accounts"), max: maxAccounts, mus: map[string]*idMutex{}}
 }
 
 func validID(id string) bool {
@@ -87,9 +95,25 @@ func validID(id string) bool {
 
 func (s *Store) path(id string) string { return filepath.Join(s.dir, id+".json") }
 
-func (s *Store) mutex(id string) *sync.Mutex {
-	m, _ := s.mus.LoadOrStore(id, &sync.Mutex{})
-	return m.(*sync.Mutex)
+// lockID takes the in-process lock for id and returns the function that frees it.
+func (s *Store) lockID(id string) func() {
+	s.mu.Lock()
+	m := s.mus[id]
+	if m == nil {
+		m = &idMutex{}
+		s.mus[id] = m
+	}
+	m.refs++
+	s.mu.Unlock()
+	m.Lock()
+	return func() {
+		m.Unlock()
+		s.mu.Lock()
+		if m.refs--; m.refs == 0 {
+			delete(s.mus, id)
+		}
+		s.mu.Unlock()
+	}
 }
 
 func (s *Store) read(id string) (Record, error) {
@@ -129,9 +153,7 @@ func (s *Store) Update(id string, fn func(*Record) error) error {
 	if !validID(id) {
 		return ErrBadID
 	}
-	m := s.mutex(id)
-	m.Lock()
-	defer m.Unlock()
+	defer s.lockID(id)()
 	unlock, err := vault.Lock(s.path(id))
 	if err != nil {
 		return err
@@ -167,9 +189,7 @@ func (s *Store) Create(id string, now time.Time) error {
 		return err
 	}
 	defer unlockDir()
-	m := s.mutex(id)
-	m.Lock()
-	defer m.Unlock()
+	defer s.lockID(id)()
 	if _, err := os.Stat(s.path(id)); err == nil {
 		return nil
 	}
@@ -219,9 +239,7 @@ func (s *Store) Delete(id string) error {
 	if !validID(id) {
 		return ErrBadID
 	}
-	m := s.mutex(id)
-	m.Lock()
-	defer m.Unlock()
+	defer s.lockID(id)()
 	unlock, err := vault.Lock(s.path(id))
 	if err != nil {
 		return err
@@ -303,19 +321,25 @@ func (s *Store) PurgeDue(now time.Time, purgeAfter time.Duration) ([]string, err
 }
 
 // MarkStaleSending runs at startup: any Sending attempt on disk is from a
-// process that is gone, so it becomes Unknown.
+// process that is gone, so it becomes Unknown. Records that will not open are
+// skipped (logged by a short id), and only records that change are written.
 func (s *Store) MarkStaleSending(now time.Time) error {
 	ids, err := s.List()
 	if err != nil {
 		return err
 	}
+	errNoChange := errors.New("no change")
 	for _, id := range ids {
 		err := s.Update(id, func(r *Record) error {
-			MarkStaleSending(r, now)
+			if !MarkStaleSending(r, now) {
+				return errNoChange
+			}
 			return nil
 		})
-		if err != nil && !errors.Is(err, ErrNotFound) {
-			return err
+		switch {
+		case err == nil, errors.Is(err, errNoChange), errors.Is(err, ErrNotFound):
+		default:
+			log.Printf("accounts: skipping record %.4s at startup", id)
 		}
 	}
 	return nil
