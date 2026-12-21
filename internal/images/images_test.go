@@ -1,0 +1,183 @@
+package images
+
+import (
+	"bytes"
+	"context"
+	"crypto/tls"
+	"crypto/x509"
+	"image"
+	"image/color"
+	"image/jpeg"
+	"image/png"
+	"net"
+	"net/http"
+	"net/http/httptest"
+	"strings"
+	"testing"
+)
+
+func encodePNG(w, h int) []byte {
+	m := image.NewRGBA(image.Rect(0, 0, w, h))
+	for x := 0; x < w; x++ {
+		m.Set(x, 0, color.RGBA{200, 10, 10, 255})
+	}
+	var b bytes.Buffer
+	_ = png.Encode(&b, m)
+	return b.Bytes()
+}
+
+func encodeJPEG(w, h int) []byte {
+	var b bytes.Buffer
+	_ = jpeg.Encode(&b, image.NewRGBA(image.Rect(0, 0, w, h)), nil)
+	return b.Bytes()
+}
+
+// a minimal valid 1x1 lossless WebP
+var tinyWebP = []byte{
+	0x52, 0x49, 0x46, 0x46, 0x1a, 0x00, 0x00, 0x00, 0x57, 0x45, 0x42, 0x50, 0x56, 0x50, 0x38, 0x4c,
+	0x0d, 0x00, 0x00, 0x00, 0x2f, 0x00, 0x00, 0x00, 0x10, 0x07, 0x10, 0x11, 0x11, 0x88, 0x88, 0xfe,
+	0x07, 0x00,
+}
+
+// newFetcher serves h over TLS and maps every host to it.
+func newFetcher(t *testing.T, h http.Handler) *Fetcher {
+	t.Helper()
+	srv := httptest.NewTLSServer(h)
+	t.Cleanup(srv.Close)
+	pool := x509.NewCertPool()
+	pool.AddCert(srv.Certificate())
+	tr := &http.Transport{
+		TLSClientConfig: &tls.Config{RootCAs: pool, ServerName: "example.com"},
+		DialContext: func(ctx context.Context, _, _ string) (net.Conn, error) {
+			return (&net.Dialer{}).DialContext(ctx, "tcp", srv.Listener.Addr().String())
+		},
+	}
+	return New(Options{Transport: tr, MinInterval: 1})
+}
+
+func serve(body []byte) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { w.Write(body) })
+}
+
+const okURL = "https://wolt-menu-images-cdn.wolt.com/a/b.jpg?secret=abc"
+
+func TestRefusesForeignURLs(t *testing.T) {
+	f := New(Options{})
+	for _, u := range []string{
+		"http://wolt-menu-images-cdn.wolt.com/a.jpg",
+		"https://evil.example/a.jpg",
+		"https://wolt-menu-images-cdn.wolt.com.evil.example/a.jpg",
+		"https://user:pw@imageproxy.wolt.com/a.jpg",
+		"https://imageproxy.wolt.com:8443/a.jpg",
+		"file:///etc/passwd",
+		"",
+	} {
+		if _, err := f.Fetch(context.Background(), u); err == nil {
+			t.Errorf("%q accepted", u)
+		}
+	}
+}
+
+func TestAcceptsBothHosts(t *testing.T) {
+	for _, h := range []string{"wolt-menu-images-cdn.wolt.com", "imageproxy.wolt.com"} {
+		if err := ValidateURL("https://" + h + "/x"); err != nil {
+			t.Errorf("%s: %v", h, err)
+		}
+	}
+}
+
+func TestDownscalesKeepingAspectAndNeverUpscales(t *testing.T) {
+	cases := []struct {
+		name string
+		data []byte
+		w, h int
+	}{
+		{"wide png", encodePNG(1024, 256), 512, 128},
+		{"tall jpeg", encodeJPEG(300, 1500), 102, 512},
+		{"small stays", encodePNG(40, 30), 40, 30},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			img, err := newFetcher(t, serve(c.data)).Fetch(context.Background(), okURL)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if img.MIMEType != "image/jpeg" || img.Width != c.w || img.Height != c.h {
+				t.Fatalf("got %s %dx%d", img.MIMEType, img.Width, img.Height)
+			}
+			cfg, err := jpeg.DecodeConfig(bytes.NewReader(img.Data))
+			if err != nil || cfg.Width != c.w || cfg.Height != c.h {
+				t.Fatalf("bytes are not the reported jpeg: %v %+v", err, cfg)
+			}
+		})
+	}
+}
+
+func TestAcceptsWebP(t *testing.T) {
+	img, err := newFetcher(t, serve(tinyWebP)).Fetch(context.Background(), okURL)
+	if err != nil || img.Width != 1 {
+		t.Fatalf("%v %+v", err, img.Width)
+	}
+}
+
+func TestFormatIsSniffedNotTrustedFromHeader(t *testing.T) {
+	h := http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("Content-Type", "image/jpeg")
+		w.Write([]byte("<html>not an image</html>"))
+	})
+	if _, err := newFetcher(t, h).Fetch(context.Background(), okURL); err == nil {
+		t.Fatal("html accepted")
+	}
+}
+
+func TestRefusesOver5MB(t *testing.T) {
+	big := append(encodePNG(10, 10), make([]byte, 5<<20)...)
+	if _, err := newFetcher(t, serve(big)).Fetch(context.Background(), okURL); err == nil {
+		t.Fatal("oversize accepted")
+	}
+}
+
+func TestRefusesOver16Megapixels(t *testing.T) {
+	// A flat image compresses to a few KB but is 5000x4000 = 20 MP.
+	if _, err := newFetcher(t, serve(encodePNG(5000, 4000))).Fetch(context.Background(), okURL); err == nil {
+		t.Fatal("20 MP accepted")
+	}
+}
+
+func TestRedirectsAreNotFollowed(t *testing.T) {
+	hit := false
+	h := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/final" {
+			hit = true
+			w.Write(encodePNG(5, 5))
+			return
+		}
+		http.Redirect(w, r, "/final", http.StatusFound)
+	})
+	if _, err := newFetcher(t, h).Fetch(context.Background(), okURL); err == nil || hit {
+		t.Fatalf("redirect followed: err=%v hit=%v", err, hit)
+	}
+}
+
+func TestErrorsNeverLeakQuery(t *testing.T) {
+	f := newFetcher(t, http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		http.Error(w, "no", http.StatusNotFound)
+	}))
+	closed := New(Options{Transport: roundTripFail{}, MinInterval: 1})
+	for _, ff := range []*Fetcher{f, closed} {
+		_, err := ff.Fetch(context.Background(), okURL)
+		if err == nil || strings.Contains(err.Error(), "secret") {
+			t.Fatalf("err = %v", err)
+		}
+	}
+}
+
+type roundTripFail struct{}
+
+func (roundTripFail) RoundTrip(r *http.Request) (*http.Response, error) {
+	return nil, &net.OpError{Op: "dial", Err: errString("boom " + r.URL.String())}
+}
+
+type errString string
+
+func (e errString) Error() string { return string(e) }

@@ -1,0 +1,191 @@
+// Package images fetches item pictures from Wolt's image servers and
+// downscales them so they are small enough to hand to Claude.
+package images
+
+import (
+	"bytes"
+	"context"
+	"errors"
+	"fmt"
+	"image"
+	"image/jpeg"
+	"image/png"
+	"io"
+	"net/http"
+	"net/url"
+	"strings"
+	"sync"
+	"time"
+
+	"golang.org/x/image/draw"
+	"golang.org/x/image/webp"
+)
+
+const (
+	maxBytes     = 5 << 20
+	maxPixels    = 16_000_000
+	maxSide      = 512
+	jpegQuality  = 80
+	fetchTimeout = 20 * time.Second
+)
+
+var allowedHosts = map[string]bool{
+	"wolt-menu-images-cdn.wolt.com": true,
+	"imageproxy.wolt.com":           true,
+}
+
+// Image is a downscaled JPEG.
+type Image struct {
+	Data     []byte
+	MIMEType string
+	Width    int
+	Height   int
+}
+
+// Options configure a Fetcher. The zero value is usable.
+type Options struct {
+	// Transport overrides the HTTP transport (tests). Default honours proxy env vars.
+	Transport http.RoundTripper
+	// MinInterval is the gap kept between requests; default 200ms.
+	MinInterval time.Duration
+}
+
+// Fetcher downloads and downscales pictures.
+type Fetcher struct {
+	client *http.Client
+	gap    time.Duration
+
+	mu   sync.Mutex
+	next time.Time
+}
+
+// New returns a Fetcher.
+func New(o Options) *Fetcher {
+	rt := o.Transport
+	if rt == nil {
+		rt = &http.Transport{Proxy: http.ProxyFromEnvironment}
+	}
+	gap := o.MinInterval
+	if gap == 0 {
+		gap = 200 * time.Millisecond
+	}
+	return &Fetcher{
+		gap: gap,
+		client: &http.Client{
+			Transport:     rt,
+			Timeout:       fetchTimeout,
+			CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
+		},
+	}
+}
+
+// ValidateURL reports whether raw points at one of Wolt's image servers.
+func ValidateURL(raw string) error {
+	u, err := url.Parse(raw)
+	if err != nil {
+		return errors.New("images: invalid picture address")
+	}
+	if u.Scheme != "https" || !allowedHosts[u.Hostname()] || u.User != nil || u.Port() != "" || u.Opaque != "" {
+		return fmt.Errorf("images: picture host not allowed: %s", u.Hostname())
+	}
+	return nil
+}
+
+func (f *Fetcher) wait(ctx context.Context) error {
+	f.mu.Lock()
+	now := time.Now()
+	at := f.next
+	if at.Before(now) {
+		at = now
+	}
+	f.next = at.Add(f.gap)
+	f.mu.Unlock()
+	if d := at.Sub(now); d > 0 {
+		t := time.NewTimer(d)
+		defer t.Stop()
+		select {
+		case <-t.C:
+		case <-ctx.Done():
+			return ctx.Err()
+		}
+	}
+	return nil
+}
+
+// Fetch downloads the picture at rawURL and returns it as a JPEG of at most 512 px per side.
+func (f *Fetcher) Fetch(ctx context.Context, rawURL string) (Image, error) {
+	if err := ValidateURL(rawURL); err != nil {
+		return Image{}, err
+	}
+	if err := f.wait(ctx); err != nil {
+		return Image{}, err
+	}
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, rawURL, nil)
+	if err != nil {
+		return Image{}, errors.New("images: invalid picture address")
+	}
+	resp, err := f.client.Do(req)
+	if err != nil {
+		if ctx.Err() != nil {
+			return Image{}, ctx.Err()
+		}
+		// Transport errors can embed the full URL; keep the query out of ours.
+		msg := err.Error()
+		if q := req.URL.RawQuery; q != "" {
+			msg = strings.ReplaceAll(msg, q, "REDACTED")
+		}
+		return Image{}, errors.New("images: fetch failed: " + msg)
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		return Image{}, fmt.Errorf("images: picture server answered %d", resp.StatusCode)
+	}
+	body, err := io.ReadAll(io.LimitReader(resp.Body, maxBytes+1))
+	if err != nil {
+		return Image{}, fmt.Errorf("images: read failed: %w", err)
+	}
+	if len(body) > maxBytes {
+		return Image{}, errors.New("images: picture larger than 5 MB")
+	}
+	return process(body)
+}
+
+func process(body []byte) (Image, error) {
+	cfg, format, err := image.DecodeConfig(bytes.NewReader(body))
+	if err != nil {
+		return Image{}, errors.New("images: not a JPEG, PNG or WebP picture")
+	}
+	if cfg.Width <= 0 || cfg.Height <= 0 || cfg.Width*cfg.Height > maxPixels {
+		return Image{}, errors.New("images: picture has too many pixels")
+	}
+	_ = format
+	src, _, err := image.Decode(bytes.NewReader(body))
+	if err != nil {
+		return Image{}, errors.New("images: picture could not be decoded")
+	}
+	w, h := cfg.Width, cfg.Height
+	if w > maxSide || h > maxSide {
+		if w >= h {
+			h = max(1, h*maxSide/w)
+			w = maxSide
+		} else {
+			w = max(1, w*maxSide/h)
+			h = maxSide
+		}
+	}
+	dst := image.NewRGBA(image.Rect(0, 0, w, h))
+	// White background so transparent PNG/WebP pixels do not turn black in JPEG.
+	draw.Draw(dst, dst.Bounds(), image.White, image.Point{}, draw.Src)
+	draw.CatmullRom.Scale(dst, dst.Bounds(), src, src.Bounds(), draw.Over, nil)
+	var out bytes.Buffer
+	if err := jpeg.Encode(&out, dst, &jpeg.Options{Quality: jpegQuality}); err != nil {
+		return Image{}, errors.New("images: encoding failed")
+	}
+	return Image{Data: out.Bytes(), MIMEType: "image/jpeg", Width: w, Height: h}, nil
+}
+
+func init() {
+	// webp registers itself with image.Decode on import; png and jpeg likewise.
+	_ = webp.Decode
+	_ = png.Decode
+}
