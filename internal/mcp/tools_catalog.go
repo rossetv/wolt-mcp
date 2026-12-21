@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"time"
 
 	sdk "github.com/modelcontextprotocol/go-sdk/mcp"
 
@@ -36,8 +37,8 @@ type storeOut struct {
 }
 
 type findStoresOut struct {
-	Address string     `json:"address"`
-	Stores  []storeOut `json:"stores"`
+	Untrusted Untrusted  `json:"untrusted"` // the address's name
+	Stores    []storeOut `json:"stores"`
 }
 
 type searchItemsIn struct {
@@ -121,7 +122,7 @@ func findStores(ctx context.Context, c *Call, in findStoresIn) (any, string, err
 	if err != nil {
 		return nil, "", err
 	}
-	out := findStoresOut{Address: shortened(addr.Name), Stores: []storeOut{}}
+	out := findStoresOut{Untrusted: Untrusted{Name: shortened(addr.Name)}, Stores: []storeOut{}}
 	err = c.Session(ctx, func(ctx context.Context, tok string) error {
 		found, err := c.d.Wolt.SearchStores(ctx, tok, shortened(in.Query), addr.Lat, addr.Lon)
 		if err != nil {
@@ -135,7 +136,8 @@ func findStores(ctx context.Context, c *Call, in findStoresIn) (any, string, err
 				Rating: s.Rating, Untrusted: Untrusted{Name: shortened(s.Name)}}
 			// A store whose details cannot be read is still listed, without them.
 			if v, err := c.d.Wolt.VenueDynamic(ctx, tok, s.Slug, addr.Lat, addr.Lon); err == nil {
-				o.Open, o.ClosesAt = &v.Open, v.ClosesAt
+				o.Open = &v.Open
+				o.ClosesAt = closingTime(v.ClosesAt)
 				if v.EstimateMinutes > 0 {
 					o.EstimateMinutes = v.EstimateMinutes
 				}
@@ -153,9 +155,18 @@ func findStores(ctx context.Context, c *Call, in findStoresIn) (any, string, err
 		return nil, "", err
 	}
 	if len(out.Stores) == 0 {
-		return out, "No store that delivers to " + out.Address + " matched.", nil
+		return out, "No store that delivers to the chosen address matched.", nil
 	}
-	return out, fmt.Sprintf("%d stores deliver to %s.", len(out.Stores), out.Address), nil
+	return out, fmt.Sprintf("%d stores deliver to the chosen address.", len(out.Stores)), nil
+}
+
+// closingTime is Wolt's closing time in RFC 3339, or "" when it is not a time.
+func closingTime(s string) string {
+	t, err := time.Parse(time.RFC3339, s)
+	if err != nil {
+		return ""
+	}
+	return t.Format(time.RFC3339)
 }
 
 // currency reads the store's currency for the delivery address.

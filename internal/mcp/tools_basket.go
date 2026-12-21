@@ -63,6 +63,9 @@ func renderBill(lang string, b shop.Bill) (basketView, error) {
 		Untrusted: Untrusted{Name: shortened(bk.Name)}}
 	var err error
 	for _, l := range bk.Items {
+		if wolt.CheckID(l.ID) != nil {
+			continue
+		}
 		lv := lineView{ID: l.ID, Quantity: l.Count, Available: l.Available, Untrusted: Untrusted{Name: shortened(l.Name)}}
 		if l.Weighted != nil {
 			lv.Grams = l.Weighted.PurchasedGrams
@@ -115,6 +118,11 @@ func renderBill(lang string, b shop.Bill) (basketView, error) {
 	return v, nil
 }
 
+// plainBasket reports whether Wolt's store id and slug for a basket are of the shape other tools take.
+func plainBasket(b wolt.Basket) bool {
+	return wolt.CheckID(b.VenueID) == nil && wolt.CheckSlug(b.Slug) == nil
+}
+
 // matchesStore reports whether the basket is at the store a person named by id or slug.
 func matchesStore(b wolt.Basket, store string) bool {
 	return store != "" && (b.VenueID == store || strings.EqualFold(b.Slug, store))
@@ -155,7 +163,7 @@ func viewBaskets(ctx context.Context, c *Call, in viewIn) (any, string, error) {
 			return err
 		}
 		for _, b := range all {
-			if in.Store != "" && !matchesStore(b, in.Store) {
+			if in.Store != "" && !matchesStore(b, in.Store) || !plainBasket(b) {
 				continue
 			}
 			var bill shop.Bill
