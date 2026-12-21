@@ -325,7 +325,7 @@ func TestViewBasketsPricesOnlyAFewBasketsPerCallAndShowsTheRestUnpriced(t *testi
 		t.Errorf("baskets %+v priced %d: %s", bs, q.n.Load(), said)
 	}
 	for _, b := range bs {
-		if !b.Priced && !strings.Contains(b.Message, "Wolt app") {
+		if !b.Priced && !strings.Contains(b.Message, "to keep the answer short") {
 			t.Errorf("message %q", b.Message)
 		}
 	}

@@ -173,6 +173,7 @@ func viewBaskets(ctx context.Context, c *Call, in viewIn) (any, string, error) {
 				continue
 			}
 			var bill shop.Bill
+			capped := haveAddr && priced >= maxPriced
 			if haveAddr && priced < maxPriced {
 				priced++
 				if bill, err = d.Shop.Quote(ctx, tok, b, addr); err != nil {
@@ -187,6 +188,9 @@ func viewBaskets(ctx context.Context, c *Call, in viewIn) (any, string, error) {
 			v, err := renderBill(d.Language, bill)
 			if err != nil {
 				return err
+			}
+			if capped {
+				v.Message = "Not priced here, to keep the answer short; ask for this store alone to see its bill."
 			}
 			out.Baskets = append(out.Baskets, v)
 		}
@@ -234,15 +238,30 @@ func clearBaskets(ctx context.Context, c *Call, in clearIn) (any, string, error)
 	out := clearOut{Cleared: []clearedView{}}
 	err := c.Session(ctx, func(ctx context.Context, tok string) error {
 		out = clearOut{Cleared: []clearedView{}}
+		// The baskets are read twice: first to know which stores to lock, then under the locks,
+		// so one made in between is not missed.
 		all, err := c.Deps().Wolt.Baskets(ctx, tok)
 		if err != nil {
 			return err
 		}
-		var ids, venues []string
+		var venues []string
+		for _, b := range all {
+			if in.All || slicesAny(in.Stores, b) {
+				venues = append(venues, b.VenueID)
+			}
+		}
+		// In a fixed order, so two clears of the same stores cannot wait on each other.
+		slices.Sort(venues)
+		for _, v := range slices.Compact(venues) {
+			defer shop.Lock(c.ID, v)()
+		}
+		if all, err = c.Deps().Wolt.Baskets(ctx, tok); err != nil {
+			return err
+		}
+		var ids []string
 		for _, b := range all {
 			if in.All || slicesAny(in.Stores, b) {
 				ids = append(ids, b.ID)
-				venues = append(venues, b.VenueID)
 				out.Cleared = append(out.Cleared, clearedView{StoreID: b.VenueID, Untrusted: Untrusted{Name: shortened(b.Name)}})
 			}
 		}
@@ -252,11 +271,6 @@ func clearBaskets(ctx context.Context, c *Call, in clearIn) (any, string, error)
 					out.NoBasket = append(out.NoBasket, shortened(s))
 				}
 			}
-		}
-		// In a fixed order, so two clears of the same stores cannot wait on each other.
-		slices.Sort(venues)
-		for _, v := range slices.Compact(venues) {
-			defer shop.Lock(c.ID, v)()
 		}
 		return c.Deps().Wolt.DeleteBaskets(ctx, tok, ids)
 	})
