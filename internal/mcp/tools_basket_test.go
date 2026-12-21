@@ -2,6 +2,7 @@ package mcp
 
 import (
 	"context"
+	"net/http"
 	"net/http/httptest"
 	"strings"
 	"sync/atomic"
@@ -64,7 +65,17 @@ type basketEnv struct {
 
 func newBasketEnv(t *testing.T, noBill bool) basketEnv {
 	t.Helper()
-	ts := httptest.NewServer(devwolt.New(devwolt.Options{}))
+	return newBasketEnvVia(t, noBill, nil)
+}
+
+// newBasketEnvVia is newBasketEnv with a hook in front of the dev Wolt server.
+func newBasketEnvVia(t *testing.T, noBill bool, hook func(http.Handler) http.Handler) basketEnv {
+	t.Helper()
+	var h http.Handler = devwolt.New(devwolt.Options{})
+	if hook != nil {
+		h = hook(h)
+	}
+	ts := httptest.NewServer(h)
 	t.Cleanup(ts.Close)
 	var opts []wolt.Option
 	for _, h := range []wolt.Host{wolt.HostRestaurant, wolt.HostConsumer, wolt.HostAuth, wolt.HostPayment} {
@@ -328,5 +339,30 @@ func TestViewBasketsPricesOnlyAFewBasketsPerCallAndShowsTheRestUnpriced(t *testi
 		if !b.Priced && !strings.Contains(b.Message, "to keep the answer short") {
 			t.Errorf("message %q", b.Message)
 		}
+	}
+}
+
+func TestClearBasketsAllLeavesABasketThatAppearsAtAnUnlockedStoreAndSaysSo(t *testing.T) {
+	t.Parallel()
+	var e basketEnv
+	var reads atomic.Int32
+	late := func(next http.Handler) http.Handler {
+		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			if r.Method == http.MethodGet && strings.HasSuffix(r.URL.Path, "/pages/baskets") && reads.Add(1) == 2 {
+				e.put(t, cornerID, beerID, "Lager", 1, 189)
+			}
+			next.ServeHTTP(w, r)
+		})
+	}
+	e = newBasketEnvVia(t, false, late)
+	e.put(t, northsideID, milkID, "Whole milk 1 l", 1, 149)
+	reads.Store(0)
+	out, said, err := clearBaskets(t.Context(), e.c, clearIn{All: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	left := e.open(t)
+	if len(out.(clearOut).Cleared) != 1 || len(left) != 1 || left[0].VenueID != cornerID || !strings.Contains(said, "appeared while clearing") {
+		t.Errorf("out %+v left %+v: %s", out, left, said)
 	}
 }

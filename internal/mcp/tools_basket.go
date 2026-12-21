@@ -236,8 +236,9 @@ func clearBaskets(ctx context.Context, c *Call, in clearIn) (any, string, error)
 		return nil, "", refuse("Give either stores or all, not both.")
 	}
 	out := clearOut{Cleared: []clearedView{}}
+	var left []string
 	err := c.Session(ctx, func(ctx context.Context, tok string) error {
-		out = clearOut{Cleared: []clearedView{}}
+		out, left = clearOut{Cleared: []clearedView{}}, nil
 		// The baskets are read twice: first to know which stores to lock, then under the locks,
 		// so one made in between is not missed.
 		all, err := c.Deps().Wolt.Baskets(ctx, tok)
@@ -252,7 +253,8 @@ func clearBaskets(ctx context.Context, c *Call, in clearIn) (any, string, error)
 		}
 		// In a fixed order, so two clears of the same stores cannot wait on each other.
 		slices.Sort(venues)
-		for _, v := range slices.Compact(venues) {
+		venues = slices.Compact(venues)
+		for _, v := range venues {
 			defer shop.Lock(c.ID, v)()
 		}
 		if all, err = c.Deps().Wolt.Baskets(ctx, tok); err != nil {
@@ -261,6 +263,11 @@ func clearBaskets(ctx context.Context, c *Call, in clearIn) (any, string, error)
 		var ids []string
 		for _, b := range all {
 			if in.All || slicesAny(in.Stores, b) {
+				if !slices.Contains(venues, b.VenueID) {
+					// Made after the stores were locked: not cleared without its lock.
+					left = append(left, shortened(b.Name))
+					continue
+				}
 				ids = append(ids, b.ID)
 				out.Cleared = append(out.Cleared, clearedView{StoreID: b.VenueID, Untrusted: Untrusted{Name: shortened(b.Name)}})
 			}
@@ -277,10 +284,14 @@ func clearBaskets(ctx context.Context, c *Call, in clearIn) (any, string, error)
 	if err != nil {
 		return nil, "", err
 	}
-	if len(out.Cleared) == 0 {
-		return out, "Nothing was cleared: there was no open basket there.", nil
+	note := ""
+	if len(left) > 0 {
+		note = fmt.Sprintf(" %d basket(s) appeared while clearing and were left (%s); ask again to clear them.", len(left), strings.Join(left, ", "))
 	}
-	return out, fmt.Sprintf("Cleared %d basket(s); the names are in the answer.", len(out.Cleared)), nil
+	if len(out.Cleared) == 0 {
+		return out, "Nothing was cleared: there was no open basket there." + note, nil
+	}
+	return out, fmt.Sprintf("Cleared %d basket(s); the names are in the answer.", len(out.Cleared)) + note, nil
 }
 
 func slicesAny(stores []string, b wolt.Basket) bool {
