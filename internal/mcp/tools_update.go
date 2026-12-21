@@ -101,13 +101,9 @@ func updateBasket(ctx context.Context, c *Call, in UpdateIn) (any, string, error
 		if basket.Currency == "" {
 			basket.Currency = info.Currency
 		}
-		bill = shop.Bill{Basket: basket}
-		if b, err := d.Shop.Quote(ctx, tok, basket, addr); err == nil {
-			bill = b
-		} else if ctx.Err() != nil {
-			return err
-		}
-		return nil
+		// Quote fails only for a refused token or a stopped call; the session refreshes and sets the same lines again.
+		bill, err = d.Shop.Quote(ctx, tok, basket, addr)
+		return err
 	})
 	if err != nil {
 		return nil, "", err

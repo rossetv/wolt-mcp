@@ -2,6 +2,7 @@ package mcp
 
 import (
 	"context"
+	"errors"
 	"net/http/httptest"
 	"strings"
 	"testing"
@@ -185,5 +186,22 @@ func TestUpdateRefusesAnEmptyOrOversizeRequestBeforeTouchingWolt(t *testing.T) {
 	}
 	if o := runUpdate(t, c, big[:maxUpdateLines]...); len(o.Basket.Lines) != 1 {
 		t.Errorf("a request at the limit gave basket %+v", o.Basket.Lines)
+	}
+}
+
+// refusedQuote is a shop whose quote is refused, as when the token has just expired.
+type refusedQuote struct{ realShop }
+
+func (refusedQuote) Quote(context.Context, string, wolt.Basket, wolt.Address) (shop.Bill, error) {
+	return shop.Bill{}, wolt.ErrUnauthorized
+}
+
+func TestUpdateReturnsARefusedQuoteInsteadOfAFalseCurrencyRefusal(t *testing.T) {
+	t.Parallel()
+	c := updEnv(t, &updAccounts{})
+	c.d.Shop = refusedQuote{c.d.Shop.(realShop)}
+	_, _, err := updateBasket(t.Context(), c, UpdateIn{Store: updStore, Lines: []UpdateLine{{ItemID: updMilk, Quantity: qty(1)}}})
+	if !errors.Is(err, wolt.ErrUnauthorized) {
+		t.Fatalf("err = %v, want the refused token", err)
 	}
 }
