@@ -19,4 +19,5 @@ COPY --from=build --chown=65532:65532 /out/data /data
 USER 65532:65532
 EXPOSE 8080
 HEALTHCHECK --interval=30s --timeout=5s --start-period=20s --retries=3 CMD ["/wolt-mcp", "health"]
+ENV GOMEMLIMIT=64MiB
 ENTRYPOINT ["/wolt-mcp"]

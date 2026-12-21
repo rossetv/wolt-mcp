@@ -160,6 +160,17 @@ short anonymous id, and carry no email, token, cookie or sign-in link. The data 
 nowhere but Wolt, Cloudflare's key endpoint, and Claude: what a tool returns (stores, baskets, orders) is held
 by Anthropic under that person's Claude account and terms.
 
+## Footprint
+
+It is meant to idle at close to no CPU and a few tens of megabytes. The example Compose file caps the
+container at 128 MB, half a CPU and 64 processes, and the image sets `GOMEMLIMIT=64MiB` so Go's garbage
+collector works harder before the container limit is reached.
+
+- Pictures are shrunk one at a time for the whole server, from sources of at most 4 megapixels and 2 MB.
+- Wolt answers are read up to 8 MB, and connections to Wolt and its image servers keep at most 2 idle each.
+
+An idle container of the built image used about 6 MB and 0% CPU (`docker stats`, 7 processes). Figures for a shopping session are not published yet.
+
 ## Work on it
 
 ```
