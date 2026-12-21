@@ -2,6 +2,8 @@ package config
 
 import (
 	"errors"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
@@ -154,5 +156,23 @@ func TestErrorNeverHoldsTheValue(t *testing.T) {
 	_, err := run(t, Web, env)
 	if err == nil || strings.Contains(err.Error(), "secret-looking-value") {
 		t.Fatalf("got %v", err)
+	}
+}
+
+func TestAKeyReachedThroughASymlinkIntoTheDataFolderIsRefused(t *testing.T) {
+	dir := t.TempDir()
+	data := filepath.Join(dir, "data")
+	if err := os.Mkdir(data, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	link := filepath.Join(dir, "elsewhere")
+	if err := os.Symlink(data, link); err != nil {
+		t.Skip("no symlinks here")
+	}
+	env := webEnv()
+	env["WOLT_MCP_DATA_DIR"], env["WOLT_MCP_KEY_FILE"] = data, filepath.Join(link, "key")
+	_, err := run(t, Web, env)
+	if err == nil || !strings.Contains(err.Error(), "KEY_FILE is wrong") {
+		t.Fatalf("a key inside the data folder by symlink was accepted: %v", err)
 	}
 }

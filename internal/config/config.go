@@ -159,8 +159,26 @@ func inside(dir, path string) bool {
 	if err1 != nil || err2 != nil {
 		return false
 	}
+	d, p = resolveExisting(d), resolveExisting(p)
 	rel, err := filepath.Rel(d, p)
 	return err == nil && rel != ".." && !strings.HasPrefix(rel, ".."+string(filepath.Separator))
+}
+
+// resolveExisting follows symlinks in the longest existing part of an absolute path and keeps the
+// rest as written, so a path not made yet is still compared by where it will land.
+func resolveExisting(p string) string {
+	rest := ""
+	for cur := p; ; {
+		if r, err := filepath.EvalSymlinks(cur); err == nil {
+			return filepath.Join(r, rest)
+		}
+		parent := filepath.Dir(cur)
+		if parent == cur {
+			return p
+		}
+		rest = filepath.Join(filepath.Base(cur), rest)
+		cur = parent
+	}
 }
 
 func isSite(value string) bool {
