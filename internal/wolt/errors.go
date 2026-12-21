@@ -24,7 +24,11 @@ type TransientError struct{ Reason string }
 func (e *TransientError) Error() string { return "wolt: temporary failure: " + e.Reason }
 
 // StatusError is a definite answer other than success that is neither 401 nor transient.
-type StatusError struct{ Status int }
+// Body is a capped start of Wolt's answer, kept for its words and never printed by Error.
+type StatusError struct {
+	Status int
+	Body   []byte
+}
 
 func (e *StatusError) Error() string {
 	return fmt.Sprintf("wolt: the request was refused with status %d", e.Status)

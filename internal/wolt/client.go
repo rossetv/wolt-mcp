@@ -10,12 +10,17 @@ import (
 	"io"
 	"net/http"
 	"net/url"
+	"strings"
 	"time"
+	"unicode"
 )
 
 const (
 	timeout     = 30 * time.Second
 	answerLimit = 8 << 20
+	// errorBodyLimit caps the part of a refused answer kept on the error.
+	errorBodyLimit = 4 << 10
+	maxWords       = 300
 )
 
 var errBadBase = errors.New("not a usable base address")
@@ -137,7 +142,12 @@ func (c *Client) Do(ctx context.Context, r Request, out any) error {
 		return &TransientError{Reason: "the answer could not be read"}
 	}
 	if resp.StatusCode/100 != 2 {
-		return statusError(resp.StatusCode)
+		err := statusError(resp.StatusCode)
+		var se *StatusError
+		if errors.As(err, &se) {
+			se.Body = raw[:min(len(raw), errorBodyLimit)]
+		}
+		return err
 	}
 	if len(raw) > answerLimit {
 		return &TransientError{Reason: "the answer is too large"}
@@ -155,4 +165,34 @@ func (c *Client) Do(ctx context.Context, r Request, out any) error {
 		return errors.New("the answer has an unexpected shape")
 	}
 	return nil
+}
+
+// Words is the human message Wolt gave in a refused answer, cleaned and shortened, or "".
+func (e *StatusError) Words() string {
+	var m map[string]json.RawMessage
+	if json.Unmarshal(e.Body, &m) != nil {
+		return ""
+	}
+	for _, k := range []string{"msg", "message", "title", "description", "reason", "error"} {
+		var s string
+		if json.Unmarshal(m[k], &s) == nil {
+			if s = cleanWords(s); s != "" {
+				return s
+			}
+		}
+	}
+	return ""
+}
+
+func cleanWords(s string) string {
+	s = strings.TrimSpace(strings.Map(func(r rune) rune {
+		if unicode.IsControl(r) {
+			return ' '
+		}
+		return r
+	}, s))
+	if r := []rune(s); len(r) > maxWords {
+		return string(r[:maxWords]) + "…"
+	}
+	return s
 }

@@ -133,7 +133,8 @@ func TestPurchaseOutcomes(t *testing.T) {
 	}{
 		"a card confirmation request":   {200, `{"results": null, "message": "Confirm the payment with your bank"}`, OutcomeNeedsApp},
 		"an order that is not received": {200, `{"results": {"id": {"$oid": "abcdef012345678901234567"}, "status": "pending", "amount": 1, "currency": "EUR"}}`, OutcomeNeedsApp},
-		"a 4xx":                         {422, `{"message": "no"}`, OutcomeRefused},
+		"a 4xx":                         {422, `{"message": "no"}`, OutcomeNeedsApp},
+		"a 4xx without words":           {409, ``, OutcomeNeedsApp},
 		"a 401":                         {401, ``, OutcomeRefused},
 		"a 5xx":                         {503, ``, OutcomeUnknown},
 		"a gateway block":               {403, ``, OutcomeUnknown},
@@ -221,5 +222,16 @@ func TestPurchaseRefusesWhenTheConsentCheckFails(t *testing.T) {
 	}, WithOrdering())
 	if o := c.Purchase(context.Background(), "tok", goldenRequest(t)); o.Kind != OutcomeRefused || buys.Load() != 0 {
 		t.Fatalf("outcome %+v, %d purchases", o, buys.Load())
+	}
+}
+
+func TestPurchaseRefusalKeepsWoltsWordsCleaned(t *testing.T) {
+	c, _, _ := buyer(t, 402, `{"msg": "Confirm with 3-D Secure\u0007`+strings.Repeat("x", 500)+`", "error_code": "SCA"}`)
+	o := c.Purchase(context.Background(), "tok", goldenRequest(t))
+	if o.Kind != OutcomeNeedsApp || !strings.HasPrefix(o.Reason, "Confirm with 3-D Secure ") {
+		t.Fatalf("outcome = %+v", o)
+	}
+	if strings.ContainsRune(o.Reason, 7) || len([]rune(o.Reason)) > 350 {
+		t.Fatalf("reason not cleaned or capped: %q", o.Reason)
 	}
 }

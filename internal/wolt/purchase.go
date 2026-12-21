@@ -401,7 +401,12 @@ func parsePurchase(raw json.RawMessage, err error) Outcome {
 		case errors.Is(err, ErrUnauthorized):
 			return Outcome{Kind: OutcomeRefused, Reason: "Wolt did not accept the sign-in, so nothing was ordered"}
 		case errors.As(err, &se):
-			return Outcome{Kind: OutcomeRefused, Reason: fmt.Sprintf("Wolt refused the order (status %d)", se.Status)}
+			// Nothing is retried; whatever Wolt asks for (a card, a 3-D Secure step) can be finished in the app.
+			why := se.Words()
+			if why == "" {
+				why = fmt.Sprintf("Wolt did not accept the order (status %d)", se.Status)
+			}
+			return Outcome{Kind: OutcomeNeedsApp, Reason: why + " (finish in the Wolt app)"}
 		case errors.As(err, &re):
 			return Outcome{Kind: OutcomeRefused, Reason: "the order call is not allowed"}
 		}
