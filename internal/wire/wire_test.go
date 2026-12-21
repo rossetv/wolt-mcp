@@ -155,6 +155,29 @@ func TestAMissingKeyFileStopsTheStart(t *testing.T) {
 	}
 }
 
+func TestRecordsThatWillNotOpenAreLoggedByCountAndShortIdAtStart(t *testing.T) {
+	dir := t.TempDir()
+	key := filepath.Join(dir, "key")
+	if err := vault.GenerateKeyFile(key); err != nil {
+		t.Fatal(err)
+	}
+	other, _ := vault.New([]byte("0123456789abcdef0123456789abcdef"))
+	const id = "0123456789abcdef"
+	sealed, _ := other.Seal([]byte(`{}`), []byte(id))
+	if err := vault.WriteFileAtomic(filepath.Join(dir, "accounts", id+".json"), sealed); err != nil {
+		t.Fatal(err)
+	}
+	var logs strings.Builder
+	cfg := config.Config{Mode: config.Local, Language: "en", MaxAccounts: 5, DataDir: dir, KeyFile: key}
+	if _, err := New(cfg, Options{Log: slog.New(slog.NewTextHandler(&logs, nil))}); err != nil {
+		t.Fatal(err)
+	}
+	got := logs.String()
+	if !strings.Contains(got, "level=ERROR") || !strings.Contains(got, "count=1") || !strings.Contains(got, "012345") || strings.Contains(got, id) {
+		t.Fatalf("log: %s", got)
+	}
+}
+
 // tool calls one tool as ann and gives the structured answer and whether it was an error.
 func tool(t *testing.T, web http.Handler, name, args string) (map[string]any, bool) {
 	t.Helper()

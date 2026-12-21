@@ -224,10 +224,14 @@ func link(ctx context.Context, in io.Reader, out io.Writer, log *slog.Logger) er
 		if strings.HasPrefix(pasted, "https://") {
 			do = app.Sessions.LinkWithSignInLink
 		}
-		if err := do(ctx, accounts.LocalID, pasted); err != nil {
+		msg := "linked"
+		switch err := do(ctx, accounts.LocalID, pasted); {
+		case errors.Is(err, accounts.ErrLinkUnchecked):
+			msg = "linked, but Wolt could not be reached to check it"
+		case err != nil:
 			return err
 		}
-		_, err := fmt.Fprintln(out, "linked")
+		_, err := fmt.Fprintln(out, msg)
 		return err
 	})
 }

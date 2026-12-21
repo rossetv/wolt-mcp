@@ -58,6 +58,18 @@ func New(cfg config.Config, o Options) (*App, error) {
 	}
 	client := wolt.New(append(opts, o.Wolt...)...)
 	store := accounts.New(v, cfg.DataDir, cfg.MaxAccounts)
+	bad, err := store.Unreadable()
+	if err != nil {
+		return nil, err
+	}
+	if len(bad) > 0 {
+		short := make([]string, len(bad))
+		for i, id := range bad {
+			short[i] = accounts.ShortID(id)
+		}
+		log.Error("account records cannot be opened: the key is not the one they were made with, or the files are damaged; each person starts again when they next open the site",
+			"count", len(bad), "accounts", short)
+	}
 	sessions := accounts.NewSessions(store, client, accounts.Config{IdleAfter: cfg.IdleAfter, PurgeAfter: cfg.PurgeAfter, Log: log})
 
 	a := &App{Config: cfg, Log: log, Vault: v, Store: store, Client: client, Sessions: sessions, Images: images.New(images.Options{})}

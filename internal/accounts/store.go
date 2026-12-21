@@ -5,7 +5,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"log"
 	"os"
 	"path/filepath"
 	"strings"
@@ -22,7 +21,13 @@ var (
 	ErrNotFound        = errors.New("accounts: no such account")
 	ErrTooManyAccounts = errors.New("accounts: too many accounts")
 	ErrBadID           = errors.New("accounts: bad account id")
+
+	// errUnreadable marks a record that exists but cannot be opened: another key, or a damaged file.
+	errUnreadable = errors.New("accounts: record cannot be opened")
 )
+
+// ShortID is the part of an account id that logs and error texts may hold.
+func ShortID(id string) string { return id[:min(len(id), 6)] }
 
 // State is where an account stands with Wolt.
 type State string
@@ -39,6 +44,8 @@ type Session struct {
 	Refresh     string    `json:"refresh"`
 	ExpiresAt   time.Time `json:"expires_at"`
 	RefreshedAt time.Time `json:"refreshed_at"`
+	// RefreshTried is when a keep-alive refresh last failed, so a failing one is not retried every sweep.
+	RefreshTried time.Time `json:"refresh_tried,omitzero"`
 }
 
 // Record is everything kept for one person. The email is not in it.
@@ -95,6 +102,17 @@ func validID(id string) bool {
 
 func (s *Store) path(id string) string { return filepath.Join(s.dir, id+".json") }
 
+// refreshPath is the file whose lock is held across a token refresh, so two processes do not both spend one refresh token.
+func (s *Store) refreshPath(id string) string { return filepath.Join(s.dir, id+".refresh") }
+
+// LockRefresh takes the refresh lock of id, waiting until it is free, and returns the function that frees it.
+func (s *Store) LockRefresh(id string) (func(), error) {
+	if !validID(id) {
+		return nil, ErrBadID
+	}
+	return vault.Lock(s.refreshPath(id))
+}
+
 // lockID takes the in-process lock for id and returns the function that frees it.
 func (s *Store) lockID(id string) func() {
 	s.mu.Lock()
@@ -127,10 +145,10 @@ func (s *Store) read(id string) (Record, error) {
 	}
 	plain, err := s.v.Open(b, []byte(id))
 	if err != nil {
-		return rec, fmt.Errorf("accounts: open %s: %w", id, err)
+		return rec, fmt.Errorf("%w: record %s: %w", errUnreadable, ShortID(id), err)
 	}
 	if err := json.Unmarshal(plain, &rec); err != nil {
-		return rec, fmt.Errorf("accounts: decode %s: %w", id, err)
+		return rec, fmt.Errorf("%w: record %s: %w", errUnreadable, ShortID(id), err)
 	}
 	return rec, nil
 }
@@ -182,8 +200,8 @@ func (s *Store) Get(id string) (Record, error) {
 	return s.read(id)
 }
 
-// Create makes an empty, not-linked record. It does nothing if one exists, and
-// fails with ErrTooManyAccounts when the maximum number of records already exist.
+// Create makes an empty, not-linked record. It does nothing if a readable one exists, replaces one that
+// cannot be opened, and fails with ErrTooManyAccounts when the maximum number of readable records exist.
 func (s *Store) Create(id string, now time.Time) error {
 	if !validID(id) {
 		return ErrBadID
@@ -194,14 +212,18 @@ func (s *Store) Create(id string, now time.Time) error {
 	}
 	defer unlockDir()
 	defer s.lockID(id)()
-	if _, err := os.Stat(s.path(id)); err == nil {
+	switch _, err := s.read(id); {
+	case err == nil:
 		return nil
-	}
-	ids, err := s.List()
-	if err != nil {
+	case !errors.Is(err, ErrNotFound) && !errors.Is(err, errUnreadable):
 		return err
 	}
-	if len(ids) >= s.max {
+	// Records that cannot be opened do not count: nothing else can use them, and their owner may start again.
+	n := 0
+	if err := s.each(func(Record) { n++ }); err != nil {
+		return err
+	}
+	if n >= s.max {
 		return ErrTooManyAccounts
 	}
 	unlock, err := vault.Lock(s.path(id))
@@ -210,6 +232,21 @@ func (s *Store) Create(id string, now time.Time) error {
 	}
 	defer unlock()
 	return s.write(Record{ID: id, Created: now, LastUsed: now, State: NotLinked})
+}
+
+// Unreadable lists the records that exist but cannot be opened.
+func (s *Store) Unreadable() ([]string, error) {
+	ids, err := s.List()
+	if err != nil {
+		return nil, err
+	}
+	var bad []string
+	for _, id := range ids {
+		if _, err := s.read(id); errors.Is(err, errUnreadable) {
+			bad = append(bad, id)
+		}
+	}
+	return bad, nil
 }
 
 // TouchUsed records use, but writes only when the stored time is over an hour old.
@@ -252,14 +289,22 @@ func (s *Store) Delete(id string) error {
 		return err
 	}
 	defer unlock()
+	return s.remove(id)
+}
+
+// remove deletes a record and its lock files; the caller holds the record's locks.
+func (s *Store) remove(id string) error {
 	if err := os.Remove(s.path(id)); err != nil && !errors.Is(err, os.ErrNotExist) {
 		return err
+	}
+	for _, f := range []string{s.path(id) + ".lock", s.refreshPath(id) + ".lock"} {
+		_ = os.Remove(f)
 	}
 	return nil
 }
 
-// DeleteIfUnused removes a record only if, under its lock, it still has not been used for purgeAfter.
-// It reports whether it deleted the record.
+// DeleteIfUnused removes a record only if, under its lock, it still has not been used for purgeAfter
+// and holds no order attempt that is still open. It reports whether it deleted the record.
 func (s *Store) DeleteIfUnused(id string, now time.Time, purgeAfter time.Duration) (bool, error) {
 	if !validID(id) {
 		return false, ErrBadID
@@ -280,10 +325,10 @@ func (s *Store) DeleteIfUnused(id string, now time.Time, purgeAfter time.Duratio
 	if err != nil {
 		return false, err
 	}
-	if now.Sub(rec.LastUsed) <= purgeAfter {
+	if !purgeable(rec, now, purgeAfter) {
 		return false, nil
 	}
-	if err := os.Remove(s.path(id)); err != nil && !errors.Is(err, os.ErrNotExist) {
+	if err := s.remove(id); err != nil {
 		return false, err
 	}
 	return true, nil
@@ -347,11 +392,25 @@ func (s *Store) Idle(now time.Time, idleAfter time.Duration) ([]string, error) {
 	return out, err
 }
 
-// PurgeDue lists accounts not used for purgeAfter, whatever their state.
+// purgeable is true for a record unused for purgeAfter that has no order that may have gone through:
+// that record is what stops a second order, so it stays however long it is idle.
+func purgeable(r Record, now time.Time, purgeAfter time.Duration) bool {
+	if now.Sub(r.LastUsed) <= purgeAfter {
+		return false
+	}
+	for _, a := range r.Attempts {
+		if a.State == AttemptSending || a.State == AttemptUnknown {
+			return false
+		}
+	}
+	return true
+}
+
+// PurgeDue lists accounts not used for purgeAfter, whatever their state, except those holding an open order attempt.
 func (s *Store) PurgeDue(now time.Time, purgeAfter time.Duration) ([]string, error) {
 	var out []string
 	err := s.each(func(r Record) {
-		if now.Sub(r.LastUsed) > purgeAfter {
+		if purgeable(r, now, purgeAfter) {
 			out = append(out, r.ID)
 		}
 	})
@@ -360,7 +419,7 @@ func (s *Store) PurgeDue(now time.Time, purgeAfter time.Duration) ([]string, err
 
 // MarkStaleSending runs at startup: any Sending attempt on disk is from a
 // process that is gone, so it becomes Unknown. Records that will not open are
-// skipped (logged by a short id), and only records that change are written.
+// skipped (Unreadable names them), and only records that change are written.
 // A failure to lock or write a record is returned.
 func (s *Store) MarkStaleSending(now time.Time) error {
 	ids, err := s.List()
@@ -370,9 +429,6 @@ func (s *Store) MarkStaleSending(now time.Time) error {
 	errNoChange := errors.New("no change")
 	for _, id := range ids {
 		if _, err := s.read(id); err != nil {
-			if !errors.Is(err, ErrNotFound) {
-				log.Printf("accounts: skipping record %.4s at startup", id)
-			}
 			continue
 		}
 		err := s.Update(id, func(r *Record) error {

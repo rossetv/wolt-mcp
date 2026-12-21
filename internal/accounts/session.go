@@ -17,8 +17,13 @@ var (
 	ErrNotLinked = errors.New("accounts: no Wolt account is linked")
 	// ErrExpired means Wolt refused the stored session: they should link again on the site.
 	ErrExpired = errors.New("accounts: the Wolt sign-in has expired")
-	// ErrLinkRefused means Wolt did not accept the pasted sign-in link or cookie.
+	// ErrLinkRefused means Wolt did not accept the pasted sign-in link or cookie, or refused the session it gave.
 	ErrLinkRefused = errors.New("accounts: Wolt did not accept that sign-in link or cookie; it may be used up or out of date")
+	// ErrBadLink and ErrBadCookie mean the pasted text is not shaped like a Wolt sign-in link or cookie value.
+	ErrBadLink   = errors.New("accounts: that is not a Wolt sign-in link")
+	ErrBadCookie = errors.New("accounts: that is not a Wolt cookie value")
+	// ErrLinkUnchecked means the account is linked, but Wolt could not be reached to prove the session works.
+	ErrLinkUnchecked = errors.New("accounts: linked, but Wolt could not be reached to check it")
 )
 
 const (
@@ -60,9 +65,7 @@ func NewSessions(store *Store, client *wolt.Client, cfg Config) *Sessions {
 // Client returns the shared Wolt client.
 func (s *Sessions) Client() *wolt.Client { return s.wolt }
 
-func shortID(id string) string { return id[:min(len(id), 6)] }
-
-func (s *Sessions) log(id string) *slog.Logger { return s.cfg.Log.With("account", shortID(id)) }
+func (s *Sessions) log(id string) *slog.Logger { return s.cfg.Log.With("account", ShortID(id)) }
 
 // WithSession gives fn a valid access token. The token is refreshed first when it is missing or
 // close to its end. If fn fails with wolt.ErrUnauthorized the token is refreshed once and fn runs
@@ -159,6 +162,13 @@ func (s *Sessions) refreshOnce(ctx context.Context, id, stale string, force bool
 
 // refresh trades the stored refresh token for new tokens and stores them before returning the access token.
 func (s *Sessions) refresh(ctx context.Context, id, stale string, force bool) (string, error) {
+	// Another process (local mode runs one per client) may refresh the same session: only one at a time
+	// spends the refresh token, and the next finds the new tokens stored.
+	unlock, err := s.store.LockRefresh(id)
+	if err != nil {
+		return "", err
+	}
+	defer unlock()
 	// A second round happens only when the stored token changed while Wolt was refusing the old one.
 	for range 2 {
 		rec, err := s.store.Get(id)
@@ -201,13 +211,13 @@ func (s *Sessions) refresh(ctx context.Context, id, stale string, force bool) (s
 	return "", errors.New("accounts: the stored session kept changing")
 }
 
-// persist stores the new tokens, but only if the stored refresh token is still the one that was used.
+// persist stores the new tokens. When the stored refresh token is no longer the one that was used,
+// someone else stored a session meanwhile: the one that lasts longer is kept.
 func (s *Sessions) persist(id, used string, t wolt.Tokens) (string, error) {
 	now := s.cfg.Now()
 	access := t.Access
 	err := s.store.Update(id, func(r *Record) error {
-		if r.Session != nil && r.Session.Refresh != used && r.State == Linked {
-			// Another writer stored a newer session; keep theirs.
+		if r.Session != nil && r.Session.Refresh != used && r.State == Linked && !t.ExpiresAt.After(r.Session.ExpiresAt) {
 			access = r.Session.Access
 			return errNoChange
 		}
@@ -252,7 +262,7 @@ func (s *Sessions) expire(id, refused string) (changed, notLinked bool, err erro
 func (s *Sessions) LinkWithSignInLink(ctx context.Context, id, link string) error {
 	token, err := wolt.ParseSignInLink(link)
 	if err != nil {
-		return err
+		return fmt.Errorf("%w: %w", ErrBadLink, err)
 	}
 	return s.link(ctx, id, func() (wolt.Tokens, error) { return s.wolt.ExchangeSignInToken(ctx, token) })
 }
@@ -261,7 +271,7 @@ func (s *Sessions) LinkWithSignInLink(ctx context.Context, id, link string) erro
 func (s *Sessions) LinkWithCookie(ctx context.Context, id, cookie string) error {
 	refresh, err := wolt.ParseRefreshCookie(cookie)
 	if err != nil {
-		return err
+		return fmt.Errorf("%w: %w", ErrBadCookie, err)
 	}
 	return s.link(ctx, id, func() (wolt.Tokens, error) { return s.wolt.Refresh(ctx, refresh) })
 }
@@ -279,26 +289,33 @@ func (s *Sessions) link(ctx context.Context, id string, exchange func() (wolt.To
 	}
 	// The one-time link or cookie is spent, and a cookie exchange rotates the token, so the new
 	// session is kept unless Wolt plainly refuses it.
+	unchecked := false
 	if _, err := s.wolt.DeliveryInfo(ctx, t.Access); err != nil {
 		if errors.Is(err, wolt.ErrUnauthorized) || errors.Is(err, wolt.ErrSignedOut) {
-			return fmt.Errorf("accounts: the new session did not work at Wolt: %w", err)
+			return fmt.Errorf("%w: the new session did not work at Wolt: %w", ErrLinkRefused, err)
 		}
 		s.log(id).Warn("could not check the new wolt session; keeping it", "err", err)
+		unchecked = true
 	}
 	now := s.cfg.Now()
 	err = s.store.Update(id, func(r *Record) error {
 		r.Session = &Session{Access: t.Access, Refresh: t.Refresh, ExpiresAt: t.ExpiresAt, RefreshedAt: now}
 		r.State = Linked
 		r.LastUsed = now
-		// It may be another Wolt account: its addresses and cards are not these.
+		// It may be another Wolt account: its addresses and cards are not these, and ordering is a new choice.
 		r.Settings.AddressID, r.Settings.AddressName = "", ""
 		r.Settings.CardID, r.Settings.CardLabel = "", ""
+		r.Settings.Ordering = false
 		return nil
 	})
-	if err == nil {
-		s.log(id).Info("wolt account linked")
+	if err != nil {
+		return err
 	}
-	return err
+	s.log(id).Info("wolt account linked")
+	if unchecked {
+		return ErrLinkUnchecked
+	}
+	return nil
 }
 
 // Run keeps sessions alive until ctx ends: it sweeps at once and then every hour.
@@ -357,11 +374,19 @@ func (s *Sessions) Sweep(ctx context.Context) {
 			continue
 		}
 		rec, err := s.store.Get(id)
-		if err != nil || stateError(rec) != nil || now.Sub(rec.Session.RefreshedAt) < keepAliveEvery {
+		if err != nil || stateError(rec) != nil || now.Sub(rec.Session.RefreshedAt) < keepAliveEvery ||
+			now.Sub(rec.Session.RefreshTried) < keepAliveEvery {
 			continue
 		}
 		if _, err := s.refreshOnce(ctx, id, "", true); err != nil {
 			s.log(id).Warn("keep-alive refresh failed", "err", err)
+			_ = s.store.Update(id, func(r *Record) error {
+				if r.State != Linked || r.Session == nil {
+					return errNoChange
+				}
+				r.Session.RefreshTried = now
+				return nil
+			})
 		}
 	}
 }

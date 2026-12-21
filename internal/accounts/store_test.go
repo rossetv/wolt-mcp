@@ -354,3 +354,101 @@ func TestUpdateAndDeleteOfAMissingRecordLeaveNoLockFile(t *testing.T) {
 		t.Fatalf("left behind: %v", ents)
 	}
 }
+
+// breakRecord leaves id's file in place but sealed for another record, so it cannot be opened.
+func breakRecord(t *testing.T, s *Store, dir, id, other string) {
+	t.Helper()
+	b, err := os.ReadFile(filepath.Join(dir, "accounts", other+".json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "accounts", id+".json"), b, 0o600); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestUnreadableRecordsAreNamedLeftOutOfTheCapAndReplacedOnTheNextVisit(t *testing.T) {
+	s, dir := newStoreWithCap(t, 2)
+	_ = s.Create("good1", noon)
+	_ = s.Create("good2", noon)
+	breakRecord(t, s, dir, "lost1", "good1")
+	breakRecord(t, s, dir, "lost2", "good1")
+	bad, err := s.Unreadable()
+	if err != nil || len(bad) != 2 {
+		t.Fatalf("unreadable = %v, %v", bad, err)
+	}
+	if err := s.Create("third", noon); !errors.Is(err, ErrTooManyAccounts) {
+		t.Fatalf("two readable records fill a cap of two: %v", err)
+	}
+	// Their own record cannot be opened, yet it does not count against them: the next visit starts it again.
+	if err := os.Remove(filepath.Join(dir, "accounts", "good2.json")); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.Create("lost1", noon); err != nil {
+		t.Fatalf("an unreadable record was counted toward the cap or kept: %v", err)
+	}
+	if r, err := s.Get("lost1"); err != nil || r.State != NotLinked {
+		t.Fatalf("the unreadable record was not replaced: %+v %v", r, err)
+	}
+	if bad, _ := s.Unreadable(); len(bad) != 1 {
+		t.Fatalf("unreadable after replacing one = %v", bad)
+	}
+}
+
+func TestAnUnreadableRecordsErrorHoldsOnlyAShortID(t *testing.T) {
+	s, dir := newStore(t)
+	_ = s.Create("aaaaaaaaaaaaaaaa", noon)
+	breakRecord(t, s, dir, "bbbbbbbbbbbbbbbb", "aaaaaaaaaaaaaaaa")
+	_, err := s.Get("bbbbbbbbbbbbbbbb")
+	if err == nil || strings.Contains(err.Error(), "bbbbbbbbbbbbbbbb") {
+		t.Fatalf("err = %v", err)
+	}
+}
+
+func TestPurgeKeepsAnAccountWithAnOrderThatMayHaveGoneThrough(t *testing.T) {
+	s, _ := newStore(t)
+	old := noon.Add(-100 * 24 * time.Hour)
+	for id, st := range map[string]AttemptState{"sending": AttemptSending, "unknown": AttemptUnknown, "placed": AttemptPlaced} {
+		_ = s.Create(id, old)
+		_ = s.Update(id, func(r *Record) error {
+			r.LastUsed = old
+			r.Attempts = []Attempt{{Key: "k", Store: "s", State: st}}
+			return nil
+		})
+	}
+	purge, _ := s.PurgeDue(noon, 90*24*time.Hour)
+	if len(purge) != 1 || purge[0] != "placed" {
+		t.Fatalf("purge = %v, want only the one with a settled order", purge)
+	}
+	for _, id := range []string{"sending", "unknown", "placed"} {
+		deleted, err := s.DeleteIfUnused(id, noon, 90*24*time.Hour)
+		if err != nil || deleted != (id == "placed") {
+			t.Fatalf("%s: deleted=%v err=%v", id, deleted, err)
+		}
+	}
+}
+
+func TestDeletingARecordRemovesItsLockFiles(t *testing.T) {
+	s, dir := newStore(t)
+	for _, id := range []string{"aa", "bb"} {
+		_ = s.Create(id, noon.Add(-100*24*time.Hour))
+		_ = s.Update(id, func(r *Record) error { r.LastUsed = noon.Add(-100 * 24 * time.Hour); return nil })
+		unlock, err := s.LockRefresh(id)
+		if err != nil {
+			t.Fatal(err)
+		}
+		unlock()
+	}
+	if err := s.Delete("aa"); err != nil {
+		t.Fatal(err)
+	}
+	if ok, err := s.DeleteIfUnused("bb", noon, 90*24*time.Hour); !ok || err != nil {
+		t.Fatalf("purge: %v %v", ok, err)
+	}
+	ents, _ := os.ReadDir(filepath.Join(dir, "accounts"))
+	for _, e := range ents {
+		if e.Name() != "_dir.lock" {
+			t.Fatalf("left behind: %s", e.Name())
+		}
+	}
+}

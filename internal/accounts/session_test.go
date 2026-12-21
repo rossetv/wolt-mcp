@@ -293,6 +293,9 @@ func TestLinkFailuresSayWhyWithoutEchoingThePaste(t *testing.T) {
 	if !errors.Is(cases["refused cookie"](), ErrLinkRefused) {
 		t.Fatal("a refused cookie should say Wolt refused it")
 	}
+	if !errors.Is(cases["wrong host"](), ErrBadLink) || !errors.Is(cases["bad cookie"](), ErrBadCookie) {
+		t.Fatal("text that is not a link or a cookie should say so, not blame Wolt")
+	}
 	if e.state(t).State != NotLinked {
 		t.Fatal("a failed link must leave the account not linked")
 	}
@@ -406,8 +409,8 @@ func TestRefusalAfterUnlinkDuringRefreshLeavesRecordNotLinked(t *testing.T) {
 func TestLinkKeepsSessionWhenCheckFailsTransiently(t *testing.T) {
 	e := newEnv(t)
 	e.dev.FailNext("/v2/delivery/info", http.StatusBadGateway)
-	if err := e.sess.LinkWithCookie(context.Background(), e.id, devwolt.DevRefreshToken); err != nil {
-		t.Fatalf("err = %v", err)
+	if err := e.sess.LinkWithCookie(context.Background(), e.id, devwolt.DevRefreshToken); !errors.Is(err, ErrLinkUnchecked) {
+		t.Fatalf("err = %v, want it to say the session could not be checked", err)
 	}
 	if r := e.state(t); r.State != Linked || r.Session == nil {
 		t.Fatal("the exchanged session was dropped")
@@ -417,8 +420,8 @@ func TestLinkKeepsSessionWhenCheckFailsTransiently(t *testing.T) {
 func TestLinkDropsSessionWhenWoltRefusesIt(t *testing.T) {
 	e := newEnv(t)
 	e.dev.FailNext("/v2/delivery/info", http.StatusUnauthorized)
-	if err := e.sess.LinkWithCookie(context.Background(), e.id, devwolt.DevRefreshToken); err == nil {
-		t.Fatal("a refused session was accepted")
+	if err := e.sess.LinkWithCookie(context.Background(), e.id, devwolt.DevRefreshToken); !errors.Is(err, ErrLinkRefused) {
+		t.Fatalf("err = %v, want Wolt's refusal", err)
 	}
 	if e.state(t).State != NotLinked {
 		t.Fatal("a refused session was stored")
@@ -437,8 +440,11 @@ func TestLinkClearsAddressAndCardChoices(t *testing.T) {
 	if s.AddressID != "" || s.AddressName != "" || s.CardID != "" || s.CardLabel != "" {
 		t.Fatalf("old choices kept: %+v", s)
 	}
-	if !s.Ordering || s.Limit == nil {
-		t.Fatal("ordering and limit should stay")
+	if s.Ordering {
+		t.Fatal("ordering stayed on for what may be another Wolt account")
+	}
+	if s.Limit == nil {
+		t.Fatal("the limit should stay")
 	}
 }
 
@@ -522,4 +528,70 @@ func TestSweepKeepsAccountUsedAfterItWasListed(t *testing.T) {
 func (h touchOnDelete) WithAttrs(a []slog.Attr) slog.Handler {
 	h.Handler = h.Handler.WithAttrs(a)
 	return h
+}
+
+func TestAKeepAliveThatFailsIsRetriedAtMostOncePerDay(t *testing.T) {
+	e := newEnv(t).linked(t)
+	e.clk.Advance(25 * time.Hour)
+	_ = e.store.Update(e.id, func(r *Record) error { r.LastUsed = e.clk.Now(); return nil })
+	e.dev.FailNext(tokenPath, http.StatusBadGateway)
+	before := e.tokenCalls()
+	e.sess.Sweep(context.Background())
+	if e.tokenCalls()-before != 1 {
+		t.Fatal("the first sweep should try the keep-alive")
+	}
+	for range 3 {
+		e.clk.Advance(time.Hour)
+		_ = e.store.Update(e.id, func(r *Record) error { r.LastUsed = e.clk.Now(); return nil })
+		e.sess.Sweep(context.Background())
+	}
+	if e.tokenCalls()-before != 1 {
+		t.Fatalf("%d tries within a day, want 1", e.tokenCalls()-before)
+	}
+	e.clk.Advance(24 * time.Hour)
+	_ = e.store.Update(e.id, func(r *Record) error { r.LastUsed = e.clk.Now(); return nil })
+	e.sess.Sweep(context.Background())
+	if e.tokenCalls()-before != 2 {
+		t.Fatal("the keep-alive was not tried again a day later")
+	}
+}
+
+func TestARefreshWaitsForAnotherProcessAndUsesWhatItStored(t *testing.T) {
+	e := newEnv(t).linked(t)
+	valid := e.state(t).Session.Access
+	e.clk.Advance(time.Hour)
+	unlock, err := e.store.LockRefresh(e.id) // another process is refreshing
+	if err != nil {
+		t.Fatal(err)
+	}
+	before := e.tokenCalls()
+	done := make(chan error, 1)
+	go func() { done <- e.sess.WithSession(context.Background(), e.id, probe(e)) }()
+	time.Sleep(50 * time.Millisecond)
+	_ = e.store.Update(e.id, func(r *Record) error {
+		r.Session = &Session{Access: valid, Refresh: "newer", ExpiresAt: e.clk.Now().Add(time.Hour), RefreshedAt: e.clk.Now()}
+		return nil
+	})
+	unlock()
+	if err := <-done; err != nil {
+		t.Fatal(err)
+	}
+	if n := e.tokenCalls() - before; n != 0 {
+		t.Fatalf("%d refreshes: the stored token of the other process was spent again", n)
+	}
+}
+
+func TestANewerPairFetchedWhileAnotherWasStoredIsKept(t *testing.T) {
+	e := newEnv(t).linked(t)
+	now := e.clk.Now()
+	theirs := &Session{Access: "theirs", Refresh: "theirs-r", ExpiresAt: now.Add(time.Hour), RefreshedAt: now}
+	_ = e.store.Update(e.id, func(r *Record) error { r.Session = theirs; return nil })
+	got, err := e.sess.persist(e.id, "used-long-ago", wolt.Tokens{Access: "ours", Refresh: "ours-r", ExpiresAt: now.Add(2 * time.Hour)})
+	if err != nil || got != "ours" || e.state(t).Session.Refresh != "ours-r" {
+		t.Fatalf("the later-lasting pair was thrown away: %q %v", got, err)
+	}
+	got, err = e.sess.persist(e.id, "used-long-ago", wolt.Tokens{Access: "old", Refresh: "old-r", ExpiresAt: now})
+	if err != nil || got != "ours" || e.state(t).Session.Refresh != "ours-r" {
+		t.Fatalf("an older pair replaced a newer one: %q %v", got, err)
+	}
 }
