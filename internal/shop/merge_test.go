@@ -97,3 +97,26 @@ func TestMergeRemovesALineWoltNoLongerSells(t *testing.T) {
 		t.Fatalf("%v %+v", out, lines)
 	}
 }
+
+func TestMergeRefusesAmountsThatCouldOverflowAPrice(t *testing.T) {
+	lines, out := Merge(nil, catalogue, []Line{
+		{ItemID: "bread", Quantity: 100_000_000_000_000_000},
+		{ItemID: "apple", Grams: 1 << 60},
+		{ItemID: "apple", Quantity: 1 << 50},
+	})
+	for _, o := range out {
+		if o.Result != Invalid {
+			t.Fatalf("outcomes = %v", out)
+		}
+	}
+	if len(lines) != 0 {
+		t.Fatalf("lines = %+v", lines)
+	}
+}
+
+func TestMergeRemovingALineThatIsNotThereChangesNothing(t *testing.T) {
+	_, out := Merge(nil, catalogue, []Line{{ItemID: "bread"}})
+	if out[0].Result != NotFound || out[0].Result.Changed() {
+		t.Fatalf("%v", out)
+	}
+}

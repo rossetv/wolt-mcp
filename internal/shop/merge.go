@@ -8,6 +8,12 @@ import (
 	"github.com/rossetv/wolt-mcp/internal/wolt"
 )
 
+// The most one line may ask for. Anything above is refused, so no price can overflow.
+const (
+	MaxQuantity = 999
+	MaxGrams    = 100_000
+)
+
 // Line is one requested change. Quantity is the count to set (0 removes the line). For an item sold
 // by weight, Grams is the weight to set; when it is 0, Quantity counts steps of the item's weight step.
 type Line struct {
@@ -67,9 +73,11 @@ func Merge(current []wolt.BasketItem, items map[string]wolt.Item, req []Line) ([
 		case r.Quantity < 0 || r.Grams < 0:
 		case r.Quantity == 0 && r.Grams == 0:
 			// Removing needs no catalogue entry: a line Wolt no longer sells can still go.
-			res = Removed
 			if at >= 0 {
+				res = Removed
 				lines = append(lines[:at], lines[at+1:]...)
+			} else {
+				res = NotFound
 			}
 		case !known:
 			res = NotFound
@@ -105,12 +113,15 @@ func Merge(current []wolt.BasketItem, items map[string]wolt.Item, req []Line) ([
 // was cut to the item's maximum, Invalid when the request does not fit the item, else Added.
 func build(it wolt.Item, r Line) (wolt.WriteLine, Result) {
 	w := wolt.WriteLine{ID: it.ID, Name: it.Name, Options: json.RawMessage("[]")}
+	if r.Quantity > MaxQuantity || r.Grams > MaxGrams {
+		return w, Invalid
+	}
 	if it.ByWeight {
 		grams := r.Grams
 		if grams == 0 {
 			grams = r.Quantity * it.GramsPerStep
 		}
-		if grams <= 0 || it.PricePerKg == nil {
+		if grams <= 0 || grams > MaxGrams || it.PricePerKg == nil {
 			return w, Invalid
 		}
 		w.Count = 1
