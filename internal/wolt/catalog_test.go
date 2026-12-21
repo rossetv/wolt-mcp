@@ -106,7 +106,7 @@ func TestSearchItemsParsesItems(t *testing.T) {
 	a := got[0]
 	if a.ID != "975728d07beab410c9a8a69b" || a.Price.Amount != 329 || a.OriginalPrice == nil || a.OriginalPrice.Amount != 369 ||
 		!a.ByWeight || a.GramsPerStep != 100 || a.PricePerKg == nil || a.PricePerKg.Amount != 329 ||
-		a.UnitPrice != "329 EUR per kilogram" || a.Price.Currency != "EUR" ||
+		a.UnitPrice != "3.29 EUR per kilogram" || a.Price.Currency != "EUR" ||
 		a.OriginalPrice.Currency != "EUR" || a.PricePerKg.Currency != "EUR" || !a.InStock || a.NeedsOptions || a.Restricted || a.ImageURL == "" ||
 		len(a.CategoryIDs) != 1 || a.CategoryIDs[0] != "c8e0a7e12618797ede44eb40" {
 		t.Fatalf("item %+v", a)
@@ -197,6 +197,28 @@ func TestItemCallsNeedACurrency(t *testing.T) {
 	}
 	if _, err := c.ItemsByID(t.Context(), "t", "shop", "", []string{"5e7d0e5b5d71701d3c17a4ee"}); err == nil {
 		t.Error("by id: no error")
+	}
+}
+
+func TestUnitTextUsesMajorUnits(t *testing.T) {
+	for _, tc := range []struct {
+		price, base int64
+		cur, want   string
+	}{
+		{329, 1, "EUR", "3.29 EUR per kg"},
+		{5, 100, "EUR", "0.05 EUR per 100 kg"},
+		{329, 1, "ISK", "329 ISK per kg"},
+	} {
+		if got := unitText(tc.price, tc.base, tc.cur, "kg"); got != tc.want {
+			t.Errorf("got %q want %q", got, tc.want)
+		}
+	}
+}
+
+func TestItemsByIDWithNoIDsStillNeedsACurrency(t *testing.T) {
+	c := testClient(t, func(http.ResponseWriter, *http.Request) { t.Error("request sent") })
+	if _, err := c.ItemsByID(t.Context(), "t", "shop", "", nil); err == nil {
+		t.Fatal("no error")
 	}
 }
 

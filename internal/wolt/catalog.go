@@ -3,6 +3,7 @@ package wolt
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"net/http"
 	"net/url"
 	"strconv"
@@ -178,6 +179,9 @@ func (c *Client) ItemsByID(ctx context.Context, tok, slug, currency string, ids 
 		if err := CheckSlug(slug); err != nil {
 			return nil, err
 		}
+		if currency == "" {
+			return nil, errNoCurrency
+		}
 		return []Item{}, nil
 	}
 	return c.items(ctx, tok, slug, currency, "/assortment/items", map[string]any{"item_ids": ids})
@@ -276,9 +280,20 @@ func (r rawItem) item(cur string, cats []string) Item {
 
 func jsonEmpty(b json.RawMessage) bool { return len(b) == 0 || string(b) == "null" }
 
-// unitText says a unit price in minor units, such as "329 EUR per kilogram".
+// zeroDecimals are the currencies Wolt trades in whose minor unit is the whole unit; the rest have two digits.
+var zeroDecimals = map[string]bool{"ISK": true, "JPY": true}
+
+// unitText says a unit price given in minor units in major ones, such as "3.29 EUR per kilogram".
 func unitText(price, base int64, currency, unit string) string {
-	t := strconv.FormatInt(price, 10) + " " + currency + " per "
+	amount := strconv.FormatInt(price, 10)
+	if !zeroDecimals[currency] {
+		sign, n := "", uint64(price)
+		if price < 0 {
+			sign, n = "-", uint64(-(price+1))+1
+		}
+		amount = sign + strconv.FormatUint(n/100, 10) + "." + fmt.Sprintf("%02d", n%100)
+	}
+	t := amount + " " + currency + " per "
 	if base > 1 {
 		t += strconv.FormatInt(base, 10) + " "
 	}
