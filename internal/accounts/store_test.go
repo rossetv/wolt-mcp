@@ -17,12 +17,17 @@ var noon = time.Date(2026, 3, 1, 12, 0, 0, 0, time.UTC)
 
 func newStore(t *testing.T) (*Store, string) {
 	t.Helper()
+	return newStoreWithCap(t, 50)
+}
+
+func newStoreWithCap(t *testing.T, maxAccounts int) (*Store, string) {
+	t.Helper()
 	v, err := vault.New([]byte("0123456789abcdef0123456789abcdef"))
 	if err != nil {
 		t.Fatal(err)
 	}
 	dir := t.TempDir()
-	return New(v, dir), dir
+	return New(v, dir, maxAccounts), dir
 }
 
 func TestUpdateKeepsBothWritersFields(t *testing.T) {
@@ -75,11 +80,12 @@ func TestRecordMovedToAnotherIDDoesNotOpen(t *testing.T) {
 }
 
 func TestCreateCapHoldsUnderConcurrency(t *testing.T) {
-	s, _ := newStore(t)
+	const maxAccounts = 5
+	s, _ := newStoreWithCap(t, maxAccounts)
 	var wg sync.WaitGroup
 	var mu sync.Mutex
 	refused := 0
-	for i := 0; i < MaxAccounts+10; i++ {
+	for i := 0; i < maxAccounts+10; i++ {
 		wg.Add(1)
 		go func() {
 			defer wg.Done()
@@ -94,7 +100,7 @@ func TestCreateCapHoldsUnderConcurrency(t *testing.T) {
 	}
 	wg.Wait()
 	ids, _ := s.List()
-	if len(ids) != MaxAccounts || refused != 10 {
+	if len(ids) != maxAccounts || refused != 10 {
 		t.Fatalf("files %d refused %d", len(ids), refused)
 	}
 	if err := s.Create("id0", noon); err != nil && len(ids) > 0 {

@@ -14,9 +14,6 @@ import (
 	"github.com/rossetv/wolt-mcp/internal/vault"
 )
 
-// MaxAccounts is the most records a server keeps.
-const MaxAccounts = 50
-
 // LocalID is the id used in local mode.
 const LocalID = "local"
 
@@ -67,12 +64,13 @@ const touchEvery = time.Hour
 type Store struct {
 	v   *vault.Vault
 	dir string
+	max int
 	mus sync.Map // id -> *sync.Mutex
 }
 
-// New returns a Store keeping its files under dataDir.
-func New(v *vault.Vault, dataDir string) *Store {
-	return &Store{v: v, dir: filepath.Join(dataDir, "accounts")}
+// New returns a Store keeping its files under dataDir and at most maxAccounts records.
+func New(v *vault.Vault, dataDir string, maxAccounts int) *Store {
+	return &Store{v: v, dir: filepath.Join(dataDir, "accounts"), max: maxAccounts}
 }
 
 func validID(id string) bool {
@@ -80,7 +78,7 @@ func validID(id string) bool {
 		return false
 	}
 	for _, c := range id {
-		if !(c >= '0' && c <= '9' || c >= 'a' && c <= 'z') {
+		if (c < '0' || c > '9') && (c < 'a' || c > 'z') {
 			return false
 		}
 	}
@@ -159,7 +157,7 @@ func (s *Store) Get(id string) (Record, error) {
 }
 
 // Create makes an empty, not-linked record. It does nothing if one exists, and
-// fails with ErrTooManyAccounts when MaxAccounts records already exist.
+// fails with ErrTooManyAccounts when the maximum number of records already exist.
 func (s *Store) Create(id string, now time.Time) error {
 	if !validID(id) {
 		return ErrBadID
@@ -179,7 +177,7 @@ func (s *Store) Create(id string, now time.Time) error {
 	if err != nil {
 		return err
 	}
-	if len(ids) >= MaxAccounts {
+	if len(ids) >= s.max {
 		return ErrTooManyAccounts
 	}
 	unlock, err := vault.Lock(s.path(id))
