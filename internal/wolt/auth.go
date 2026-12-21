@@ -3,12 +3,15 @@ package wolt
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"io"
 	"net/http"
 	"net/url"
 	"strings"
 	"time"
 )
+
+var errBadToken = errors.New("wolt: the token answer has an unexpected shape")
 
 const (
 	pathToken = "/v1/wauth2/access_token"
@@ -98,8 +101,23 @@ func (c *Client) tokenCall(ctx context.Context, form url.Values) (Tokens, error)
 		Refresh   string `json:"refresh_token"`
 		ExpiresIn int64  `json:"expires_in"`
 	}
-	if json.Unmarshal(raw, &a) != nil || a.Access == "" {
-		return Tokens{}, &TransientError{Reason: "the answer is not a token"}
+	if err := json.Unmarshal(raw, &a); err != nil {
+		// Garbled or truncated text may pass on a retry; a well-formed answer of the wrong shape will not.
+		var syn *json.SyntaxError
+		if errors.As(err, &syn) {
+			return Tokens{}, &TransientError{Reason: "the answer is not JSON"}
+		}
+		return Tokens{}, errBadToken
 	}
-	return Tokens{Access: a.Access, Refresh: a.Refresh, ExpiresAt: c.now().Add(time.Duration(a.ExpiresIn) * time.Second)}, nil
+	if a.Access == "" {
+		return Tokens{}, errBadToken
+	}
+	return Tokens{Access: a.Access, Refresh: a.Refresh, ExpiresAt: c.now().Add(lifetime(a.ExpiresIn))}, nil
+}
+
+// lifetime is a token's life from expires_in seconds, kept between a minute and a day so that a
+// missing or absurd value neither forces a refresh on every call nor overflows.
+func lifetime(seconds int64) time.Duration {
+	const lo, hi = 60, 24 * 3600
+	return time.Duration(min(max(seconds, lo), hi)) * time.Second
 }

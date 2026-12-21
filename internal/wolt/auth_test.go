@@ -92,7 +92,7 @@ func TestRefusalIsSignedOutAndEverythingElseIsTransient(t *testing.T) {
 		{"429", 429, grant, false},
 		{"500", 500, grant, false},
 		{"200 html", 200, `<html></html>`, false},
-		{"200 no access token", 200, `{"expires_in":5}`, false},
+		{"200 cut off", 200, `{"access_token":"a`, false},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
@@ -125,5 +125,31 @@ func TestRefreshTimeoutIsNeverSignedOut(t *testing.T) {
 	_, err := c.Refresh(ctx, "x")
 	if errors.Is(err, ErrSignedOut) || err == nil {
 		t.Fatalf("got %v", err)
+	}
+}
+
+func TestTokenLifetimeIsClamped(t *testing.T) {
+	for _, tc := range []struct {
+		in   string
+		want time.Duration
+	}{
+		{`{"access_token":"a"}`, time.Minute},
+		{`{"access_token":"a","expires_in":9223372036854775807}`, 24 * time.Hour},
+		{`{"access_token":"a","expires_in":1800}`, 30 * time.Minute},
+	} {
+		got, err := authClient(t, 200, tc.in, nil).Refresh(context.Background(), "r")
+		if err != nil || !got.ExpiresAt.Equal(noon.Add(tc.want)) {
+			t.Errorf("%s: %v %v", tc.in, got.ExpiresAt, err)
+		}
+	}
+}
+
+func TestTokenAnswerOfTheWrongShapeIsNotRetried(t *testing.T) {
+	for _, body := range []string{`{"expires_in":5}`, `{"access_token":"a","expires_in":"soon"}`, `[]`} {
+		_, err := authClient(t, 200, body, nil).Refresh(context.Background(), "r")
+		var tr *TransientError
+		if err == nil || errors.As(err, &tr) || errors.Is(err, ErrSignedOut) {
+			t.Errorf("%s: %v", body, err)
+		}
 	}
 }
