@@ -1,0 +1,281 @@
+// Command wolt-mcp lets Claude search Wolt stores and build baskets in a person's Wolt account.
+//
+//	wolt-mcp                          serves the site and /mcp for several people behind Cloudflare Access
+//	wolt-mcp health                   asks the running server whether it is well, and exits 0 or 1
+//	wolt-mcp stdio                    serves one local account over standard input and output
+//	wolt-mcp link                     links the local account: reads a sign-in link or the refresh cookie from standard input
+//	wolt-mcp set address [id]         chooses the local account's delivery address, or lists the choices
+//	wolt-mcp set card [id]            chooses the local account's card, or lists the choices
+//	wolt-mcp set limit <amount> <cur> sets the local account's spending limit per order
+//
+// Every setting is in the environment, as WOLT_MCP_*.
+package main
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"io"
+	"log/slog"
+	"net"
+	"net/http"
+	"os"
+	"os/signal"
+	"runtime/debug"
+	"strings"
+	"syscall"
+	"time"
+
+	"github.com/rossetv/wolt-mcp/internal/accounts"
+	"github.com/rossetv/wolt-mcp/internal/config"
+	"github.com/rossetv/wolt-mcp/internal/mcp"
+	"github.com/rossetv/wolt-mcp/internal/site"
+	"github.com/rossetv/wolt-mcp/internal/vault"
+	"github.com/rossetv/wolt-mcp/internal/wire"
+	"github.com/rossetv/wolt-mcp/internal/wolt"
+)
+
+// shutdownWait lets requests under way finish; it stays under the 10 seconds docker stop allows.
+const shutdownWait = 8 * time.Second
+
+// maxInput bounds what link reads: a pasted link or cookie is far smaller.
+// softMemoryLimit makes the collector work harder before the heap grows past it.
+const softMemoryLimit = 64 << 20
+
+const maxInput = 16 << 10
+
+// woltOptions is empty in the program; tests put a pretend Wolt in its place.
+var woltOptions []wolt.Option
+
+const usage = "wolt-mcp takes no arguments, or one of: health, stdio, link, set address|card [id], set limit <amount> <currency>"
+
+func main() {
+	// The container shares a small machine: keep the heap soft-capped unless the operator chose a limit.
+	if os.Getenv("GOMEMLIMIT") == "" {
+		debug.SetMemoryLimit(softMemoryLimit)
+	}
+	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	defer stop()
+	log := slog.New(slog.NewJSONHandler(os.Stderr, nil))
+	if err := run(ctx, os.Args[1:], os.Stdin, os.Stdout, log); err != nil {
+		log.Error("wolt-mcp stopped", "err", err)
+		stop()
+		os.Exit(1)
+	}
+}
+
+func run(ctx context.Context, args []string, in io.Reader, out io.Writer, log *slog.Logger) error {
+	if len(args) == 0 || args[0] == "serve" && len(args) == 1 {
+		return start(ctx, log)
+	}
+	switch {
+	case args[0] == "health" && len(args) == 1:
+		return health(ctx, healthURL(os.Getenv("WOLT_MCP_HEALTH_LISTEN")))
+	case args[0] == "stdio" && len(args) == 1:
+		return local(ctx, log, func(app *wire.App) error { return mcp.RunStdio(ctx, app.Deps) })
+	case args[0] == "link" && len(args) == 1:
+		return link(ctx, in, out, log)
+	case args[0] == "set" && len(args) >= 2:
+		return local(ctx, log, func(app *wire.App) error { return set(ctx, app, args[1:], out) })
+	}
+	return errors.New(usage)
+}
+
+func start(ctx context.Context, log *slog.Logger) error {
+	cfg, err := config.Load(config.Web)
+	if err != nil {
+		return fmt.Errorf("the settings are not all right:\n%w", err)
+	}
+	app, err := wire.New(cfg, wire.Options{Log: log, Wolt: woltOptions})
+	if err != nil {
+		return err
+	}
+	siteLn, err := net.Listen("tcp", cfg.Listen)
+	if err != nil {
+		return err
+	}
+	healthLn, err := net.Listen("tcp", cfg.HealthListen)
+	if err != nil {
+		return errors.Join(err, siteLn.Close())
+	}
+	return serve(ctx, app, siteLn, healthLn)
+}
+
+// serve runs the web server on these listeners until ctx is done, and closes them.
+func serve(ctx context.Context, app *wire.App, siteLn, healthLn net.Listener) error {
+	handler, err := app.Web()
+	if err != nil {
+		return errors.Join(err, siteLn.Close(), healthLn.Close())
+	}
+	// Tool answers are whole JSON bodies, never streams, and a call is cut at 30 seconds, so these bounds are generous.
+	web := &http.Server{Handler: handler, ReadHeaderTimeout: 10 * time.Second, ReadTimeout: 30 * time.Second,
+		WriteTimeout: 60 * time.Second, IdleTimeout: 90 * time.Second, MaxHeaderBytes: 16 << 10}
+	well := &http.Server{Handler: app.Health(), ReadHeaderTimeout: 5 * time.Second, WriteTimeout: 5 * time.Second,
+		IdleTimeout: 10 * time.Second, MaxHeaderBytes: 4 << 10}
+
+	// The keep-alive outlives the servers, as a request under way may still refresh a session.
+	background, stopBackground := context.WithCancel(context.WithoutCancel(ctx))
+	defer stopBackground()
+	kept := make(chan struct{})
+	go func() { app.Run(background); close(kept) }()
+	served := make(chan error, 2)
+	go func() { served <- web.Serve(siteLn) }()
+	go func() { served <- well.Serve(healthLn) }()
+	app.Log.Info("serving", "site", app.Config.Site)
+
+	select {
+	case <-ctx.Done():
+		err = nil
+	case err = <-served:
+		err = fmt.Errorf("a server stopped: %w", err)
+	}
+	closing, done := context.WithTimeout(context.Background(), shutdownWait)
+	defer done()
+	if web.Shutdown(closing) != nil {
+		_ = web.Close()
+	}
+	if well.Shutdown(closing) != nil {
+		_ = well.Close()
+	}
+	stopBackground()
+	<-kept
+	app.Log.Info("stopped")
+	return err
+}
+
+// health asks the running server, for the image's health check, which has no shell to do it with.
+func health(ctx context.Context, address string) error {
+	ctx, cancel := context.WithTimeout(ctx, 4*time.Second)
+	defer cancel()
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, address, nil)
+	if err != nil {
+		return err
+	}
+	resp, err := http.DefaultClient.Do(req)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = resp.Body.Close() }()
+	if resp.StatusCode != http.StatusOK {
+		return fmt.Errorf("the server answered %d", resp.StatusCode)
+	}
+	return nil
+}
+
+// healthURL is where the health listener is, as the server's own setting names it.
+func healthURL(listen string) string {
+	if listen == "" {
+		listen = "127.0.0.1:8081"
+	}
+	host, port, err := net.SplitHostPort(listen)
+	if err != nil {
+		return "http://" + listen + "/health"
+	}
+	if host == "" || host == "0.0.0.0" || host == "::" {
+		host = "127.0.0.1"
+	}
+	return "http://" + net.JoinHostPort(host, port) + "/health"
+}
+
+// local wires the one-account mode and runs fn. The key file must already exist.
+func local(ctx context.Context, log *slog.Logger, fn func(*wire.App) error) error {
+	cfg, err := config.Load(config.Local)
+	if err != nil {
+		return fmt.Errorf("the settings are not all right:\n%w", err)
+	}
+	app, err := wire.New(cfg, wire.Options{Log: log, Wolt: woltOptions})
+	if err != nil {
+		return fmt.Errorf("%w: run wolt-mcp link first", err)
+	}
+	if err := app.Store.Create(accounts.LocalID, time.Now()); err != nil {
+		return err
+	}
+	return fn(app)
+}
+
+// link reads one sign-in link or refresh cookie from in, never from the arguments, which others can see.
+func link(ctx context.Context, in io.Reader, out io.Writer, log *slog.Logger) error {
+	cfg, err := config.Load(config.Local)
+	if err != nil {
+		return fmt.Errorf("the settings are not all right:\n%w", err)
+	}
+	if _, err := os.Stat(cfg.KeyFile); errors.Is(err, os.ErrNotExist) {
+		if err := vault.GenerateKeyFile(cfg.KeyFile); err != nil {
+			return err
+		}
+	}
+	text, err := io.ReadAll(io.LimitReader(in, maxInput))
+	if err != nil {
+		return err
+	}
+	pasted := strings.TrimSpace(string(text))
+	if pasted == "" {
+		return errors.New("paste the sign-in link, or the value of the __wrtoken cookie, on standard input")
+	}
+	return local(ctx, log, func(app *wire.App) error {
+		do := app.Sessions.LinkWithCookie
+		if strings.HasPrefix(pasted, "https://") {
+			do = app.Sessions.LinkWithSignInLink
+		}
+		if err := do(ctx, accounts.LocalID, pasted); err != nil {
+			return err
+		}
+		_, err := fmt.Fprintln(out, "linked")
+		return err
+	})
+}
+
+// set changes the local account's choices; with no id, address and card list what can be chosen.
+func set(ctx context.Context, app *wire.App, args []string, out io.Writer) error {
+	s := app.Sessions
+	switch {
+	case args[0] == "address" && len(args) == 1:
+		ch, err := s.Addresses(ctx, accounts.LocalID)
+		if err != nil {
+			return err
+		}
+		for _, a := range ch.Addresses {
+			mark := " "
+			if a.ID == ch.ChosenID {
+				mark = "*"
+			}
+			_, _ = fmt.Fprintf(out, "%s %s  %s %s\n", mark, a.ID, a.Name, a.Label)
+		}
+		return nil
+	case args[0] == "address" && len(args) == 2:
+		return s.ChooseAddress(ctx, accounts.LocalID, args[1])
+	case args[0] == "card" && len(args) == 1:
+		ch, err := s.Cards(ctx, accounts.LocalID)
+		if err != nil {
+			return err
+		}
+		if ch.NeedsBasket {
+			return errors.New("add something to a basket first: Wolt lists cards only for a store")
+		}
+		for _, c := range ch.Cards {
+			mark := " "
+			if c.ID == ch.ChosenID {
+				mark = "*"
+			}
+			_, _ = fmt.Fprintf(out, "%s %s  %s ending %s\n", mark, c.ID, c.Scheme, c.Last4)
+		}
+		return nil
+	case args[0] == "card" && len(args) == 2:
+		return s.ChooseCard(ctx, accounts.LocalID, args[1])
+	case args[0] == "limit" && len(args) == 3:
+		cur := strings.ToUpper(args[2])
+		amount, ok := site.ParseAmount(args[1], cur)
+		if !ok {
+			return errors.New("the limit is an amount such as 25.50 and a currency such as EUR")
+		}
+		m := wolt.Money{Amount: amount, Currency: cur}
+		if err := accounts.ValidateLimit(m); err != nil {
+			return err
+		}
+		return app.Store.Update(accounts.LocalID, func(r *accounts.Record) error {
+			r.Settings.Limit = &m
+			return nil
+		})
+	}
+	return errors.New(usage)
+}
