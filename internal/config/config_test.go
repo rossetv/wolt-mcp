@@ -35,7 +35,7 @@ func TestWebDefaults(t *testing.T) {
 		Mode: Web, Site: "https://wolt.example.test", Team: "example.cloudflareaccess.com",
 		AudienceSite: audA, AudienceMCP: audB,
 		Language: "en", MaxAccounts: 5, IdleAfter: 30 * 24 * time.Hour, PurgeAfter: 90 * 24 * time.Hour,
-		DataDir: "/data", KeyFile: "/run/secrets/wolt_mcp_key", Listen: ":8080", HealthListen: ":8081",
+		DataDir: "/data", KeyFile: "/run/secrets/wolt_mcp_key", Listen: ":8080", HealthListen: "127.0.0.1:8081",
 		Ordering: false, LockFor: 30 * time.Minute, QuoteTTL: 300 * time.Second,
 	}
 	if c != want {

@@ -131,7 +131,7 @@ func load(getenv func(string) string, userConfigDir func() (string, error), mode
 	c.DataDir = str("DATA_DIR", dataDir)
 	c.KeyFile = str("KEY_FILE", keyFile)
 	c.Listen = str("LISTEN", ":8080")
-	c.HealthListen = str("HEALTH_LISTEN", ":8081")
+	c.HealthListen = str("HEALTH_LISTEN", "127.0.0.1:8081")
 
 	switch get("ORDERING") {
 	case "", "off":
