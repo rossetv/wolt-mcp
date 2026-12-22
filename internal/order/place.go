@@ -120,6 +120,8 @@ type Placer struct {
 	SendTimeout time.Duration
 	// Now is the clock; time.Now when nil.
 	Now func() time.Time
+	// Stop is closed when the server begins to stop: no order is begun after that.
+	Stop <-chan struct{}
 	// OrderingOff is set on a server without the ordering tools, so that Unclear, which needs only
 	// Attempts and is all that is used there, names none of them.
 	OrderingOff bool
@@ -185,8 +187,8 @@ const (
 	findOutOff = howToFindOut + "Tell the person what you found. " + unsettled
 
 	howToFindOut = "Find out whether it went through before ordering here again: check order_history first, and any other tools " +
-	"you have, such as an order confirmation or receipt email from Wolt, or a card transaction for about that total around " +
-	"that time. An order missing from order_history is not proof that nothing was ordered: Wolt can take a while to list a new one. "
+		"you have, such as an order confirmation or receipt email from Wolt, or a card transaction for about that total around " +
+		"that time. An order missing from order_history is not proof that nothing was ordered: Wolt can take a while to list a new one. "
 	unsettled = "If nothing settles it, ask the person to look in the Wolt app."
 )
 
@@ -878,6 +880,11 @@ func (p *Placer) send(ctx context.Context, account, code string, q Quote, seen a
 				return &Refusal{final: true, Advice: onlyIfAnother, Reason: "nothing was sent by this call, as its code was made " +
 					"before it was known that an earlier order at this store went through: " + startedFor(a)}
 			}
+		}
+		select {
+		case <-p.Stop:
+			return &Refusal{Reason: "the server is stopping, so nothing was ordered", Advice: "Try again shortly: " + prepareAgain}
+		default:
 		}
 		return accounts.BeginAttempt(r, accounts.Attempt{
 			Key: key, Store: q.StoreID, Total: q.Total, StoreName: q.StoreName, BasketID: q.Bill.Basket.ID, StartedAt: started})

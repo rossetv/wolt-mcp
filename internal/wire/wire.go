@@ -25,11 +25,13 @@ import (
 	"github.com/rossetv/wolt-mcp/internal/wolt"
 )
 
-// Options are what only a test or the development program changes.
+// Options are what a program adds to the settings.
 type Options struct {
 	Log *slog.Logger
 	// Wolt options come after the ones New sets, so they win: use them to point the hosts at a pretend Wolt.
 	Wolt []wolt.Option
+	// Stop is closed when the server begins to stop, after which no order is begun.
+	Stop <-chan struct{}
 }
 
 // App is the wired server. Its fields are shared, so nothing here is built twice.
@@ -99,7 +101,7 @@ func New(cfg config.Config, o Options) (*App, error) {
 		if err := store.MarkStaleSending(time.Now()); err != nil {
 			return nil, fmt.Errorf("the orders being sent at the last stop could not be recorded as unclear: %w", accounts.Pathless(err))
 		}
-		a.Deps.Orders = newOrders(cfg, acc, client, store)
+		a.Deps.Orders = newOrders(cfg, acc, client, store, o.Stop)
 	} else {
 		// Without a way to Wolt, all this can do is warn of the orders on record: nothing can be priced or sent.
 		a.Deps.Orders = orders{Placer: &order.Placer{Attempts: store, OrderingOff: true}}
@@ -193,10 +195,10 @@ type orders struct {
 	*order.Placer
 }
 
-func newOrders(cfg config.Config, acc settingsOver, c *wolt.Client, store *accounts.Store) orders {
+func newOrders(cfg config.Config, acc settingsOver, c *wolt.Client, store *accounts.Store, stop <-chan struct{}) orders {
 	quotes := &order.Quotes{TTL: cfg.QuoteTTL}
 	prep := &order.Preparer{Accounts: acc, Wolt: c, Shop: shopOver{c}, Quotes: quotes}
-	return orders{prep, &order.Placer{Preparer: prep, Wolt: c, Attempts: store, Lang: cfg.Language}}
+	return orders{prep, &order.Placer{Preparer: prep, Wolt: c, Attempts: store, Lang: cfg.Language, Stop: stop}}
 }
 
 // shopOver is mcp.Shop over the shared client.

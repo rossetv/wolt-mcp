@@ -124,7 +124,7 @@ func start(ctx context.Context, log *slog.Logger) error {
 	if err != nil {
 		return fmt.Errorf("the settings are not all right:\n%w", err)
 	}
-	app, err := wire.New(cfg, wire.Options{Log: log, Wolt: woltOptions})
+	app, err := wire.New(cfg, wire.Options{Log: log, Wolt: woltOptions, Stop: ctx.Done()})
 	if err != nil {
 		if _, statErr := os.Stat(cfg.KeyFile); errors.Is(statErr, os.ErrNotExist) {
 			return fmt.Errorf("%w: WOLT_MCP_KEY_FILE names that file; %s", err, vault.KeyRemedy)
@@ -257,7 +257,7 @@ func local(ctx context.Context, log *slog.Logger, fn func(*wire.App) error) erro
 	if err := keyLost(cfg); err != nil {
 		return err
 	}
-	app, err := wire.New(cfg, wire.Options{Log: log, Wolt: woltOptions})
+	app, err := wire.New(cfg, wire.Options{Log: log, Wolt: woltOptions, Stop: ctx.Done()})
 	if err != nil {
 		if _, statErr := os.Stat(cfg.KeyFile); errors.Is(statErr, os.ErrNotExist) {
 			return fmt.Errorf("%w: run wolt-mcp link first", err)

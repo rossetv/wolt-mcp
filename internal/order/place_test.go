@@ -1409,6 +1409,30 @@ func TestSettingsChangedWhileAnOrderIsPricedStopIt(t *testing.T) {
 	}
 }
 
+func TestNoOrderIsBegunOnceTheServerIsStoppingAndOneBegunGoesOn(t *testing.T) {
+	t.Run("while it is priced", func(t *testing.T) {
+		w := newWorld(t)
+		stopping := make(chan struct{})
+		w.p.Stop = stopping
+		q := w.milkOrder(t)
+		w.p.Attempts = &aroundSend{AttemptStore: w.acc, onUpdate: func() { close(stopping) }}
+		_, err := w.place(q)
+		refusedAs(t, err, VerbPlace, "stopping", "nothing was ordered", "again")
+		if n, a := len(w.fake.Purchases()), w.acc.attempts(); n != 0 || len(a) != 0 {
+			t.Fatalf("%d purchases, attempts = %+v", n, a)
+		}
+	})
+	t.Run("once it is sent", func(t *testing.T) {
+		w := newWorld(t)
+		stopping := make(chan struct{})
+		w.p.Stop = stopping
+		w.beforeSend = func() { close(stopping) }
+		if res, err := w.place(w.milkOrder(t)); err != nil || res.Status != StatusPlaced {
+			t.Fatalf("result = %+v, %v", res, err)
+		}
+	})
+}
+
 func TestAChargeAboveTheAgreedTotalIsSaidWithBothAmounts(t *testing.T) {
 	for name, tc := range map[string]struct {
 		over     int64 // what Wolt charged above the agreed total
