@@ -732,6 +732,41 @@ func TestShutdownSavesAKeptRenewal(t *testing.T) {
 	}
 }
 
+func TestShutdownSavesAKeptRenewalWhileAnotherRefreshHangs(t *testing.T) {
+	e := newEnv(t).linked(t)
+	other := "ee55ff6600112233"
+	if err := e.store.Create(other, noon); err != nil {
+		t.Fatal(err)
+	}
+	if err := e.sess.LinkWithSignInLink(context.Background(), other, "https://wolt.com/en/me/magic_login?token="+devwolt.DevSignInToken); err != nil {
+		t.Fatal(err)
+	}
+	old := e.keepRenewal(t)
+	atWolt, release := make(chan struct{}), make(chan struct{})
+	hold := func() { close(atWolt); <-release }
+	e.beforeToken.Store(&hold)
+	refreshed := make(chan struct{})
+	go func() {
+		defer close(refreshed)
+		_, _ = e.sess.FreshToken(context.Background(), other)
+	}()
+	defer func() { close(release); <-refreshed }()
+	<-atWolt
+	ctx, cancel := context.WithCancel(context.Background())
+	drained := make(chan error, 1)
+	go func() { drained <- e.sess.Drain(ctx) }()
+	for deadline := time.Now().Add(2 * time.Second); e.state(t).Session.Refresh == old.Refresh; time.Sleep(time.Millisecond) {
+		if time.Now().After(deadline) {
+			t.Error("the renewed session was not saved while another refresh hung")
+			break
+		}
+	}
+	cancel()
+	if err := <-drained; !errors.Is(err, context.Canceled) {
+		t.Errorf("err = %v, want Drain to give up while a refresh is under way", err)
+	}
+}
+
 func TestTheSweepSavesAKeptRenewal(t *testing.T) {
 	e := newEnv(t).linked(t)
 	old := e.keepRenewal(t)

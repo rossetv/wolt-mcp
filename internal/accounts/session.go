@@ -181,8 +181,8 @@ func (s *Sessions) begin(sweeping bool) (done func(), err error) {
 	}, nil
 }
 
-// Drain is for shutting down: from now on the sweep starts no refresh, and Drain waits until no
-// refresh or link is under way and then tries to save the kept sessions, or until ctx ends.
+// Drain is for shutting down: from now on the sweep starts no refresh. Drain tries to save the kept
+// sessions, waits until no refresh or link is under way and tries again, or gives up when ctx ends.
 func (s *Sessions) Drain(ctx context.Context) error {
 	s.mu.Lock()
 	s.closing = true
@@ -194,6 +194,10 @@ func (s *Sessions) Drain(ctx context.Context) error {
 		idle = s.idle
 	}
 	s.mu.Unlock()
+	// Before the wait too: a hung renewal may use up ctx, and a kept session is the only good one.
+	if err := s.saveKeptWithin(ctx); err != nil {
+		return err
+	}
 	if idle != nil {
 		select {
 		case <-idle:
@@ -201,10 +205,14 @@ func (s *Sessions) Drain(ctx context.Context) error {
 			return ctx.Err()
 		}
 	}
+	return s.saveKeptWithin(ctx)
+}
+
+// saveKeptWithin is saveKept that gives up when ctx ends: a record's lock or the disk may hang.
+func (s *Sessions) saveKeptWithin(ctx context.Context) error {
 	if len(s.keptIDs()) == 0 {
 		return nil
 	}
-	// A record's lock or the disk may hang, and ctx still has to end the wait.
 	saved := make(chan struct{})
 	go func() {
 		defer close(saved)
