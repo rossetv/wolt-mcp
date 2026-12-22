@@ -1,6 +1,7 @@
 package accounts
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"io"
@@ -719,6 +720,25 @@ func (e *env) kept() int {
 	e.sess.mu.Lock()
 	defer e.sess.mu.Unlock()
 	return len(e.sess.unsaved)
+}
+
+func TestAFailedSaveOrPurgeIsLoggedWithoutThePathOrTheFullID(t *testing.T) {
+	e := newEnv(t).linked(t)
+	var logged bytes.Buffer
+	e.sess.cfg.Log = slog.New(slog.NewTextHandler(&logged, nil))
+	e.keepRenewal(t)
+	e.breakWrites(t)
+	e.clk.Advance(100 * 24 * time.Hour)
+	e.sess.Sweep(context.Background())
+	got := logged.String()
+	for _, want := range []string{"saving the renewed wolt session failed", "purging account failed", "permission denied"} {
+		if !strings.Contains(got, want) {
+			t.Errorf("the log lacks %q:\n%s", want, got)
+		}
+	}
+	if strings.Contains(got, e.id) || strings.Contains(got, e.store.dir) {
+		t.Errorf("the log holds the full id or the data folder:\n%s", got)
+	}
 }
 
 func TestShutdownSavesAKeptRenewal(t *testing.T) {

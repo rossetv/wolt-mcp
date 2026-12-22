@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io/fs"
 	"log/slog"
 	"os"
 	"path/filepath"
@@ -36,6 +37,20 @@ func (e unreadableError) Cause() string { return e.Error() }
 
 // ShortID is the part of an account id that logs and error texts may hold.
 func ShortID(id string) string { return id[:min(len(id), 6)] }
+
+// Pathless is err as it may be logged: a file error's text names the file, which can hold the data
+// folder and a whole account id.
+func Pathless(err error) error {
+	var at *fs.PathError
+	if errors.As(err, &at) {
+		return fmt.Errorf("%s: %w", at.Op, at.Err)
+	}
+	var link *os.LinkError
+	if errors.As(err, &link) {
+		return fmt.Errorf("%s: %w", link.Op, link.Err)
+	}
+	return err
+}
 
 // State is where an account stands with Wolt.
 type State string
