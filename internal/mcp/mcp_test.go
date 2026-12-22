@@ -1,15 +1,20 @@
 package mcp
 
 import (
+	"bytes"
 	"context"
 	"errors"
+	"fmt"
 	"io"
 	"log/slog"
+	"net"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"os"
 	"slices"
 	"strings"
+	"sync"
 	"testing"
 
 	sdk "github.com/modelcontextprotocol/go-sdk/mcp"
@@ -223,5 +228,94 @@ func TestOrderingToolsExistOnlyWhenOrderingIsOn(t *testing.T) {
 		}
 		_ = cs.Close()
 		_ = ss.Wait()
+	}
+}
+
+func stubWho(r *registry) {
+	readTool(r, "who", "test", func(_ context.Context, c *Call, _ struct{}) (any, string, error) {
+		return map[string]string{"id": c.ID}, "ok", nil
+	})
+}
+
+func TestTwoPeopleCallingAtOnceEachGetTheirOwnAccount(t *testing.T) {
+	t.Parallel()
+	d := newDeps(t, &accountsFake{})
+	h := handler(d, []func(*registry){stubWho})
+	body := `{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"who","arguments":{}}}`
+	var wg sync.WaitGroup
+	for _, email := range []string{"ann@example.test", "bob@example.test"} {
+		p, want := proof(t, email, access.MCP), d.IDs.AccountID(email)
+		for range 20 {
+			wg.Go(func() {
+				if code, got := call(t, h, p, body); code != http.StatusOK || !strings.Contains(got, `"id":"`+want+`"`) {
+					t.Errorf("%s: status %d body %s", email, code, got)
+				}
+			})
+		}
+	}
+	wg.Wait()
+}
+
+func TestARequestOverTheSizeCapIsRefused(t *testing.T) {
+	t.Parallel()
+	h := handler(newDeps(t, &accountsFake{}), []func(*registry){stubTools})
+	big := callWhoami + strings.Repeat(" ", maxBody)
+	if code, _ := call(t, h, proof(t, "ann@example.test", access.MCP), big); code != http.StatusRequestEntityTooLarge {
+		t.Errorf("status %d, want %d", code, http.StatusRequestEntityTooLarge)
+	}
+}
+
+func TestOverLoopbackOnlyALoopbackOrTheSitesHostIsAccepted(t *testing.T) {
+	t.Parallel()
+	h := handler(newDeps(t, &accountsFake{}), []func(*registry){stubTools})
+	p := proof(t, "ann@example.test", access.MCP)
+	local, away := net.IPv4(127, 0, 0, 1), net.IPv4(192, 0, 2, 1)
+	for _, tc := range []struct {
+		at   net.IP
+		host string
+		want int
+	}{
+		{local, "wolt.example.test", 200},
+		{local, "WOLT.example.test:443", 200},
+		{local, "localhost:8080", 200},
+		{local, "[::1]:8080", 200},
+		{local, "evil.example.test", 403},
+		{local, "", 403},
+		{away, "wolt:8080", 200},
+	} {
+		ctx := context.WithValue(t.Context(), http.LocalAddrContextKey, &net.TCPAddr{IP: tc.at, Port: 8080})
+		req := httptest.NewRequestWithContext(ctx, http.MethodPost, "/mcp", strings.NewReader(callWhoami))
+		req.Host = tc.host
+		req.Header.Set("Content-Type", "application/json")
+		req.Header.Set("Accept", "application/json, text/event-stream")
+		req.Header.Set(access.Header, p)
+		w := httptest.NewRecorder()
+		h.ServeHTTP(w, req)
+		if w.Code != tc.want {
+			t.Errorf("host %q reaching %s: status %d, want %d", tc.host, tc.at, w.Code, tc.want)
+		}
+	}
+}
+
+func TestAFailedToolCallLogsItsCauseAndNothingThePersonOrWoltSaid(t *testing.T) {
+	t.Parallel()
+	for name, tc := range map[string]struct {
+		err  error
+		want string
+	}{
+		"a Wolt status":     {fmt.Errorf("ann@example.test: %w", &wolt.StatusError{Status: 418, Body: []byte("secret words")}), "status 418"},
+		"a known sentinel":  {fmt.Errorf("secret words: %w", accounts.ErrExpired), accounts.ErrExpired.Error()},
+		"anything else":     {&url.Error{Op: "Get", URL: "https://example.test/secret", Err: &net.DNSError{Name: "secret"}}, "*net.DNSError"},
+		"a tool's refusal":  {refuse("secret words"), "mcp.refusal"},
+		"the call too long": {context.DeadlineExceeded, errTimeout.Error()},
+	} {
+		d := newDeps(t, &accountsFake{err: tc.err})
+		var logged bytes.Buffer
+		d.Log = slog.New(slog.NewTextHandler(&logged, nil))
+		call(t, handler(d, []func(*registry){stubTools}), proof(t, "ann@example.test", access.MCP), callWhoami)
+		got := logged.String()
+		if !strings.Contains(got, tc.want) || strings.Contains(got, "secret") || strings.Contains(got, "ann@") {
+			t.Errorf("%s: logged %s, want the cause %q and no raw text", name, got, tc.want)
+		}
 	}
 }

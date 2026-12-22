@@ -4,14 +4,21 @@
 package mcp
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"log/slog"
+	"net"
 	"net/http"
+	"net/netip"
+	"net/url"
+	"strings"
 	"time"
 
+	"github.com/modelcontextprotocol/go-sdk/jsonrpc"
 	sdk "github.com/modelcontextprotocol/go-sdk/mcp"
 
 	"github.com/rossetv/wolt-mcp/internal/access"
@@ -25,6 +32,8 @@ const (
 	maxBody = 64 << 10
 	// callTimeout bounds one tool call.
 	callTimeout = 30 * time.Second
+	// maxLogged bounds a string the client chose before it is logged.
+	maxLogged = 100
 )
 
 var errTimeout = errors.New("mcp: the call took too long")
@@ -52,8 +61,10 @@ type Deps struct {
 
 // registry is what a tools_*.go file registers into.
 type registry struct {
-	s *sdk.Server
-	d *Deps
+	s     *sdk.Server
+	d     *Deps
+	names map[string]bool // the registered tools; only read once the server is built
+	gate  *gate
 }
 
 type callerKey struct{}
@@ -67,14 +78,17 @@ func groups(ordering bool, order func(*registry)) []func(*registry) {
 	return g
 }
 
+// newServer builds the one server every caller shares, so it holds nothing about any of them.
 func newServer(d *Deps, cache *sdk.SchemaCache, gs []func(*registry)) *sdk.Server {
 	s := sdk.NewServer(&sdk.Implementation{Name: "wolt", Title: "Wolt", Version: "1"},
-		&sdk.ServerOptions{Instructions: instructions, SchemaCache: cache})
-	r := &registry{s: s, d: d}
+		&sdk.ServerOptions{Instructions: instructions, SchemaCache: cache,
+			// The tool list never changes while the server runs, so no change notices are offered.
+			Capabilities: &sdk.ServerCapabilities{Logging: &sdk.LoggingCapabilities{}, Tools: &sdk.ToolCapabilities{}}})
+	r := &registry{s: s, d: d, names: map[string]bool{}, gate: newGate()}
 	for _, g := range gs {
 		g(r)
 	}
-	s.AddReceivingMiddleware(logged(d.Log))
+	s.AddReceivingMiddleware(logged(d.Log, r.names))
 	return s
 }
 
@@ -83,32 +97,106 @@ func newServer(d *Deps, cache *sdk.SchemaCache, gs []func(*registry)) *sdk.Serve
 func Handler(d *Deps) http.Handler { return handler(d, groups(d.Ordering, registerOrder)) }
 
 func handler(d *Deps, gs []func(*registry)) http.Handler {
-	cache := sdk.NewSchemaCache()
+	srv := newServer(d, sdk.NewSchemaCache(), gs)
+	// The SDK's own Host check refuses a proxy on the same host that passes on the public name; allowedHost replaces it.
 	served := sdk.NewStreamableHTTPHandler(func(r *http.Request) *sdk.Server {
 		if _, ok := r.Context().Value(callerKey{}).(string); !ok {
 			return nil
 		}
-		return newServer(d, cache, gs)
-	}, &sdk.StreamableHTTPOptions{Stateless: true, JSONResponse: true, MaxRequestBodyBytes: maxBody})
+		return srv
+	}, &sdk.StreamableHTTPOptions{Stateless: true, JSONResponse: true, DisableLocalhostProtection: true})
+	var siteName string
+	if u, err := url.Parse(d.Site); err == nil {
+		siteName = u.Hostname()
+	}
 
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Cache-Control", "no-store")
 		defer func() {
 			if p := recover(); p != nil {
-				d.Log.Error("mcp panic", "method", r.Method, "panic", fmt.Sprintf("%T", p))
+				d.Log.Error("mcp panic", "method", clip(r.Method), "panic", fmt.Sprintf("%T", p))
 				w.WriteHeader(http.StatusInternalServerError)
 			}
 		}()
 		email, err := d.Check.Email(r.Header, access.MCP)
 		if err != nil {
-			d.Log.Warn("mcp refused", "method", r.Method, "status", http.StatusForbidden, "reason", err.Error())
+			d.Log.Warn("mcp refused", "method", clip(r.Method), "status", http.StatusForbidden, "reason", err.Error())
 			w.WriteHeader(http.StatusForbidden)
+			return
+		}
+		if !allowedHost(r, siteName) {
+			d.Log.Warn("mcp refused", "method", clip(r.Method), "status", http.StatusForbidden, "reason", "unknown host over loopback")
+			w.WriteHeader(http.StatusForbidden)
+			return
+		}
+		if !screen(w, r) {
 			return
 		}
 		ctx := context.WithValue(r.Context(), callerKey{}, d.IDs.AccountID(email))
 		served.ServeHTTP(w, r.WithContext(ctx))
 	})
 }
+
+// allowedHost keeps a web page from reaching a loopback server under a name of its own pointed at it. A
+// connection from elsewhere is not checked, as a proxy there may name the server as it likes.
+func allowedHost(r *http.Request, site string) bool {
+	local, ok := r.Context().Value(http.LocalAddrContextKey).(net.Addr)
+	if !ok || !loopback(hostname(local.String())) {
+		return true
+	}
+	name := hostname(r.Host)
+	return loopback(name) || site != "" && strings.EqualFold(name, site)
+}
+
+// hostname drops the port, if there is one, and the brackets of an IPv6 address.
+func hostname(hostport string) string {
+	name, _, err := net.SplitHostPort(hostport)
+	if err != nil {
+		return strings.Trim(hostport, "[]")
+	}
+	return name
+}
+
+func loopback(name string) bool {
+	ip, err := netip.ParseAddr(name)
+	return strings.EqualFold(name, "localhost") || err == nil && ip.IsLoopback()
+}
+
+// screen reads the body within the size cap and answers, itself, a request the SDK must not get.
+func screen(w http.ResponseWriter, r *http.Request) bool {
+	body, err := io.ReadAll(http.MaxBytesReader(w, r.Body, maxBody))
+	if err != nil {
+		var tooBig *http.MaxBytesError
+		if errors.As(err, &tooBig) {
+			http.Error(w, fmt.Sprintf("request body exceeds %d bytes", tooBig.Limit), http.StatusRequestEntityTooLarge)
+		} else {
+			http.Error(w, "failed to read body", http.StatusBadRequest)
+		}
+		return false
+	}
+	r.Body = io.NopCloser(bytes.NewReader(body))
+	if trimmed := bytes.TrimLeft(body, " \t\r\n"); len(trimmed) > 0 && trimmed[0] == '[' {
+		rpcError(w, http.StatusBadRequest, nil, jsonrpc.CodeInvalidRequest, "Batches are not accepted: send one request at a time.")
+		return false
+	}
+	// The SDK's own decoder, so both read the same method.
+	msg, err := jsonrpc.DecodeMessage(body)
+	if req, ok := msg.(*jsonrpc.Request); err == nil && ok && req.Method == "subscriptions/listen" {
+		// It would hold a stream open for notices this server never sends.
+		rpcError(w, http.StatusNotFound, req.ID.Raw(), jsonrpc.CodeMethodNotFound, "subscriptions/listen is not supported.")
+		return false
+	}
+	return true
+}
+
+func rpcError(w http.ResponseWriter, status int, id any, code int, message string) {
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(status)
+	_ = json.NewEncoder(w).Encode(map[string]any{"jsonrpc": "2.0", "id": id,
+		"error": map[string]any{"code": code, "message": message}})
+}
+
+func clip(s string) string { return s[:min(len(s), maxLogged)] }
 
 // RunStdio serves the one local account over standard input and output until it ends.
 func RunStdio(ctx context.Context, d *Deps) error {
@@ -152,7 +240,8 @@ func writeTool[In any](r *registry, name, description string, destructive bool, 
 }
 
 func add[In any](r *registry, tool *sdk.Tool, run func(context.Context, *Call, In) (any, string, error)) {
-	d := r.d
+	d, g := r.d, r.gate
+	r.names[tool.Name] = true
 	sdk.AddTool(r.s, tool, func(ctx context.Context, _ *sdk.CallToolRequest, in In) (*sdk.CallToolResult, any, error) {
 		id, ok := ctx.Value(callerKey{}).(string)
 		if !ok {
@@ -160,13 +249,21 @@ func add[In any](r *registry, tool *sdk.Tool, run func(context.Context, *Call, I
 		}
 		ctx, cancel := context.WithTimeout(ctx, callTimeout)
 		defer cancel()
-		out, said, err := run(ctx, &Call{ID: id, d: d}, in)
+		var out any
+		var said string
+		leave, err := g.enter(ctx, id)
+		if err == nil {
+			defer leave()
+			out, said, err = run(ctx, &Call{ID: id, d: d}, in)
+		}
 		if err != nil {
 			if errors.Is(err, context.DeadlineExceeded) {
 				err = errTimeout
 			}
 			text := problemText(err, d.Site)
-			return answer(text, map[string]string{"error": text}, true), nil, nil
+			res := answer(text, map[string]string{"error": text}, true)
+			res.SetError(err) // for the log line; the content above stays
+			return res, nil, nil
 		}
 		return answer(said, out, false), out, nil
 	})
@@ -188,7 +285,7 @@ func answer(said string, out any, failed bool) *sdk.CallToolResult {
 }
 
 // logged writes one line for each call, with nothing that came from the person or Wolt.
-func logged(log *slog.Logger) sdk.Middleware {
+func logged(log *slog.Logger, tools map[string]bool) sdk.Middleware {
 	return func(next sdk.MethodHandler) sdk.MethodHandler {
 		return func(ctx context.Context, method string, req sdk.Request) (res sdk.Result, err error) {
 			start := time.Now()
@@ -201,17 +298,43 @@ func logged(log *slog.Logger) sdk.Middleware {
 			res, err = next(ctx, method, req)
 			attrs := []any{"method", method}
 			if call, ok := req.(*sdk.CallToolRequest); ok {
-				attrs = append(attrs, "tool", call.Params.Name)
+				name := call.Params.Name
+				if !tools[name] {
+					name = "unregistered"
+				}
+				attrs = append(attrs, "tool", name)
 			}
 			status := "ok"
 			if r, ok := res.(*sdk.CallToolResult); ok && r != nil && r.IsError {
 				status = "tool-error"
+				if cause := r.GetError(); cause != nil {
+					attrs = append(attrs, "cause", causeClass(cause))
+				}
 			}
 			if err != nil {
 				status = "error"
+				attrs = append(attrs, "cause", causeClass(err))
 			}
 			log.Info("mcp", append(attrs, "status", status, "duration", time.Since(start).Round(time.Microsecond))...)
 			return res, err
 		}
 	}
+}
+
+// causeClass names what failed in the program's own words, or by type: an error's text may hold Wolt's words or a person's data.
+func causeClass(err error) string {
+	for _, known := range []error{errTimeout, context.Canceled, accounts.ErrNotLinked, accounts.ErrNotFound, accounts.ErrExpired,
+		accounts.ErrTooManyAccounts, wolt.ErrSignedOut, wolt.ErrUnauthorized, wolt.ErrInvalidID} {
+		if errors.Is(err, known) {
+			return known.Error()
+		}
+	}
+	var status *wolt.StatusError
+	if errors.As(err, &status) {
+		return fmt.Sprintf("status %d", status.Status) // never the body
+	}
+	for errors.Unwrap(err) != nil {
+		err = errors.Unwrap(err)
+	}
+	return fmt.Sprintf("%T", err)
 }
