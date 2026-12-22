@@ -1224,13 +1224,15 @@ func TestAnOrderThatCannotBeRecordedIsNotSent(t *testing.T) {
 	}
 }
 
-func TestAHistoryOrderWithNoPaymentTimeIsNoProof(t *testing.T) {
+func TestAHistoryOrderThatCannotBeDatedIsNoProof(t *testing.T) {
 	for name, tc := range map[string]struct {
 		store string // whose orders have no payment time
 		says  string
+		gone  bool // Wolt answers 404 for the details of the order at the store
 	}{
-		"an order at the store":           {northside, "without a date"},
-		"the oldest order of a full page": {cornerID, "does not go back"},
+		"an order at the store":                             {store: northside, says: "without a date"},
+		"the oldest order of a full page":                   {store: cornerID, says: "does not go back"},
+		"an order at the store whose details are not found": {store: northside, says: "without details", gone: true},
 	} {
 		t.Run(name, func(t *testing.T) {
 			w := newWorld(t)
@@ -1239,13 +1241,16 @@ func TestAHistoryOrderWithNoPaymentTimeIsNoProof(t *testing.T) {
 				t.Fatal(err)
 			}
 			if tc.store == northside {
-				w.fake.AddOrder(northside, map[string]int{milk: 8}, devwolt.StatusReceived, noon.Add(-time.Hour))
+				id := w.fake.AddOrder(northside, map[string]int{milk: 8}, devwolt.StatusReceived, noon.Add(-time.Hour))
+				if tc.gone {
+					w.lookupErr = map[string]error{id: &wolt.StatusError{Status: http.StatusNotFound}}
+				}
 			} else {
 				for range historyChecked {
 					w.fake.AddOrder(cornerID, map[string]int{beer: 1}, devwolt.StatusReceived, noon.Add(-time.Hour))
 				}
 			}
-			w.undated, w.now = map[string]bool{tc.store: true}, noon.Add(notOrderedAfter)
+			w.undated, w.now = map[string]bool{tc.store: !tc.gone}, noon.Add(notOrderedAfter)
 			_, err := w.resolve(false)
 			refusedAs(t, err, VerbResolve, tc.says)
 		})
