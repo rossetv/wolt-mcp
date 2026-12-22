@@ -38,7 +38,7 @@ func registerOrder(r *registry) {
 			"an order confirmation or receipt email from Wolt, a card transaction for about that total around that time) or what the person "+
 			"saw in the Wolt app, and say in evidence what it is. outcome is \"ordered\" or \"not_ordered\". If you are unsure, ask the person "+
 			"rather than guess not_ordered: not_ordered opens ordering at that store again, and a wrong one can lead to a second real order. "+
-			"An order missing from order_history is NOT proof that nothing was ordered: Wolt can take a while to list a new order. "+
+			order.LowerTotal+"An order missing from order_history is NOT proof that nothing was ordered: Wolt can take a while to list a new order. "+
 			"not_ordered needs evidence, and is refused until 10 minutes after the order was started (the answer says when to try again) "+
 			"unless the person looked in the Wolt app themselves and you set person_checked_app to true; it is refused whenever the history "+
 			"shows a later order at that store. ordered is accepted at any time and never sends anything. "+
@@ -277,7 +277,7 @@ func placeOrder(ctx context.Context, c *Call, in placeIn) (_ any, said string, _
 		if res.Tracking != "" {
 			said += " Track it at " + res.Tracking + "."
 		}
-		said += " Loose items and substitutions can change the final charge slightly. Cancelling and refunds happen in the Wolt app."
+		said += " " + order.FinalCharge + "Cancelling and refunds happen in the Wolt app."
 		if res.BasketLeft {
 			said += " The basket was not removed, so do not pay for it, and ordering at this store stays blocked until it is gone: clear it with clear_baskets " +
 				"once the person agrees, call prepare_order once while the store has no basket, and only then add what is still wanted."
@@ -301,7 +301,7 @@ func placeOrder(ctx context.Context, c *Call, in placeIn) (_ any, said string, _
 		out.Status = order.StatusUnknown
 		return out, reused + "The outcome of this order is UNKNOWN: it may have been placed. Do NOT place it again. Ordering at this store stays blocked " +
 			"until you find out whether it went through: check order_history first, and any other tools you have (an order email from Wolt, " +
-			"a card transaction for about this total). An order missing from order_history is not proof that nothing was ordered: Wolt can take " +
+			"a card transaction for about this total). " + order.LowerTotal + "An order missing from order_history is not proof that nothing was ordered: Wolt can take " +
 			"a while to list a new one. Also ask the person to check the Wolt app: it may be waiting for something, such as a card confirmation, " +
 			"and they finish the order there if it asks. Tell the person what you found, then record it with resolve_order.", nil
 	}

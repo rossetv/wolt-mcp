@@ -784,7 +784,7 @@ func TestALaterOrderIsHandedBackToThePersonWithTheSafeChoice(t *testing.T) {
 	w.fake.AddOrder(northside, map[string]int{milk: 8}, devwolt.StatusReceived, noon.Add(time.Minute))
 	w.now = noon.Add(notOrderedAfter)
 	_, err := w.resolve(false)
-	refusedAs(t, err, VerbResolve, "ask the person", "card transaction", "never sends anything", "safe choice")
+	refusedAs(t, err, VerbResolve, "ask the person", "card transaction", "lower than the one agreed", "never sends anything", "safe choice")
 }
 
 func TestNotOrderedWaitsTenMinutesFromTheStartButOrderedDoesNot(t *testing.T) {
