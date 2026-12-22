@@ -18,6 +18,8 @@ const (
 	callsAtOnce = 4
 	// callsInLine is how many of one person's requests may be here at all, in progress or waiting with their bodies in memory.
 	callsInLine = 20
+	// requestsAtOnce is how many requests the whole server handles at once, whoever sent them.
+	requestsAtOnce = 16
 	// seatWait, with callTimeout after it, stays under the web server's time limit for an answer.
 	seatWait = 10 * time.Second
 )
@@ -95,14 +97,16 @@ func (g *gate) enter(ctx context.Context, id string) (leave func(), err error) {
 type Limit struct {
 	d       *Deps
 	persons *gate
+	all     chan struct{}
 }
 
 // NewLimit makes the one limit that every part of the server goes through.
 func NewLimit(d *Deps) *Limit {
-	return &Limit{d: d, persons: newGate()}
+	return &Limit{d: d, persons: newGate(), all: make(chan struct{}, requestsAtOnce)}
 }
 
-// Handler lets a request through to next, a part of the site, once there is a seat for the person who sent it.
+// Handler lets a request through to next, a part of the site, once there is a seat for the person who sent it
+// and then a place on the server, so nobody waits for a place with more requests than they have seats.
 func (l *Limit) Handler(part access.Part, next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		start := time.Now()
@@ -136,6 +140,13 @@ func (l *Limit) Handler(part access.Part, next http.Handler) http.Handler {
 			return
 		}
 		defer func() { <-s.taken }()
+		if !take(wait, l.all) {
+			if r.Context().Err() == nil {
+				busy()
+			}
+			return
+		}
+		defer func() { <-l.all }()
 		if whole {
 			// The server's limit for reading a request also ends its context, and the wait has used some of it.
 			_ = http.NewResponseController(w).SetReadDeadline(time.Time{})
