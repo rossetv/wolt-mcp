@@ -106,7 +106,7 @@ func (p *Preparer) build(ctx context.Context, tok, account string, v shop.Venue,
 	}
 	b, ok := shop.FindBasket(baskets, v.ID)
 	if !ok || len(b.Items) == 0 {
-		return Quote{}, refuse("there is no basket at this store")
+		return Quote{}, &Refusal{Reason: "there is no basket at this store", Advice: "Add items with update_basket first, then prepare the order."}
 	}
 	// The basket is removed by its id once ordered; one that cannot be removed could be ordered twice.
 	if wolt.CheckID(b.ID) != nil {

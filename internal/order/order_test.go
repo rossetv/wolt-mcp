@@ -132,8 +132,12 @@ func TestPrepareRefuses(t *testing.T) {
 			p, qs := prep(f)
 			_, err := p.Prepare(context.Background(), "acc", venue)
 			r, ok := IsRefusal(err)
-			if !ok || !strings.Contains(r.Error(), "Wolt app") {
-				t.Fatalf("want a refusal, got %v", err)
+			next := "Wolt app"
+			if name == "no basket" || name == "empty basket" {
+				next = "update_basket"
+			}
+			if !ok || !strings.Contains(r.Error(), next) {
+				t.Fatalf("want a refusal saying %q, got %v", next, err)
 			}
 			if strings.Contains(r.Error(), "Milk") {
 				t.Fatalf("a refusal carries a Wolt item name: %v", r)
