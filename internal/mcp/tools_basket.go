@@ -82,7 +82,8 @@ func renderBill(lang string, b shop.Bill) (basketView, error) {
 		if wolt.CheckID(l.ID) != nil {
 			continue
 		}
-		lv := lineView{ID: l.ID, Quantity: l.Count, Available: l.Available, Untrusted: Untrusted{Name: shortened(l.Name)}}
+		gone := slices.ContainsFunc(b.UnlistedLines, func(u wolt.BasketItem) bool { return u.ID == l.ID })
+		lv := lineView{ID: l.ID, Quantity: l.Count, Available: l.Available && !gone, Untrusted: Untrusted{Name: shortened(l.Name)}}
 		if l.Weighted != nil {
 			lv.Grams = l.Weighted.PurchasedGrams
 		}
@@ -120,7 +121,21 @@ func renderBill(lang string, b shop.Bill) (basketView, error) {
 		case len(bk.Items) == 0:
 			v.Message = "The basket is empty now, so there are no fees."
 		case b.Unlisted:
-			v.Message = "The store no longer sells an item in this basket, so there are no fees to show; remove that line to see them."
+			what := "an item"
+			var ids, names []string
+			for _, l := range b.UnlistedLines {
+				if wolt.CheckID(l.ID) == nil {
+					ids, names = append(ids, "item "+l.ID), append(names, l.Name)
+				}
+			}
+			if len(ids) > 0 {
+				what = strings.Join(ids, " and ")
+				v.Untrusted.Text = shortened(strings.Join(names, "; "))
+			}
+			v.Message = "The store no longer sells " + what + " in this basket, so there are no fees to show; remove that line to see them."
+			if v.Untrusted.Text != "" {
+				v.Message += " The name is in the untrusted part."
+			}
 		case b.Err != nil:
 			v.unpriced(b)
 		default:

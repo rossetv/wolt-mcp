@@ -16,6 +16,8 @@ type Bill struct {
 	Priced bool
 	// Unlisted is true when the store no longer sells a line, so there is no bill to ask for.
 	Unlisted bool
+	// UnlistedLines are those lines.
+	UnlistedLines []wolt.BasketItem
 	// Err is why Wolt gave no bill, when a failed request is why; it is for the caller to report.
 	Err      error         `json:"-"`
 	Checkout wolt.Checkout // Wolt's rows, notes and total, as Wolt labels them
@@ -110,9 +112,13 @@ func Quote(ctx context.Context, c *wolt.Client, tok string, b wolt.Basket, addr 
 		it, ok := byID[l.ID]
 		if !ok {
 			bill.Unlisted = true
-			return bill, nil
+			bill.UnlistedLines = append(bill.UnlistedLines, l)
+			continue
 		}
 		req.Items = append(req.Items, checkoutItem(l, it))
+	}
+	if bill.Unlisted {
+		return bill, nil
 	}
 	co, err := c.CheckoutPreview(ctx, tok, req)
 	if err != nil {
