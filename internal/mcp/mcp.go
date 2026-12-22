@@ -84,7 +84,7 @@ func newServer(d *Deps, cache *sdk.SchemaCache, gs []func(*registry)) *sdk.Serve
 	s := sdk.NewServer(&sdk.Implementation{Name: "wolt", Title: "Wolt", Version: "1"},
 		&sdk.ServerOptions{Instructions: instructions, SchemaCache: cache,
 			// The tool list never changes while the server runs, so no change notices are offered.
-			Capabilities: &sdk.ServerCapabilities{Logging: &sdk.LoggingCapabilities{}, Tools: &sdk.ToolCapabilities{}}})
+			Capabilities: &sdk.ServerCapabilities{Tools: &sdk.ToolCapabilities{}}})
 	r := &registry{s: s, d: d, names: map[string]bool{}, gate: newGate()}
 	for _, g := range gs {
 		g(r)
