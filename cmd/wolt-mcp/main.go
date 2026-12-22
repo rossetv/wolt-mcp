@@ -255,10 +255,16 @@ func local(ctx context.Context, log *slog.Logger, fn func(*wire.App) error) erro
 	if err := app.Store.Create(accounts.LocalID, time.Now()); err != nil {
 		return err
 	}
+	// The drain's deadline counts from the stop, or from the end of the command when nothing stopped it.
+	draining, over := context.WithCancel(context.WithoutCancel(ctx))
+	limit := func() { time.AfterFunc(drainWait, over) }
+	unhook := context.AfterFunc(ctx, limit)
 	defer func() {
-		ctx, done := context.WithTimeout(context.WithoutCancel(ctx), drainWait)
-		defer done()
-		drain(ctx, app)
+		if unhook() {
+			limit()
+		}
+		drain(draining, app)
+		over()
 	}()
 	return fn(app)
 }
@@ -297,7 +303,21 @@ func stdio(ctx context.Context, app *wire.App) error {
 	}); err != nil {
 		return err
 	}
-	return mcp.RunStdio(ctx, app.Deps)
+	served := make(chan error, 1)
+	go func() { served <- mcp.RunStdio(ctx, app.Deps) }()
+	select {
+	case err := <-served:
+		return err
+	case <-ctx.Done():
+	}
+	// A stop waits for the calls under way, but not so long that a client kills the process before the drain.
+	// A call left behind is cut off when the process ends, so an order being sent stays recorded as such.
+	select {
+	case err := <-served:
+		return err
+	case <-time.After(requestWait):
+		return ctx.Err()
+	}
 }
 
 // link reads one sign-in link or refresh cookie from in, never from the arguments, which others can see.

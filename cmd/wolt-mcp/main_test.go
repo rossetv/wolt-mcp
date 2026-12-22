@@ -1,6 +1,7 @@
 package main
 
 import (
+	"bufio"
 	"bytes"
 	"context"
 	"errors"
@@ -639,4 +640,72 @@ func TestAStopThatCameTooLateForASetSaysThatTheChangeWasMade(t *testing.T) {
 	if !strings.Contains(out.String(), "the change was made") {
 		t.Fatalf("said %q", out.String())
 	}
+}
+
+func TestAStopOfStdioDoesNotWaitWithoutLimitForACallUnderWay(t *testing.T) {
+	_, pretend := localWolt(t)
+	linkLocal(t)
+	was := requestWait
+	requestWait = 100 * time.Millisecond
+	t.Cleanup(func() { requestWait = was })
+	in, client, err := os.Pipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	answers, stdout, err := os.Pipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	wasIn, wasOut := os.Stdin, os.Stdout
+	os.Stdin, os.Stdout = in, stdout
+	t.Cleanup(func() {
+		os.Stdin, os.Stdout = wasIn, wasOut
+		_, _, _, _ = client.Close(), in.Close(), stdout.Close(), answers.Close()
+	})
+	lines := bufio.NewScanner(answers)
+	lines.Buffer(nil, 1<<20)
+	send := func(message string) {
+		t.Helper()
+		if _, err := io.WriteString(client, message+"\n"); err != nil {
+			t.Fatal(err)
+		}
+	}
+	answered := func(id string) {
+		t.Helper()
+		for lines.Scan() {
+			if strings.Contains(lines.Text(), `"id":`+id) {
+				return
+			}
+		}
+		t.Fatalf("no answer to %s: %v", id, lines.Err())
+	}
+	ctx, stop := context.WithCancel(t.Context())
+	defer stop()
+	// The line the server logs when the call is over.
+	over := make(chan struct{})
+	log := slog.New(slog.NewTextHandler(onWrite(func(p []byte) {
+		if bytes.Contains(p, []byte("tool=view_baskets")) {
+			close(over)
+		}
+	}), nil))
+	ended := make(chan error, 1)
+	go func() { ended <- run(ctx, []string{"stdio"}, nil, io.Discard, log) }()
+	send(`{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-06-18","capabilities":{},"clientInfo":{"name":"t","version":"1"}}}`)
+	answered("1")
+	send(`{"jsonrpc":"2.0","method":"notifications/initialized"}`)
+	pretend.Delay(time.Second)
+	asked := len(pretend.Calls())
+	send(`{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"view_baskets","arguments":{}}}`)
+	renewal(t, pretend, asked)
+	stop()
+	select {
+	case err := <-ended:
+		if err != nil {
+			t.Fatal(err)
+		}
+	case <-time.After(600 * time.Millisecond):
+		t.Error("stdio waited for the call past its limit")
+		<-ended
+	}
+	<-over // the call is left to itself: let it end before its folder is removed
 }
