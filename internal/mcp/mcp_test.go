@@ -297,6 +297,12 @@ func TestOverLoopbackOnlyALoopbackOrTheSitesHostIsAccepted(t *testing.T) {
 	}
 }
 
+// explained is an error that says its cause in words safe to log.
+type explained struct{}
+
+func (explained) Error() string { return "secret words" }
+func (explained) Cause() string { return "the line was busy" }
+
 func TestAFailedToolCallLogsItsCauseAndNothingThePersonOrWoltSaid(t *testing.T) {
 	t.Parallel()
 	for name, tc := range map[string]struct {
@@ -308,6 +314,8 @@ func TestAFailedToolCallLogsItsCauseAndNothingThePersonOrWoltSaid(t *testing.T) 
 		"anything else":     {&url.Error{Op: "Get", URL: "https://example.test/secret", Err: &net.DNSError{Name: "secret"}}, "*net.DNSError"},
 		"a tool's refusal":  {refuse("secret words"), "mcp.refusal"},
 		"the call too long": {context.DeadlineExceeded, errTimeout.Error()},
+		"its own words":     {errors.Join(errors.New("secret"), fmt.Errorf("secret: %w", explained{})), "the line was busy"},
+		"another sentinel":  {fmt.Errorf("secret words: %w", accounts.ErrStoreUnsettled), accounts.ErrStoreUnsettled.Error()},
 	} {
 		d := newDeps(t, &accountsFake{err: tc.err})
 		var logged bytes.Buffer

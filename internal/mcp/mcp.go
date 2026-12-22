@@ -24,6 +24,7 @@ import (
 	"github.com/rossetv/wolt-mcp/internal/access"
 	"github.com/rossetv/wolt-mcp/internal/accounts"
 	"github.com/rossetv/wolt-mcp/internal/images"
+	"github.com/rossetv/wolt-mcp/internal/order"
 	"github.com/rossetv/wolt-mcp/internal/wolt"
 )
 
@@ -321,10 +322,23 @@ func logged(log *slog.Logger, tools map[string]bool) sdk.Middleware {
 	}
 }
 
+// explainedError is an error that names its own cause in words that are safe to log.
+type explainedError interface {
+	error
+	Cause() string
+}
+
 // causeClass names what failed in the program's own words, or by type: an error's text may hold Wolt's words or a person's data.
 func causeClass(err error) string {
+	var explained explainedError
+	if errors.As(err, &explained) {
+		return explained.Cause()
+	}
 	for _, known := range []error{errTimeout, context.Canceled, accounts.ErrNotLinked, accounts.ErrNotFound, accounts.ErrExpired,
-		accounts.ErrTooManyAccounts, wolt.ErrSignedOut, wolt.ErrUnauthorized, wolt.ErrInvalidID} {
+		accounts.ErrTooManyAccounts, accounts.ErrBadID, accounts.ErrLinkRefused, accounts.ErrBadLink, accounts.ErrBadCookie,
+		accounts.ErrLinkUnchecked, accounts.ErrNoSuchChoice, accounts.ErrNeedBasket, accounts.ErrStoreUnsettled,
+		accounts.ErrBasketOrdered, accounts.ErrCodeUsed, order.ErrUnknown, order.ErrExpired, order.ErrMismatch, order.ErrChanged,
+		wolt.ErrSignedOut, wolt.ErrUnauthorized, wolt.ErrInvalidID} {
 		if errors.Is(err, known) {
 			return known.Error()
 		}
