@@ -86,7 +86,7 @@ func walkMethods(raw json.RawMessage, out *[]Card) {
 		if len(digits) >= 4 {
 			last4 = digits[len(digits)-4:]
 		}
-		*out = append(*out, Card{ID: e.Method.ID, Scheme: e.Method.Scheme, Last4: last4,
+		*out = append(*out, Card{ID: e.Method.ID, Scheme: cleanWords(e.Method.Scheme), Last4: last4,
 			Month: e.Method.Expiry.Month, Year: e.Method.Expiry.Year, Enabled: e.Enabled, Default: e.IsDefault})
 	}
 	for _, ch := range e.Children {
