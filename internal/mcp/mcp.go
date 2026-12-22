@@ -33,8 +33,6 @@ const (
 	maxBody = 64 << 10
 	// callTimeout bounds one tool call.
 	callTimeout = 30 * time.Second
-	// maxLogged bounds a string the client chose before it is logged.
-	maxLogged = 100
 )
 
 var errTimeout = errors.New("mcp: the call took too long")
@@ -115,12 +113,12 @@ func handler(d *Deps, gs []func(*registry)) http.Handler {
 		w.Header().Set("Cache-Control", "no-store")
 		defer func() {
 			if p := recover(); p != nil {
-				d.Log.Error("mcp panic", "method", clip(r.Method), "panic", fmt.Sprintf("%T", p))
+				d.Log.Error("mcp panic", "method", methodName(r.Method), "panic", fmt.Sprintf("%T", p))
 				w.WriteHeader(http.StatusInternalServerError)
 			}
 		}()
 		refused := func(status int, reason string) {
-			d.Log.Warn("mcp refused", "method", clip(r.Method), "status", status, "reason", reason)
+			d.Log.Warn("mcp refused", "method", methodName(r.Method), "status", status, "reason", reason)
 		}
 		email, err := d.Check.Email(r.Header, access.MCP)
 		if err != nil {
@@ -202,7 +200,15 @@ func rpcError(w http.ResponseWriter, status int, id any, code int, message strin
 		"error": map[string]any{"code": code, "message": message}})
 }
 
-func clip(s string) string { return s[:min(len(s), maxLogged)] }
+// methodName gives an HTTP method as the log may show it.
+func methodName(method string) string {
+	switch method {
+	case http.MethodGet, http.MethodHead, http.MethodPost, http.MethodPut, http.MethodPatch, http.MethodDelete,
+		http.MethodConnect, http.MethodOptions, http.MethodTrace:
+		return method
+	}
+	return "other"
+}
 
 // RunStdio serves the one local account over standard input and output until it ends.
 func RunStdio(ctx context.Context, d *Deps) error {
