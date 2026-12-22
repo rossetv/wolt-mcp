@@ -16,6 +16,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"time"
 
 	sdk "github.com/modelcontextprotocol/go-sdk/mcp"
 
@@ -343,5 +344,52 @@ func TestARefusedRequestLeavesOneWarnLineWithItsCause(t *testing.T) {
 		if strings.Count(got, "\n") != 1 || !strings.Contains(got, "level=WARN") || !strings.Contains(got, want) {
 			t.Errorf("logged %q, want one warning naming %q", got, want)
 		}
+	}
+}
+
+func TestACallStillWaitingForItsPlaceGivesUpWhenItsRequestIsGone(t *testing.T) {
+	t.Parallel()
+	acc := &accountsFake{}
+	d := newDeps(t, acc)
+	var turns *gate
+	h := handler(d, []func(*registry){stubTools, func(r *registry) { turns = r.gate }})
+	id := d.IDs.AccountID("ann@example.test")
+	for range callsAtOnce {
+		leave, err := turns.enter(t.Context(), id)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer leave()
+	}
+	inGate := func(n int) bool {
+		for range 200 {
+			turns.mu.Lock()
+			got := turns.held[id].users
+			turns.mu.Unlock()
+			if got == n {
+				return true
+			}
+			time.Sleep(5 * time.Millisecond)
+		}
+		return false
+	}
+
+	ctx, gone := context.WithCancel(t.Context())
+	req := httptest.NewRequestWithContext(ctx, http.MethodPost, "/mcp", strings.NewReader(callWhoami))
+	req.Header.Set("Content-Type", "application/json")
+	req.Header.Set("Accept", "application/json, text/event-stream")
+	req.Header.Set(access.Header, proof(t, "ann@example.test", access.MCP))
+	var served sync.WaitGroup
+	served.Go(func() { h.ServeHTTP(httptest.NewRecorder(), req) })
+	if !inGate(callsAtOnce + 1) {
+		t.Fatal("the call never waited for a place")
+	}
+	gone()
+	if !inGate(callsAtOnce) {
+		t.Fatal("the call went on waiting after its request had gone")
+	}
+	served.Wait()
+	if len(acc.asked) != 0 {
+		t.Errorf("the call ran after its request had gone")
 	}
 }

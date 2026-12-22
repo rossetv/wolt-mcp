@@ -68,6 +68,8 @@ type registry struct {
 
 type callerKey struct{}
 
+type requestGoneKey struct{}
+
 // groups lists the register functions of the tools that exist: the ordering ones only when ordering is on.
 func groups(ordering bool, order func(*registry)) []func(*registry) {
 	g := []func(*registry){registerCatalog, registerBasket, registerUpdate, registerHistory}
@@ -136,6 +138,8 @@ func handler(d *Deps, gs []func(*registry)) http.Handler {
 			return
 		}
 		ctx := context.WithValue(r.Context(), callerKey{}, d.IDs.AccountID(email))
+		// The SDK hands a tool a context that does not end with the request, so its end travels as a value.
+		ctx = context.WithValue(ctx, requestGoneKey{}, r.Context().Done())
 		served.ServeHTTP(w, r.WithContext(ctx))
 	})
 }

@@ -21,7 +21,8 @@ type seats struct {
 
 func newGate() *gate { return &gate{held: map[string]*seats{}} }
 
-// enter waits for a seat for the account until ctx ends. The caller runs leave when done.
+// enter waits for a seat for the account until ctx ends or the HTTP request that asked for it is gone, so no
+// call starts for nobody. The caller runs leave when done.
 func (g *gate) enter(ctx context.Context, id string) (leave func(), err error) {
 	g.mu.Lock()
 	s := g.held[id]
@@ -31,18 +32,29 @@ func (g *gate) enter(ctx context.Context, id string) (leave func(), err error) {
 	}
 	s.users++
 	g.mu.Unlock()
-	gone := func() {
+	forget := func() {
 		g.mu.Lock()
 		defer g.mu.Unlock()
 		if s.users--; s.users == 0 {
 			delete(g.held, id)
 		}
 	}
+	// Nil, so never ready, where no HTTP request carries the call.
+	gone, _ := ctx.Value(requestGoneKey{}).(<-chan struct{})
 	select {
 	case s.taken <- struct{}{}:
-		return func() { <-s.taken; gone() }, nil
+		// A seat can come free just as the request goes, and select then picks either.
+		select {
+		case <-gone:
+			<-s.taken
+		default:
+			return func() { <-s.taken; forget() }, nil
+		}
+	case <-gone:
 	case <-ctx.Done():
-		gone()
+		forget()
 		return nil, ctx.Err()
 	}
+	forget()
+	return nil, context.Canceled
 }
