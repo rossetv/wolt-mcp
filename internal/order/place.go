@@ -226,7 +226,7 @@ func (p *Placer) Place(ctx context.Context, account, code, storeID string, total
 	if taken.Used {
 		return usedAnswer(taken.Prior)
 	}
-	res, ref := p.send(ctx, account, code, fresh)
+	res, ref := p.send(ctx, account, code, fresh, rec)
 	if ref != nil {
 		taken.Record(ref.Reason)
 		return Result{}, ref
@@ -521,12 +521,17 @@ func (p *Placer) noLaterOrder(ctx context.Context, account string, a accounts.At
 
 // send records the attempt, sends the order once and records what came of it. The attempt is
 // recorded through accounts.BeginAttempt, which refuses a second unsettled order at the store. The
-// request runs on a context of its own so a caller who gives up cannot cut it short.
-func (p *Placer) send(ctx context.Context, account, code string, q Quote) (Result, *Refusal) {
+// request runs on a context of its own so a caller who gives up cannot cut it short. seen is the
+// record as read before the order was priced.
+func (p *Placer) send(ctx context.Context, account, code string, q Quote, seen accounts.Record) (Result, *Refusal) {
 	started := p.now()
 	key := accounts.AttemptKey(code)
 	err := p.Attempts.Update(account, func(r *accounts.Record) error {
 		accounts.PruneAttempts(r, started, attemptsKeptFor)
+		// Another process may have ordered this basket, and removed it, since it was priced.
+		if !overWhenSeen(r, &seen, q.StoreID) {
+			return accounts.ErrStoreUnsettled
+		}
 		return accounts.BeginAttempt(r, accounts.Attempt{
 			Key: key, Store: q.StoreID, Total: q.Total, StoreName: q.StoreName, BasketID: q.Bill.Basket.ID, StartedAt: started})
 	})
@@ -571,6 +576,21 @@ func (p *Placer) send(ctx context.Context, account, code string, q Quote) (Resul
 		return Result{Status: StatusNeedsApp, Reason: out.Reason, Notes: []string{
 			"Nothing was ordered. Finish this order in the Wolt app."}}, nil
 	}
+}
+
+// overWhenSeen reports whether every attempt on r at the store was already over, and its basket
+// gone, on seen.
+func overWhenSeen(r, seen *accounts.Record, storeID string) bool {
+	for _, a := range r.Attempts {
+		if a.Store != storeID {
+			continue
+		}
+		old := accounts.FindAttempt(seen, a.Key)
+		if old == nil || (old.State != accounts.AttemptFailed && (old.State != accounts.AttemptPlaced || old.BasketPending)) {
+			return false
+		}
+	}
+	return true
 }
 
 const unknownNote = "The order may or may not have gone through. Do not place it again: ordering at this store stays blocked until it is settled. " +

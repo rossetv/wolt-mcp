@@ -1005,3 +1005,25 @@ func TestAFailedLookupOfAnOrderOffersTheSafeChoice(t *testing.T) {
 	_, err := w.resolve(false)
 	refusedAs(t, err, VerbResolve, "could not be checked", "resolve_order with ordered", "safe choice")
 }
+
+func TestAnOrderAnotherProcessPlacedWhileThisOneWasPricedStopsThisOne(t *testing.T) {
+	w := newWorld(t)
+	ctx := context.Background()
+	q := w.milkOrder(t)
+	// Another name with the same record is another process: it shares no store lock with this one.
+	theirs, err := w.p.Prepare(ctx, "other", shop.Venue{ID: northside})
+	if err != nil {
+		t.Fatal(err)
+	}
+	other := *w.p
+	w.p.Attempts = &aroundSend{AttemptStore: w.acc, onUpdate: func() {
+		if res, err := other.Place(ctx, "other", theirs.Code, northside, theirs.Total); err != nil || res.Status != StatusPlaced {
+			t.Errorf("the other process: %+v, %v", res, err)
+		}
+	}}
+	_, err = w.place(q)
+	refusedAs(t, err, VerbPlace, "nothing was sent")
+	if n := len(w.fake.Purchases()); n != 1 {
+		t.Fatalf("%d purchases", n)
+	}
+}
