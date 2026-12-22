@@ -24,7 +24,7 @@ func registerBasket(r *registry) {
 var maxPriced = 5
 
 type viewIn struct {
-	Store string `json:"store,omitempty" jsonschema:"a store id from find_stores; leave out for every open basket"`
+	Store string `json:"store,omitempty" jsonschema:"the store field from find_stores; leave out for every open basket"`
 }
 
 type lineView struct {
@@ -235,7 +235,7 @@ func viewBaskets(ctx context.Context, c *Call, in viewIn) (any, string, error) {
 }
 
 type clearIn struct {
-	Stores []string `json:"stores,omitempty" jsonschema:"store ids from find_stores whose baskets to remove; not with all"`
+	Stores []string `json:"stores,omitempty" jsonschema:"store fields from find_stores whose baskets to remove; not with all"`
 	All    bool     `json:"all,omitempty" jsonschema:"remove every open basket"`
 }
 
