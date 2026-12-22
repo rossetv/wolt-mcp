@@ -26,6 +26,7 @@ var notices = map[string]string{
 	"saved":          "Saved.",
 	"bad_limit":      "That limit was not saved. Write the currency as its three-letter code, such as EUR, and an amount above zero such as 25.50 or 25,50, with no spaces or currency sign.",
 	"wolt_failed":    "Wolt did not answer. Try again in a moment.",
+	"wolt_refused":   "Wolt refused that request, so nothing was changed.",
 	"wolt_busy":      "Wolt is limiting requests right now. Wait a minute and try again.",
 	"not_saved":      "That was not saved: this server could not write it. Try again in a moment.",
 	"expired":        "Your Wolt sign-in has expired. Link your account again.",
@@ -53,7 +54,7 @@ func (s *Site) noticeFor(code string, rec accounts.Record) string {
 		fits = rec.State == accounts.Expired
 	case "bad_link", "bad_cookie", "link_refused":
 		fits = !linked
-	case "wolt_failed", "wolt_busy", "not_saved":
+	case "wolt_failed", "wolt_refused", "wolt_busy", "not_saved":
 		fits = true
 	}
 	if !fits {

@@ -221,3 +221,14 @@ func TestTheCardListIsRequiredOnlyWhileNothingInItIsChosen(t *testing.T) {
 	unset := linkedRig(t, true, ch, accounts.Settings{CardID: "c0"}).visit(t, "/")
 	has(t, unset, true, `<select id="card_id" name="card_id" required>`, "Choose a card")
 }
+
+func TestARefusalByWoltIsNotCalledSilence(t *testing.T) {
+	t.Parallel()
+	g := linkedRig(t, true, fakeChoices{}, accounts.Settings{})
+	for _, err := range []error{&wolt.StatusError{Status: http.StatusUnprocessableEntity}, wolt.ErrUnauthorized} {
+		g.lk.err = err
+		body := g.after(t, "/address", url.Values{"address_id": {"a1"}})
+		has(t, body, true, "Wolt refused")
+		has(t, body, false, "did not answer")
+	}
+}

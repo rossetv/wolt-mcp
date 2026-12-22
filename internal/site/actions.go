@@ -181,6 +181,7 @@ func choiceNotice(err error) string {
 func failureNotice(err error) string {
 	var (
 		passing *wolt.TransientError
+		status  *wolt.StatusError
 		disk    syscall.Errno
 	)
 	switch {
@@ -193,6 +194,8 @@ func failureNotice(err error) string {
 		if strings.HasSuffix(passing.Reason, "status 429") || strings.HasSuffix(passing.Reason, "status "+http.StatusText(http.StatusTooManyRequests)) {
 			return "wolt_busy"
 		}
+	case errors.As(err, &status), errors.Is(err, wolt.ErrUnauthorized):
+		return "wolt_refused"
 	case errors.As(err, &disk):
 		return "not_saved"
 	}
