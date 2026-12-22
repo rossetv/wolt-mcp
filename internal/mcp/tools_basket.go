@@ -297,6 +297,9 @@ func viewBaskets(ctx context.Context, c *Call, in viewIn) (any, string, error) {
 	if err != nil {
 		return nil, "", err
 	}
+	if len(out.Baskets) == 0 && in.Store != "" && haveAddr && unknownStore(ctx, c, in.Store, addr) {
+		return nil, "", refuse(noStoreNamed)
+	}
 	switch n := len(out.Baskets); {
 	case n == 0 && in.Store != "":
 		return out, "There is no open basket at that store.", nil
@@ -324,6 +327,7 @@ type clearedView struct {
 type clearOut struct {
 	Cleared  []clearedView `json:"cleared"`
 	NoBasket []string      `json:"no_basket_at,omitempty"` // named stores that had no open basket
+	Unknown  []string      `json:"unknown_stores,omitempty"` // named stores that Wolt does not know
 	Left     []Untrusted   `json:"left,omitempty"`         // names of stores whose basket appeared while clearing and was not cleared
 }
 
@@ -386,10 +390,41 @@ func clearBaskets(ctx context.Context, c *Call, in clearIn) (any, string, error)
 	if n := len(out.Left); n > 0 {
 		note = fmt.Sprintf(" %d basket(s) appeared while clearing and were left; ask again to clear them.", n)
 	}
+	// Looked up after the session, whose retry would otherwise forget what was cleared.
+	if len(out.NoBasket) > 0 {
+		if addr, ok, err := deliveryAddress(ctx, c); err == nil && ok {
+			for _, s := range out.NoBasket[:min(len(out.NoBasket), maxPriced)] {
+				if unknownStore(ctx, c, s, addr) {
+					out.Unknown = append(out.Unknown, s)
+				}
+			}
+		}
+	}
+	if len(out.Unknown) > 0 {
+		note += " Wolt knows no store by a name in unknown_stores. " + noStoreNamed
+	}
+	if len(out.Cleared) == 0 && len(out.Unknown) > 0 && len(out.Unknown) == len(out.NoBasket) {
+		return out, "Nothing was cleared." + note, nil
+	}
 	if len(out.Cleared) == 0 {
 		return out, "Nothing was cleared: there was no open basket there." + note, nil
 	}
 	return out, fmt.Sprintf("Cleared %d basket(s); the names are in the answer.", len(out.Cleared)) + note, nil
+}
+
+// unknownStore reports whether Wolt knows no store by this name. An id, or a lookup that fails
+// some other way, says nothing.
+func unknownStore(ctx context.Context, c *Call, store string, addr wolt.Address) bool {
+	if wolt.CheckID(store) == nil {
+		return false
+	}
+	ctx, cancel := context.WithTimeout(ctx, quoteTime)
+	defer cancel()
+	err := c.Session(ctx, func(ctx context.Context, tok string) error {
+		_, err := c.Deps().Wolt.VenueDynamic(ctx, tok, strings.ToLower(store), addr.Lat, addr.Lon)
+		return err
+	})
+	return isNotFound(err) || errors.Is(err, wolt.ErrInvalidID)
 }
 
 func slicesAny(stores []string, b wolt.Basket) bool {

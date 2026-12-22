@@ -229,11 +229,13 @@ func closingTime(s string) string {
 	return t.Format(time.RFC3339)
 }
 
+const noStoreNamed = "No store with that name; use one from find_stores."
+
 // noSuchStore turns Wolt's 404 for a store into a sentence that says what to do.
 func noSuchStore(err error) error {
 	var st *wolt.StatusError
 	if errors.As(err, &st) && st.Status == http.StatusNotFound {
-		return refuse("No store with that name; use one from find_stores.")
+		return refuse(noStoreNamed)
 	}
 	return err
 }

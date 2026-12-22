@@ -163,10 +163,6 @@ func TestViewBasketsForOneStoreLeavesTheOthersOut(t *testing.T) {
 	if bs := out.(viewOut).Baskets; len(bs) != 1 || bs[0].StoreID != cornerID {
 		t.Fatalf("baskets = %+v", bs)
 	}
-	out, said, _ := viewBaskets(t.Context(), e.c, viewIn{Store: "nowhere"})
-	if len(out.(viewOut).Baskets) != 0 || !strings.Contains(said, "no open basket") {
-		t.Errorf("said %q", said)
-	}
 }
 
 func TestViewBasketsWithoutAWoltBillSaysFeesAreInTheAppAndKeepsTheRest(t *testing.T) {
@@ -555,5 +551,28 @@ func TestARefusedBasketRequestIsNamedWithWoltsReason(t *testing.T) {
 				t.Errorf("said %q, reason %q, cause %q", said, woltReason(err), causeClass(err))
 			}
 		})
+	}
+}
+
+func TestAStoreWoltDoesNotKnowIsNotCalledAnEmptyBasket(t *testing.T) {
+	t.Parallel()
+	e := newBasketEnv(t, false)
+	for _, store := range []string{"nowhere", "No Such Store"} {
+		if _, _, err := viewBaskets(t.Context(), e.c, viewIn{Store: store}); err == nil || !strings.Contains(err.Error(), "No store with that name") {
+			t.Errorf("view %q: %v", store, err)
+		}
+	}
+	for _, store := range []string{"Corner-Grocer", cornerID} {
+		if _, said, err := viewBaskets(t.Context(), e.c, viewIn{Store: store}); err != nil || !strings.Contains(said, "no open basket") {
+			t.Errorf("view %q: %q, %v", store, said, err)
+		}
+	}
+	out, said, err := clearBaskets(t.Context(), e.c, clearIn{Stores: []string{"nowhere"}})
+	if o, ok := out.(clearOut); err != nil || !ok || len(o.NoBasket) != 1 || len(o.Unknown) != 1 || !strings.Contains(said, "No store with that name") {
+		t.Errorf("clear: %+v %q, %v", out, said, err)
+	}
+	out, _, err = clearBaskets(t.Context(), e.c, clearIn{Stores: []string{"corner-grocer", "nowhere"}})
+	if o, ok := out.(clearOut); err != nil || !ok || len(o.NoBasket) != 2 || len(o.Unknown) != 1 {
+		t.Errorf("clear two: %+v, %v", out, err)
 	}
 }
