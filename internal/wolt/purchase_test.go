@@ -185,19 +185,24 @@ func TestPurchaseOutcomes(t *testing.T) {
 		status int
 		answer string
 		kind   OutcomeKind
+		reason string // the start of it, when it matters
 	}{
-		"a 2xx without results":         {200, `{"results": null, "message": "Confirm the payment with your bank"}`, OutcomeUnknown},
-		"an order that is not received": {200, `{"results": {"id": {"$oid": "abcdef012345678901234567"}, "status": "pending", "amount": 1, "currency": "EUR"}}`, OutcomeUnknown},
-		"results that cannot be read":   {200, `{"results": "x"}`, OutcomeUnknown},
-		"a 4xx":                         {422, `{"message": "no"}`, OutcomeNeedsApp},
-		"a 4xx without words":           {400, ``, OutcomeNeedsApp},
-		"a conflict":                    {409, ``, OutcomeUnknown},
-		"a 401":                         {401, ``, OutcomeRefused},
-		"a 5xx":                         {503, ``, OutcomeUnknown},
-		"a gateway block":               {403, ``, OutcomeUnknown},
-		"a locked resource":             {423, ``, OutcomeUnknown},
-		"a status below 200":            {101, ``, OutcomeUnknown},
-		"a page that is not JSON":       {200, `<html>`, OutcomeUnknown},
+		"a 2xx without results":         {200, `{"results": null, "message": "Confirm the payment with your bank"}`, OutcomeUnknown, ""},
+		"an order that is not received": {200, `{"results": {"id": {"$oid": "abcdef012345678901234567"}, "status": "pending", "amount": 1, "currency": "EUR"}}`, OutcomeUnknown, ""},
+		"results that cannot be read":   {200, `{"results": "x"}`, OutcomeUnknown, ""},
+		"a 4xx":                         {422, `{"message": "no"}`, OutcomeNeedsApp, "no "},
+		"a 4xx without words":           {400, ``, OutcomeNeedsApp, ""},
+		"a conflict":                    {409, ``, OutcomeUnknown, ""},
+		"a request timeout":             {408, ``, OutcomeUnknown, ""},
+		"too many requests":             {429, ``, OutcomeUnknown, ""},
+		"received without an id":        {200, `{"results": {"status": "received"}}`, OutcomeUnknown, ""},
+		"received with a bad id":        {200, `{"results": {"id": {"$oid": "x"}, "status": "received"}}`, OutcomeUnknown, ""},
+		"a 401":                         {401, ``, OutcomeRefused, ""},
+		"a 5xx":                         {503, ``, OutcomeUnknown, ""},
+		"a gateway block":               {403, ``, OutcomeUnknown, ""},
+		"a locked resource":             {423, ``, OutcomeUnknown, ""},
+		"a status below 200":            {101, ``, OutcomeUnknown, ""},
+		"a page that is not JSON":       {200, `<html>`, OutcomeUnknown, ""},
 	} {
 		t.Run(name, func(t *testing.T) {
 			c, _, buys := buyer(t, tc.status, tc.answer)
@@ -208,7 +213,7 @@ func TestPurchaseOutcomes(t *testing.T) {
 			if buys.Load() != 1 {
 				t.Fatalf("%d purchase requests, want exactly 1", buys.Load())
 			}
-			if o.Kind == OutcomeNeedsApp && name == "a card confirmation request" && o.Reason != "Confirm the payment with your bank" {
+			if !strings.HasPrefix(o.Reason, tc.reason) {
 				t.Fatalf("reason = %q", o.Reason)
 			}
 		})
