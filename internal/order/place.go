@@ -551,7 +551,9 @@ func (p *Placer) noLaterOrder(ctx context.Context, account string, a accounts.At
 			"the order history shows %s at this store placed after, or shortly before, the unclear order was started, so it may be that order", named("order", later)),
 			Advice: "Check it with track_order. It may be a different order: ask the person, or look for an order email from Wolt or a " +
 				"card transaction for about that total. If it is the unclear order, or you cannot tell, call resolve_order with ordered: " +
-				"recording ordered never sends anything, and it is the safe choice when unsure."}
+				"recording ordered never sends anything, and it is the safe choice when unsure. If it is certainly another order and they find " +
+				"no other, do not record this one as ordered: it still cannot be recorded as not ordered while that order is listed, so this " +
+				"server keeps ordering at this store blocked, and the person can order in the Wolt app."}
 	}
 	if short {
 		return &Refusal{Verb: VerbResolve, Reason: "the order history Wolt gave does not go back to when the unclear order was started, so it proves nothing",
