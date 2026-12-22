@@ -19,6 +19,8 @@ type Bill struct {
 	// Err is why Wolt gave no bill, when a failed request is why; it is for the caller to report.
 	Err      error         `json:"-"`
 	Checkout wolt.Checkout // Wolt's rows, notes and total, as Wolt labels them
+	// Items is what the store says of the basket's lines, as read to price it.
+	Items []wolt.Item `json:"-"`
 	// Subtotal is the sum of the basket's line prices.
 	Subtotal wolt.Money
 	// MinKnown is true when the store's minimum order was read. Short is how far Subtotal is
@@ -26,6 +28,14 @@ type Bill struct {
 	MinKnown bool
 	Minimum  wolt.Money
 	Short    wolt.Money
+}
+
+type storePageKey struct{}
+
+// WithStorePage has Quote price with a store page the caller has just read, for the same store and
+// address, and not ask for it again.
+func WithStorePage(ctx context.Context, info wolt.VenueInfo) context.Context {
+	return context.WithValue(ctx, storePageKey{}, info)
 }
 
 // Quote prices the basket for delivery to addr, with no payment method. A basket with no currency
@@ -42,9 +52,13 @@ func Quote(ctx context.Context, c *wolt.Client, tok string, b wolt.Basket, addr 
 		return bill, nil
 	}
 
-	info, err := c.VenueDynamic(ctx, tok, b.Slug, addr.Lat, addr.Lon)
-	if err != nil && fatal(ctx, err) {
-		return bill, err
+	info, read := ctx.Value(storePageKey{}).(wolt.VenueInfo)
+	var err error
+	if !read {
+		info, err = c.VenueDynamic(ctx, tok, b.Slug, addr.Lat, addr.Lon)
+		if err != nil && fatal(ctx, err) {
+			return bill, err
+		}
 	}
 	// Wolt's baskets page carries no currency; the store page does.
 	if b.Currency == "" {
@@ -81,6 +95,7 @@ func Quote(ctx context.Context, c *wolt.Client, tok string, b wolt.Basket, addr 
 		bill.Err = err
 		return bill, nil
 	}
+	bill.Items = items
 	byID := make(map[string]wolt.Item, len(items))
 	for _, it := range items {
 		byID[it.ID] = it

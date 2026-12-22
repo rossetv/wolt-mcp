@@ -24,7 +24,7 @@ type fake struct {
 	cards   []wolt.Card
 	info    wolt.VenueInfo
 	bill    shop.Bill
-	// item shapes what ItemsByID gives for each id.
+	// item shapes what the bill says of each of its items.
 	item func(*wolt.Item)
 }
 
@@ -42,7 +42,7 @@ func (f *fake) VenueDynamic(context.Context, string, string, float64, float64) (
 func (f *fake) PaymentMethods(context.Context, string, string, string) ([]wolt.Card, error) {
 	return f.cards, nil
 }
-func (f *fake) ItemsByID(_ context.Context, _, _, _ string, ids []string) ([]wolt.Item, error) {
+func (f *fake) items(ids []string) []wolt.Item {
 	var out []wolt.Item
 	for _, id := range ids {
 		it := wolt.Item{ID: id, Name: id, Price: eur(900)}
@@ -51,10 +51,15 @@ func (f *fake) ItemsByID(_ context.Context, _, _, _ string, ids []string) ([]wol
 		}
 		out = append(out, it)
 	}
-	return out, nil
+	return out
 }
 func (f *fake) Quote(_ context.Context, _ string, b wolt.Basket, _ wolt.Address) (shop.Bill, error) {
 	f.bill.Basket = b
+	ids := make([]string, len(b.Items))
+	for i, l := range b.Items {
+		ids[i] = l.ID
+	}
+	f.bill.Items = f.items(ids)
 	return f.bill, nil
 }
 

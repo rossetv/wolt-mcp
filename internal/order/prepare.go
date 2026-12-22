@@ -102,7 +102,6 @@ type Wolt interface {
 	DeliveryInfo(ctx context.Context, tok string) ([]wolt.Address, error)
 	VenueDynamic(ctx context.Context, tok, slug string, lat, lon float64) (wolt.VenueInfo, error)
 	PaymentMethods(ctx context.Context, tok, venueID, country string) ([]wolt.Card, error)
-	ItemsByID(ctx context.Context, tok, slug, currency string, ids []string) ([]wolt.Item, error)
 }
 
 // Pricer prices a basket for an address; shop.Quote over the Wolt client does.
@@ -190,7 +189,7 @@ func (p *Preparer) build(ctx context.Context, tok, account string, v shop.Venue,
 		return Quote{}, &Refusal{Reason: "the store is closed", Advice: "Prepare the order again when the store is open."}
 	}
 
-	bill, err := p.Shop.Quote(ctx, tok, b, addr)
+	bill, err := p.Shop.Quote(shop.WithStorePage(ctx, info), tok, b, addr)
 	if err != nil {
 		return Quote{}, &StepError{"the bill", err}
 	}
@@ -238,7 +237,7 @@ func (p *Preparer) build(ctx context.Context, tok, account string, v shop.Venue,
 			acks = append(acks, s)
 		}
 	}
-	lines, err := p.purchaseItems(ctx, tok, b, lang)
+	lines, err := purchaseItems(b, bill.Items, lang)
 	if err != nil {
 		return Quote{}, err
 	}
@@ -262,15 +261,7 @@ func (p *Preparer) build(ctx context.Context, tok, account string, v shop.Venue,
 
 // purchaseItems turns the basket's lines into the lines the order carries, each with the
 // restrictions Wolt gave for its item: they are how the acknowledgements are ticked.
-func (p *Preparer) purchaseItems(ctx context.Context, tok string, b wolt.Basket, lang string) ([]wolt.PurchaseItem, error) {
-	ids := make([]string, len(b.Items))
-	for i, l := range b.Items {
-		ids[i] = l.ID
-	}
-	items, err := p.Wolt.ItemsByID(ctx, tok, b.Slug, b.Currency, ids)
-	if err != nil {
-		return nil, &StepError{"the items", err}
-	}
+func purchaseItems(b wolt.Basket, items []wolt.Item, lang string) ([]wolt.PurchaseItem, error) {
 	byID := make(map[string]wolt.Item, len(items))
 	for _, it := range items {
 		byID[it.ID] = it

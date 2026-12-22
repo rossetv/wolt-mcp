@@ -1579,3 +1579,47 @@ func TestABasketWoltRefusesToRemoveSaysTheStepAndStatus(t *testing.T) {
 	_, err = w.p.Prepare(context.Background(), "acct", shop.Venue{ID: northside})
 	refusedAs(t, err, VerbPrepare, res.OrderID, "the removal of the basket (status 422)")
 }
+
+// Each call reads the store page and the items once, and placing reads everything afresh.
+func TestPricingAnOrderAsksForNothingTwice(t *testing.T) {
+	t.Parallel()
+	var mu sync.Mutex
+	var asked []string
+	w := newWorldVia(t, func(next http.Handler) http.Handler {
+		return http.HandlerFunc(func(rw http.ResponseWriter, r *http.Request) {
+			mu.Lock()
+			asked = append(asked, r.URL.Path)
+			mu.Unlock()
+			next.ServeHTTP(rw, r)
+		})
+	})
+	w.fill(t, northside, shop.Line{ItemID: milk, Quantity: 8})
+	count := func(what string, call func()) {
+		mu.Lock()
+		asked = nil
+		mu.Unlock()
+		call()
+		mu.Lock()
+		defer mu.Unlock()
+		page, items := 0, 0
+		for _, path := range asked {
+			if strings.HasSuffix(path, "/dynamic/") {
+				page++
+			}
+			if strings.HasSuffix(path, "/assortment/items") {
+				items++
+			}
+		}
+		t.Logf("%s: %d requests", what, len(asked))
+		if page != 1 || items != 1 {
+			t.Errorf("%s asked for the store page %d times and the items %d times: %q", what, page, items, asked)
+		}
+	}
+	var q Quote
+	count("prepare", func() { q = w.prepare(t, northside) })
+	count("place", func() {
+		if res, err := w.place(q); err != nil || res.Status != StatusPlaced {
+			t.Fatalf("result = %+v, %v", res, err)
+		}
+	})
+}

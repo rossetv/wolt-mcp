@@ -177,11 +177,10 @@ func (s *sim) Baskets(context.Context, string) ([]wolt.Basket, error) {
 	return slices.Clone(s.baskets), nil
 }
 
-func (s *sim) Quote(_ context.Context, _ string, b wolt.Basket, _ wolt.Address) (shop.Bill, error) {
+func (s *sim) Quote(ctx context.Context, tok string, b wolt.Basket, addr wolt.Address) (shop.Bill, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	s.bill.Basket = b
-	return s.bill, nil
+	return s.fake.Quote(ctx, tok, b, addr)
 }
 
 // newOrder makes an order at the store that really exists, from the basket when given.
