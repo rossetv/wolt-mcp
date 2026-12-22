@@ -25,6 +25,10 @@ const (
 	// clockSkew allows for this server's clock running ahead of Wolt's when the history is read for
 	// an order made after an attempt started.
 	clockSkew = 10 * time.Minute
+	// ownClockSkew is the same allowance when an order Wolt named is dated against the attempt: the
+	// attempt's own order is sent after its start is recorded, and a wide margin would take an
+	// earlier order for it.
+	ownClockSkew = time.Minute
 	// sendGrace is allowed past the send timeout before the sending of an order counts as over.
 	sendGrace = 30 * time.Second
 	// maxEvidence caps, in characters, what is kept of the evidence an outcome was settled on.
@@ -477,7 +481,7 @@ func basketLeft(verb string, a accounts.Attempt, err error) error {
 }
 
 // settleOpen settles an attempt whose outcome is not known, by the order Wolt named for it and
-// nothing else, unless another attempt holds that id or the order was made before this attempt. That order going ahead makes the attempt placed; rejected or cancelled makes it
+// nothing else, unless another attempt holds that id or the order's details do not date it to this attempt. That order going ahead makes the attempt placed; rejected or cancelled makes it
 // failed. Anything else refuses. It gives the attempt when it made it placed and removed its basket.
 func (p *Placer) settleOpen(ctx context.Context, account string, a accounts.Attempt, verb string) (*accounts.Attempt, error) {
 	blocked := &Refusal{Verb: verb, Advice: findOut, Reason: mayHaveGone(a)}
@@ -503,7 +507,7 @@ func (p *Placer) settleOpen(ctx context.Context, account string, a accounts.Atte
 		return nil, blocked
 	}
 	// The id in an unclear answer may be an earlier order's.
-	if !t.PlacedAt.IsZero() && t.PlacedAt.Before(a.StartedAt.Add(-clockSkew)) {
+	if !datedToAttempt(t, a) {
 		return nil, blocked
 	}
 	switch {
@@ -523,6 +527,11 @@ func (p *Placer) settleOpen(ctx context.Context, account string, a accounts.Atte
 		return nil, nil
 	}
 	return nil, blocked
+}
+
+// datedToAttempt reports whether an order's details show it placed no earlier than the attempt started.
+func datedToAttempt(t *wolt.Tracking, a accounts.Attempt) bool {
+	return !t.PlacedAt.IsZero() && !t.PlacedAt.Before(a.StartedAt.Add(-ownClockSkew))
 }
 
 // settle ends an attempt whose outcome is not known, as placed or failed, and returns it as kept.

@@ -1679,18 +1679,24 @@ func TestUnclearNamesTheBasketAnOrderWasPlacedFromByItsOwnID(t *testing.T) {
 func TestAnIDThatIsNotThisAttemptsOrderSettlesAndDeletesNothing(t *testing.T) {
 	t.Parallel()
 	for name, tc := range map[string]struct {
-		status string
-		placed time.Time
-		held   bool
+		status  string
+		placed  time.Time
+		held    bool
+		undated bool
 	}{
 		"an older order going ahead":     {status: devwolt.StatusReceived, placed: noon.Add(-time.Hour)},
 		"an older order cancelled":       {status: "cancelled", placed: noon.Add(-time.Hour)},
 		"an order another attempt holds": {status: devwolt.StatusReceived, placed: noon, held: true},
+		"one made shortly before":        {status: devwolt.StatusReceived, placed: noon.Add(-5 * time.Minute)},
+		"one made shortly before, gone":  {status: "cancelled", placed: noon.Add(-5 * time.Minute)},
+		"an order without a time":        {status: devwolt.StatusReceived, placed: noon, undated: true},
+		"a cancelled one without a time": {status: "cancelled", placed: noon, undated: true},
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
 			w := newWorld(t)
 			other := w.fake.AddOrder(northside, map[string]int{milk: 1}, tc.status, tc.placed)
+			w.undated = map[string]bool{other: tc.undated}
 			if tc.held {
 				w.acc.rec.Attempts = append(w.acc.rec.Attempts, accounts.Attempt{Key: "earlier", Store: northside, OrderID: other,
 					State: accounts.AttemptPlaced, StartedAt: noon.Add(-time.Hour), FinishedAt: noon, Total: eur(100)})
@@ -1709,6 +1715,31 @@ func TestAnIDThatIsNotThisAttemptsOrderSettlesAndDeletesNothing(t *testing.T) {
 			// The person can still settle it as ordered.
 			if res, err := w.resolve(true); err != nil || res.Status != StatusPlaced {
 				t.Fatalf("resolve = %+v, %v", res, err)
+			}
+		})
+	}
+}
+
+// The attempt's own order is dated at its start or later, give or take the two clocks.
+func TestAnOrderDatedToTheAttemptSettlesIt(t *testing.T) {
+	t.Parallel()
+	for name, placed := range map[string]time.Time{
+		"just after the start":        noon.Add(time.Second),
+		"behind by the clocks' drift": noon.Add(-30 * time.Second),
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			w := newWorld(t)
+			id := w.fake.AddOrder(northside, map[string]int{milk: 8}, devwolt.StatusReceived, placed)
+			w.answer = &wolt.Outcome{Kind: wolt.OutcomeUnknown, OrderID: id}
+			if res, err := w.place(w.milkOrder(t)); err != nil || res.Status != StatusUnknown {
+				t.Fatalf("result = %+v, %v", res, err)
+			}
+			w.answer = nil
+			_, err := w.p.Prepare(context.Background(), "acct", shop.Venue{ID: northside})
+			refusedAs(t, err, VerbPrepare, "no basket")
+			if a := w.acc.attempts(); a[0].State != accounts.AttemptPlaced || w.basketLeft(t, northside) {
+				t.Fatalf("attempts = %+v", a)
 			}
 		})
 	}
