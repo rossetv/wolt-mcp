@@ -329,6 +329,10 @@ func parsePurchase(raw json.RawMessage, err error, r PurchaseRequest) Outcome {
 		case errors.Is(err, ErrUnauthorized):
 			return Outcome{Kind: OutcomeRefused, Reason: "Wolt did not accept the sign-in, so nothing was ordered"}
 		case errors.As(err, &se):
+			// A refusal that names an order, or is too long to tell, may not have stopped it.
+			if holdsResults(se.Body) {
+				return Outcome{Kind: OutcomeUnknown, OrderID: namedOrder(se.Body), Reason: "the outcome of the order is not known"}
+			}
 			// Nothing is retried; whatever Wolt asks for (a card, a 3-D Secure step) can be finished in the app.
 			why := se.Words()
 			if why == "" {
@@ -368,6 +372,31 @@ func parsePurchase(raw json.RawMessage, err error, r PurchaseRequest) Outcome {
 		charged.Amount = res.Amount
 	}
 	return Outcome{Kind: OutcomeSuccess, OrderID: res.ID.OID, Charged: charged, ETA: res.PreEstimate}
+}
+
+// holdsResults reports whether a refused answer has results, or was cut at the limit and so might.
+func holdsResults(body []byte) bool {
+	var m map[string]json.RawMessage
+	_ = json.Unmarshal(body, &m)
+	_, ok := m["results"]
+	return ok || len(body) >= errorBodyLimit
+}
+
+// namedOrder is the id of the order an answer names, or "".
+func namedOrder(raw []byte) string {
+	var a struct {
+		Results struct {
+			ID struct {
+				OID string `json:"$oid"`
+			} `json:"id"`
+		} `json:"results"`
+	}
+	// A field of the wrong type elsewhere does not stop the id from being read.
+	_ = json.Unmarshal(raw, &a)
+	if CheckID(a.Results.ID.OID) != nil {
+		return ""
+	}
+	return a.Results.ID.OID
 }
 
 func unexpected(raw json.RawMessage) string {

@@ -294,3 +294,20 @@ func TestPurchaseRefusalKeepsWoltsWordsCleaned(t *testing.T) {
 		t.Fatalf("reason not cleaned or capped: %q", o.Reason)
 	}
 }
+
+func TestPurchaseRefusalThatMayNameAnOrderIsUnknown(t *testing.T) {
+	const id = "abcdef012345678901234567"
+	for name, tc := range map[string]struct{ answer, orderID string }{
+		"an order":                  {`{"message": "no", "results": {"id": {"$oid": "` + id + `"}, "amount": "x"}}`, id},
+		"results without a good id": {`{"results": {"id": {"$oid": "x"}}}`, ""},
+		"too long to read whole":    {`{"message": "` + strings.Repeat("x", errorBodyLimit) + `"}`, ""},
+	} {
+		t.Run(name, func(t *testing.T) {
+			c, _, _ := buyer(t, 402, tc.answer)
+			o := c.Purchase(context.Background(), "tok", goldenRequest(t))
+			if o.Kind != OutcomeUnknown || o.OrderID != tc.orderID {
+				t.Fatalf("outcome = %+v", o)
+			}
+		})
+	}
+}
