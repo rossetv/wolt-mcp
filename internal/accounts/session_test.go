@@ -695,25 +695,50 @@ func TestRenewedTokensThatCouldNotBeSavedAreSavedBeforeWoltIsCalledAgain(t *test
 	}
 }
 
-func TestALinkThatCouldNotBeSavedIsSavedLater(t *testing.T) {
-	e := newEnv(t)
+// keepRenewal leaves the linked account with a renewed session that could not be written, on a
+// disk that works again, and returns the session still stored.
+func (e *env) keepRenewal(t *testing.T) Session {
+	t.Helper()
+	e.clk.Advance(time.Hour)
 	var restore func()
 	fail := func() { restore = e.breakWrites(t) }
 	e.beforeToken.Store(&fail)
-	if err := e.sess.LinkWithCookie(context.Background(), e.id, devwolt.DevRefreshToken); err == nil {
+	if _, err := e.sess.FreshToken(context.Background(), e.id); err == nil {
 		t.Fatal("a failed save should be an error")
 	}
 	restore()
-	if err := e.sess.WithSession(context.Background(), e.id, probe(e)); err != nil {
+	return *e.state(t).Session
+}
+
+func (e *env) kept() int {
+	e.sess.mu.Lock()
+	defer e.sess.mu.Unlock()
+	return len(e.sess.unsaved)
+}
+
+func TestShutdownSavesAKeptRenewal(t *testing.T) {
+	e := newEnv(t).linked(t)
+	old := e.keepRenewal(t)
+	if err := e.sess.Drain(context.Background()); err != nil {
 		t.Fatal(err)
 	}
-	if e.state(t).State != Linked {
-		t.Fatal("the link was not saved")
+	if e.state(t).Session.Refresh == old.Refresh || e.kept() != 0 {
+		t.Fatal("the renewed session was not saved")
 	}
 }
 
-func TestAnUnsavedLinkIsDroppedByAnUnlink(t *testing.T) {
+func TestTheSweepSavesAKeptRenewal(t *testing.T) {
 	e := newEnv(t).linked(t)
+	old := e.keepRenewal(t)
+	e.sess.Sweep(context.Background())
+	if e.state(t).Session.Refresh == old.Refresh || e.kept() != 0 {
+		t.Fatal("the renewed session was not saved")
+	}
+}
+
+func TestALinkThatCouldNotBeSavedKeepsNothing(t *testing.T) {
+	e := newEnv(t).linked(t)
+	old := *e.state(t).Session
 	var restore func()
 	fail := func() { restore = e.breakWrites(t) }
 	e.beforeToken.Store(&fail)
@@ -721,14 +746,37 @@ func TestAnUnsavedLinkIsDroppedByAnUnlink(t *testing.T) {
 		t.Fatal("a failed save should be an error")
 	}
 	restore()
+	if e.kept() != 0 {
+		t.Fatal("a session the person was told had failed was kept")
+	}
+	if got := e.state(t).Session.Refresh; got != old.Refresh {
+		t.Fatal("the session that was there before did not stay")
+	}
+}
+
+func TestAnUnlinkDropsAKeptRenewal(t *testing.T) {
+	e := newEnv(t).linked(t)
+	e.keepRenewal(t)
 	if err := e.store.Unlink(e.id); err != nil {
+		t.Fatal(err)
+	}
+	e.sess.Sweep(context.Background())
+	if r := e.state(t); r.State != NotLinked || r.Session != nil || e.kept() != 0 {
+		t.Fatalf("state = %v, kept = %d: the unlinked account still has a session", r.State, e.kept())
+	}
+}
+
+func TestAKeptRenewalOfADeletedAccountIsDropped(t *testing.T) {
+	e := newEnv(t).linked(t)
+	e.keepRenewal(t)
+	if err := e.store.Delete(e.id); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := e.sess.FreshToken(context.Background(), e.id); !errors.Is(err, ErrNotLinked) {
 		t.Fatalf("err = %v, want ErrNotLinked", err)
 	}
-	if e.state(t).Session != nil {
-		t.Fatal("the unlinked account got a session back")
+	if e.kept() != 0 {
+		t.Fatal("the session of a deleted account stayed in memory")
 	}
 }
 

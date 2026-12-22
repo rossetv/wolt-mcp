@@ -5,6 +5,8 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"maps"
+	"slices"
 	"sync"
 	"time"
 
@@ -61,11 +63,10 @@ type Sessions struct {
 	closing bool
 }
 
-// unsaved is a renewed or new session that could not be written: losing it would sign the person out.
+// unsaved is a renewed session that could not be written: losing it would sign the person out.
 type unsaved struct {
-	was   State  // the record's state and refresh token when the session was obtained;
-	used  string // it is saved only while both still hold
-	apply func(*Record) error
+	used    string // the refresh token it was renewed with: it is saved only while that one is still stored
+	session Session
 }
 
 // NewSessions returns a Sessions over the store and the one shared Wolt client.
@@ -122,15 +123,16 @@ func (s *Sessions) token(ctx context.Context, id, stale string) (string, error) 
 	rec, err := s.store.Get(id)
 	if err != nil {
 		if errors.Is(err, ErrNotFound) {
+			s.drop(id)
 			return "", ErrNotLinked
 		}
 		return "", err
 	}
-	switch err := stateError(rec); {
-	case err == nil && s.usable(rec.Session, stale):
-		return rec.Session.Access, nil
-	case err != nil && !s.hasUnsaved(id):
+	if err := stateError(rec); err != nil {
 		return "", err
+	}
+	if s.usable(rec.Session, stale) {
+		return rec.Session.Access, nil
 	}
 	return s.refreshOnce(ctx, id, stale, false)
 }
@@ -180,21 +182,36 @@ func (s *Sessions) begin(sweeping bool) (done func(), err error) {
 }
 
 // Drain is for shutting down: from now on the sweep starts no refresh, and Drain waits until no
-// refresh or link is under way, or until ctx ends.
+// refresh or link is under way and then tries to save the kept sessions, or until ctx ends.
 func (s *Sessions) Drain(ctx context.Context) error {
 	s.mu.Lock()
 	s.closing = true
-	if s.busy == 0 {
-		s.mu.Unlock()
+	var idle chan struct{}
+	if s.busy > 0 {
+		if s.idle == nil {
+			s.idle = make(chan struct{})
+		}
+		idle = s.idle
+	}
+	s.mu.Unlock()
+	if idle != nil {
+		select {
+		case <-idle:
+		case <-ctx.Done():
+			return ctx.Err()
+		}
+	}
+	if len(s.keptIDs()) == 0 {
 		return nil
 	}
-	if s.idle == nil {
-		s.idle = make(chan struct{})
-	}
-	idle := s.idle
-	s.mu.Unlock()
+	// A record's lock or the disk may hang, and ctx still has to end the wait.
+	saved := make(chan struct{})
+	go func() {
+		defer close(saved)
+		s.saveKept(ctx)
+	}()
 	select {
-	case <-idle:
+	case <-saved:
 		return nil
 	case <-ctx.Done():
 		return ctx.Err()
@@ -290,7 +307,7 @@ func (s *Sessions) refresh(ctx context.Context, id, stale string, force bool) (s
 func (s *Sessions) persist(id, used string, t wolt.Tokens) (string, error) {
 	ses := Session{Access: t.Access, Refresh: t.Refresh, ExpiresAt: t.ExpiresAt, RefreshedAt: s.cfg.Now()}
 	access := t.Access
-	apply := func(r *Record) error {
+	err := s.store.Update(id, func(r *Record) error {
 		if r.Session != nil && r.Session.Refresh != used && r.State == Linked {
 			access = r.Session.Access
 			return errNoChange
@@ -301,22 +318,14 @@ func (s *Sessions) persist(id, used string, t wolt.Tokens) (string, error) {
 		saved := ses
 		r.Session = &saved
 		return nil
-	}
-	err := s.store.Update(id, apply)
+	})
 	switch {
 	case err == nil || errors.Is(err, errNoChange):
 		return access, nil
 	case !errors.Is(err, ErrNotLinked) && !errors.Is(err, ErrNotFound):
-		s.keep(id, unsaved{was: Linked, used: used, apply: apply})
+		s.keep(id, unsaved{used: used, session: ses})
 	}
 	return "", err
-}
-
-func refreshToken(r Record) string {
-	if r.Session == nil {
-		return ""
-	}
-	return r.Session.Refresh
 }
 
 func (s *Sessions) keep(id string, u unsaved) {
@@ -331,15 +340,31 @@ func (s *Sessions) drop(id string) {
 	delete(s.unsaved, id)
 }
 
-func (s *Sessions) hasUnsaved(id string) bool {
+func (s *Sessions) keptIDs() []string {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	_, ok := s.unsaved[id]
-	return ok
+	return slices.Collect(maps.Keys(s.unsaved))
 }
 
-// saveUnsaved writes the session kept for the account, or drops it when the account was unlinked or
-// got another session since. The caller holds the refresh lock.
+// saveKept tries once to save every kept session.
+func (s *Sessions) saveKept(ctx context.Context) {
+	for _, id := range s.keptIDs() {
+		if ctx.Err() != nil {
+			return
+		}
+		unlock, err := s.store.LockRefresh(id)
+		if err == nil {
+			err = s.saveUnsaved(id)
+			unlock()
+		}
+		if err != nil {
+			s.log(id).Warn("saving the renewed wolt session failed", "err", err)
+		}
+	}
+}
+
+// saveUnsaved writes the session kept for the account, or drops it when the account is gone, was
+// unlinked or got another session since. The caller holds the refresh lock.
 func (s *Sessions) saveUnsaved(id string) error {
 	s.mu.Lock()
 	u, ok := s.unsaved[id]
@@ -348,10 +373,11 @@ func (s *Sessions) saveUnsaved(id string) error {
 		return nil
 	}
 	err := s.store.Update(id, func(r *Record) error {
-		if r.State != u.was || refreshToken(*r) != u.used {
+		if r.State != Linked || r.Session == nil || r.Session.Refresh != u.used {
 			return errNoChange
 		}
-		return u.apply(r)
+		r.Session = &u.session
+		return nil
 	})
 	if err != nil && !errors.Is(err, errNoChange) && !errors.Is(err, ErrNotFound) {
 		return err
@@ -404,8 +430,7 @@ func (s *Sessions) LinkWithCookie(ctx context.Context, id, cookie string) error 
 }
 
 func (s *Sessions) link(ctx context.Context, id string, exchange func(context.Context) (wolt.Tokens, error)) error {
-	rec, err := s.store.Get(id)
-	if err != nil {
+	if _, err := s.store.Get(id); err != nil {
 		return err
 	}
 	if err := ctx.Err(); err != nil {
@@ -437,7 +462,13 @@ func (s *Sessions) link(ctx context.Context, id string, exchange func(context.Co
 		unchecked = true
 	}
 	now := s.cfg.Now()
-	apply := func(r *Record) error {
+	// A refresh that began with the old refresh token must not store its result over this link.
+	unlock, err := s.store.LockRefresh(id)
+	if err != nil {
+		return err
+	}
+	defer unlock()
+	err = s.store.Update(id, func(r *Record) error {
 		r.Session = &Session{Access: t.Access, Refresh: t.Refresh, ExpiresAt: t.ExpiresAt, RefreshedAt: now}
 		r.State = Linked
 		r.LastUsed = now
@@ -449,20 +480,8 @@ func (s *Sessions) link(ctx context.Context, id string, exchange func(context.Co
 		s.links[id]++
 		s.mu.Unlock()
 		return nil
-	}
-	// A refresh that began with the old refresh token must not store its result over this link.
-	unlock, err := s.store.LockRefresh(id)
-	if err == nil {
-		defer unlock()
-	}
-	if r, getErr := s.store.Get(id); getErr == nil {
-		rec = r
-	}
-	if err == nil {
-		err = s.store.Update(id, apply)
-	}
+	})
 	if err != nil {
-		s.keep(id, unsaved{was: rec.State, used: refreshToken(rec), apply: apply})
 		return err
 	}
 	s.drop(id)
@@ -487,9 +506,11 @@ func (s *Sessions) Run(ctx context.Context) {
 	}
 }
 
-// Sweep deletes accounts idle past PurgeAfter and refreshes each linked, active account whose
-// session has not been refreshed for a day. Accounts idle past IdleAfter, and expired ones, are left alone.
+// Sweep saves the kept sessions, deletes accounts idle past PurgeAfter and refreshes each linked,
+// active account whose session has not been refreshed for a day. Accounts idle past IdleAfter, and
+// expired ones, are left alone.
 func (s *Sessions) Sweep(ctx context.Context) {
+	s.saveKept(ctx)
 	now := s.cfg.Now()
 	purge, err := s.store.PurgeDue(now, s.cfg.PurgeAfter)
 	if err != nil {
