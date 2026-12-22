@@ -2,9 +2,7 @@ package images
 
 import (
 	"bytes"
-	"fmt"
 	"image"
-	"image/jpeg"
 	"math/rand"
 	"runtime"
 	"testing"
@@ -69,15 +67,6 @@ func noisyYCbCr(r *rand.Rand, ratio image.YCbCrSubsampleRatio) func(image.Rectan
 	}
 }
 
-func noisyJPEG(side int) []byte {
-	m := image.NewYCbCr(image.Rect(0, 0, side, side), image.YCbCrSubsampleRatio420)
-	r := rand.New(rand.NewSource(1))
-	r.Read(m.Y)
-	var b bytes.Buffer
-	_ = jpeg.Encode(&b, m, nil)
-	return b.Bytes()
-}
-
 func TestResizingDoesNotHoldTheWholePictureInFloats(t *testing.T) {
 	body := encodeJPEG(1000, 1000)
 	var before, after runtime.MemStats
@@ -89,19 +78,5 @@ func TestResizingDoesNotHoldTheWholePictureInFloats(t *testing.T) {
 	// Decoding and encoding take a few MB; a row of floats for every source row would add 16 MB.
 	if got := after.TotalAlloc - before.TotalAlloc; got > 8<<20 {
 		t.Fatalf("one picture allocated %d bytes", got)
-	}
-}
-
-func BenchmarkProcess(b *testing.B) {
-	for _, side := range []int{1000, 2000} {
-		body := noisyJPEG(side)
-		b.Run(fmt.Sprint(side), func(b *testing.B) {
-			b.ReportAllocs()
-			for b.Loop() {
-				if _, err := process(body); err != nil {
-					b.Fatal(err)
-				}
-			}
-		})
 	}
 }
