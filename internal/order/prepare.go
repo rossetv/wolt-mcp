@@ -184,6 +184,9 @@ func (p *Preparer) build(ctx context.Context, tok, account string, v shop.Venue,
 		if bill.Err != nil {
 			return Quote{}, &StepError{"the bill", bill.Err}
 		}
+		if bill.Basket.Currency == "" {
+			return Quote{}, refuse("the currency of this basket is unknown, as neither Wolt nor the store gave one")
+		}
 		return Quote{}, refuse("Wolt did not give a bill for this basket")
 	}
 	// The bill's basket has the store's currency where Wolt's baskets page gives none.

@@ -149,6 +149,16 @@ func TestPrepareRefuses(t *testing.T) {
 	}
 }
 
+func TestABasketWithNoCurrencyIsRefusedSayingSo(t *testing.T) {
+	t.Parallel()
+	f := happy()
+	f.baskets[0].Currency = ""
+	f.bill = shop.Bill{}
+	p, _ := prep(f)
+	_, err := p.Prepare(context.Background(), "acc", venue)
+	refusedAs(t, err, VerbPrepare, "currency of this basket is unknown", "Wolt app")
+}
+
 func TestTheOnlySavedAddressIsUsedWhenNoneIsChosen(t *testing.T) {
 	f := happy()
 	f.set.AddressID = ""
