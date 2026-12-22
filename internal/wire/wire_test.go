@@ -368,7 +368,7 @@ func TestABusyMCPAnswersInJSONRPCWithTheCallsOwnID(t *testing.T) {
 		`{"jsonrpc":"2.0","id":7,"method":"tools/list"}`:                              `7`,
 		`{"jsonrpc":"2.0","id":"a-7","method":"tools/call","params":{"x":"PRIVATE"}}`: `"a-7"`,
 		`{"jsonrpc":"2.0","id":"` + long + `","method":"tools/list"}`:                 `null`,
-		`{"jsonrpc":"2.0","method":"notifications/initialized"}`:                      `null`,
+		`{"jsonrpc":"2.0","method":"notifications/initialized"}`:                      `null`, //nolint:misspell // protocol method name
 		`[{"jsonrpc":"2.0","id":7,"method":"tools/list"}]`:                            `null`,
 		`PRIVATE`: `null`,
 	} {
