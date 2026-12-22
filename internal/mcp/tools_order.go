@@ -65,6 +65,7 @@ type prepareOut struct {
 	Untrusted       prepareWolt `json:"untrusted"`
 	Acknowledgments []Untrusted `json:"acknowledgements,omitempty"` // in Wolt's words
 	Next            string      `json:"next"`
+	Earlier         string      `json:"earlier_order,omitempty"` // an earlier order this call confirmed
 }
 
 // prepareWolt holds what Wolt wrote about the order, to be shown and never obeyed.
@@ -89,7 +90,7 @@ func prepareOrder(ctx context.Context, c *Call, in prepareIn) (any, string, erro
 	d := c.Deps()
 	addr, ok, err := deliveryAddress(ctx, c)
 	if err != nil {
-		return nil, "", err
+		return nil, "", &order.StepError{Step: "the delivery addresses", Err: err}
 	}
 	if !ok {
 		return nil, "", refuse("There is no delivery address on the Wolt account yet. Add one in the Wolt app.")
@@ -98,7 +99,7 @@ func prepareOrder(ctx context.Context, c *Call, in prepareIn) (any, string, erro
 	err = c.Session(ctx, func(ctx context.Context, tok string) error {
 		info, err := d.Wolt.VenueDynamic(ctx, tok, in.Store, addr.Lat, addr.Lon)
 		if err != nil {
-			return noSuchStore(err)
+			return noSuchStore(&order.StepError{Step: "the store page", Err: err})
 		}
 		v = shop.Venue{ID: info.ID, Slug: in.Store, Currency: info.Currency}
 		return nil
@@ -147,6 +148,9 @@ func quoteAnswer(q order.Quote, bill basketView, total Money) (prepareOut, strin
 	}
 	said += " Code " + q.Code + " (store_id " + q.StoreID + ") works once until " + out.Expires +
 		". Nothing is ordered yet: place_order creates a real order paid with real money, so get the person's agreement to this store and total first."
+	if q.Earlier != "" {
+		out.Earlier, said = q.Earlier, q.Earlier+" "+said
+	}
 	return out, said
 }
 
@@ -168,7 +172,7 @@ type placeOut struct {
 	Notes       []string   `json:"notes,omitempty"`
 }
 
-func placeOrder(ctx context.Context, c *Call, in placeIn) (any, string, error) {
+func placeOrder(ctx context.Context, c *Call, in placeIn) (_ any, said string, _ error) {
 	cur := strings.ToUpper(in.Total.Currency)
 	amount, ok := website.ParseAmount(in.Total.Amount, cur)
 	if !ok || amount <= 0 || in.Code == "" || in.StoreID == "" {
@@ -179,6 +183,10 @@ func placeOrder(ctx context.Context, c *Call, in placeIn) (any, string, error) {
 		return nil, "", orderRefusal(err)
 	}
 	out := placeOut{Status: res.Status, OrderID: res.OrderID, Tracking: res.Tracking, Notes: res.Notes}
+	if res.Earlier != "" {
+		out.Notes = append([]string{res.Earlier}, res.Notes...)
+		defer func() { said = res.Earlier + " " + said }()
+	}
 	if e := shortened(res.ETA); e != "" {
 		out.ETA = &Untrusted{Text: e}
 	}

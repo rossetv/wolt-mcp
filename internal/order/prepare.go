@@ -46,6 +46,29 @@ func (r *Refusal) Error() string {
 
 func refuse(format string, a ...any) error { return &Refusal{Reason: fmt.Sprintf(format, a...)} }
 
+// StepError is a failure of a request to Wolt made to price an order, with what was asked for in
+// words that are safe to show and log.
+type StepError struct {
+	Step string
+	Err  error
+}
+
+func (e *StepError) Error() string { return "order: asking for " + e.Step + ": " + e.Err.Error() }
+
+func (e *StepError) Unwrap() error { return e.Err }
+
+// SettledError is the failure of a call that first recorded an earlier order at the store as placed.
+type SettledError struct {
+	Note string
+	Err  error
+}
+
+func (e *SettledError) Error() string {
+	return e.Note + " " + strings.TrimPrefix(e.Err.Error(), "order: ")
+}
+
+func (e *SettledError) Unwrap() error { return e.Err }
+
 // named is "noun id" when id is shaped like a Wolt id, else "an noun"; only checked ids reach a
 // message. noun starts with a vowel.
 func named(noun, id string) string {
@@ -106,7 +129,7 @@ func (p *Preparer) Preview(ctx context.Context, account string, v shop.Venue, la
 func (p *Preparer) build(ctx context.Context, tok, account string, v shop.Venue, set accounts.Settings, lang string) (Quote, error) {
 	baskets, err := p.Wolt.Baskets(ctx, tok)
 	if err != nil {
-		return Quote{}, err
+		return Quote{}, &StepError{"the baskets", err}
 	}
 	b, ok := shop.FindBasket(baskets, v.ID)
 	if !ok || len(b.Items) == 0 {
@@ -130,7 +153,7 @@ func (p *Preparer) build(ctx context.Context, tok, account string, v shop.Venue,
 
 	addrs, err := p.Wolt.DeliveryInfo(ctx, tok)
 	if err != nil {
-		return Quote{}, err
+		return Quote{}, &StepError{"the delivery addresses", err}
 	}
 	addr, ok := findAddress(addrs, set.AddressID)
 	if !ok {
@@ -138,7 +161,7 @@ func (p *Preparer) build(ctx context.Context, tok, account string, v shop.Venue,
 	}
 	cards, err := p.Wolt.PaymentMethods(ctx, tok, b.VenueID, b.Country)
 	if err != nil {
-		return Quote{}, err
+		return Quote{}, &StepError{"the saved cards", err}
 	}
 	card, ok := pickCard(cards, set.CardID)
 	if !ok {
@@ -147,7 +170,7 @@ func (p *Preparer) build(ctx context.Context, tok, account string, v shop.Venue,
 
 	info, err := p.Wolt.VenueDynamic(ctx, tok, b.Slug, addr.Lat, addr.Lon)
 	if err != nil {
-		return Quote{}, err
+		return Quote{}, &StepError{"the store page", err}
 	}
 	if !info.Open {
 		return Quote{}, refuse("the store is closed")
@@ -155,11 +178,16 @@ func (p *Preparer) build(ctx context.Context, tok, account string, v shop.Venue,
 
 	bill, err := p.Shop.Quote(ctx, tok, b, addr)
 	if err != nil {
-		return Quote{}, err
+		return Quote{}, &StepError{"the bill", err}
 	}
 	if !bill.Priced {
+		if bill.Err != nil {
+			return Quote{}, &StepError{"the bill", bill.Err}
+		}
 		return Quote{}, refuse("Wolt did not give a bill for this basket")
 	}
+	// The bill's basket has the store's currency where Wolt's baskets page gives none.
+	b = bill.Basket
 	if bill.MinKnown && bill.Short.Amount > 0 {
 		return Quote{}, refuse("the basket is below the store's minimum order")
 	}
@@ -220,7 +248,7 @@ func (p *Preparer) purchaseItems(ctx context.Context, tok string, b wolt.Basket,
 	}
 	items, err := p.Wolt.ItemsByID(ctx, tok, b.Slug, b.Currency, ids)
 	if err != nil {
-		return nil, err
+		return nil, &StepError{"the items", err}
 	}
 	byID := make(map[string]wolt.Item, len(items))
 	for _, it := range items {
@@ -338,7 +366,9 @@ func mayOrder(set accounts.Settings) error {
 
 func withinLimit(total, limit wolt.Money) error {
 	if total.Currency != limit.Currency {
-		return refuse("the limit is in %s but the order is in %s", limit.Currency, total.Currency)
+		return &Refusal{Reason: "the spending limit is in " + limit.Currency + " but this order is in " + total.Currency,
+			Advice: "If the person wants a limit in " + total.Currency + ", set_order_limit sets one: only use it when the person says the amount " +
+				"and currency themselves, so ask them and never pick an amount. Otherwise finish this order in the Wolt app."}
 	}
 	if total.Amount > limit.Amount {
 		return &Refusal{Reason: "the total " + moneyText(total) + " is above the spending limit of " + moneyText(limit),

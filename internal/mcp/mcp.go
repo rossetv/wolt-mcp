@@ -274,10 +274,20 @@ func add[In any](r *registry, tool *sdk.Tool, run func(context.Context, *Call, I
 		}
 		if err != nil {
 			if errors.Is(err, context.DeadlineExceeded) {
-				err = errTimeout
+				// What the call recorded before it ran out of time is still said.
+				var settled *order.SettledError
+				if errors.As(err, &settled) {
+					settled.Err = errTimeout
+				} else {
+					err = errTimeout
+				}
 			}
 			text := problemText(err, d.Site)
-			res := answer(text, map[string]string{"error": text}, true)
+			body := map[string]any{"error": text}
+			if why := woltReason(err); why != "" {
+				body["untrusted"] = Untrusted{Text: why}
+			}
+			res := answer(text, body, true)
 			res.SetError(err) // for the log line; the content above stays
 			return res, nil, nil
 		}
@@ -345,6 +355,10 @@ type explainedError interface {
 
 // causeClass names what failed in the program's own words, or by type: an error's text may hold Wolt's words or a person's data.
 func causeClass(err error) string {
+	var at *order.StepError
+	if errors.As(err, &at) {
+		return at.Step + ": " + causeClass(at.Err)
+	}
 	var explained explainedError
 	if errors.As(err, &explained) {
 		return explained.Cause()

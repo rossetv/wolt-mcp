@@ -7,6 +7,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"net/http"
 	"net/url"
@@ -118,6 +119,8 @@ func (c *Client) Do(ctx context.Context, r Request, out any) error {
 		return errors.New("wolt: the request could not be made")
 	}
 	req.Header.Set("Accept", "application/json")
+	// Without it Wolt refuses to list the saved cards (422).
+	req.Header.Set("Platform", "Web")
 	req.Header.Set("Accept-Language", c.lang)
 	if r.Body != nil {
 		req.Header.Set("Content-Type", "application/json")
@@ -188,7 +191,53 @@ func readRefusal(raw []byte) refusedAnswer {
 			}
 		}
 	}
+	// A validation error's title says little; its detail says what was wrong.
+	for _, k := range []string{"detail", "details"} {
+		d := cleanWords(detailWords(m[k]))
+		if d == "" {
+			continue
+		}
+		if a.words != "" && !strings.HasPrefix(d, a.words) {
+			d = cleanWords(a.words + ": " + d)
+		}
+		a.words = d
+		break
+	}
 	return a
+}
+
+// detailWords reads a validation error: a text, or a list naming each field and what is wrong with
+// it. The list's other keys repeat what was sent, so they are never read.
+func detailWords(raw json.RawMessage) string {
+	var s string
+	if json.Unmarshal(raw, &s) == nil {
+		return s
+	}
+	var list []struct {
+		Loc json.RawMessage `json:"loc"`
+		Msg string          `json:"msg"`
+	}
+	// An entry of another shape is left empty; the others are still read.
+	_ = json.Unmarshal(raw, &list)
+	var all []string
+	for _, d := range list {
+		if d.Msg == "" {
+			continue
+		}
+		var loc []any
+		_ = json.Unmarshal(d.Loc, &loc)
+		var at []string
+		for _, p := range loc {
+			if p != "body" {
+				at = append(at, fmt.Sprint(p))
+			}
+		}
+		if len(at) > 0 {
+			d.Msg = strings.Join(at, ".") + ": " + d.Msg
+		}
+		all = append(all, d.Msg)
+	}
+	return strings.Join(all, "; ")
 }
 
 func cleanWords(s string) string {

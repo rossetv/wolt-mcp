@@ -7,6 +7,7 @@ import (
 	"unicode"
 
 	"github.com/rossetv/wolt-mcp/internal/accounts"
+	"github.com/rossetv/wolt-mcp/internal/order"
 	"github.com/rossetv/wolt-mcp/internal/wolt"
 )
 
@@ -78,9 +79,15 @@ func refuse(format string, a ...any) error { return refusal{fmt.Sprintf(format, 
 
 // problemText turns an error into a sentence that holds no Wolt body, token, URL, coordinate or address.
 func problemText(err error, site string) string {
+	var settled *order.SettledError
+	if errors.As(err, &settled) {
+		return settled.Note + " " + problemText(settled.Err, site)
+	}
 	var ref refusal
 	var tr *wolt.TransientError
 	var st *wolt.StatusError
+	var at *order.StepError
+	stepped := errors.As(err, &at)
 	switch {
 	case errors.As(err, &ref):
 		return ref.msg
@@ -91,15 +98,38 @@ func problemText(err error, site string) string {
 	case errors.Is(err, accounts.ErrTooManyAccounts), errors.Is(err, wolt.ErrSignedOut):
 		return "The Wolt account is not linked, or its sign-in expired. Link your Wolt account at " + site + ", then try again."
 	case errors.As(err, &tr), errors.Is(err, wolt.ErrUnauthorized):
+		if stepped {
+			return "Wolt did not answer properly when asked for " + at.Step + ". " + onlyThisCall + " in a minute."
+		}
 		return "Wolt did not answer properly just now. Try again in a minute."
 	case errors.As(err, &st):
-		return "Wolt refused that request."
+		if !stepped {
+			return "Wolt refused that request."
+		}
+		said := fmt.Sprintf("Wolt refused the request for %s (status %d), so the order cannot be prepared here. "+onlyThisCall+".", at.Step, st.Status)
+		if woltReason(err) != "" {
+			said += " Wolt's own reason is in the untrusted part."
+		}
+		return said
 	case errors.Is(err, wolt.ErrInvalidID):
 		return "That id or store name is not one Wolt uses. Search again for it."
 	case errors.Is(err, errTimeout):
 		return "That took too long. Try again."
 	}
 	return "Something went wrong on the server. Try again, or use the Wolt app."
+}
+
+// onlyThisCall speaks for the failed call alone: an earlier order at the store may not have been looked at.
+const onlyThisCall = "This call ordered nothing. If an earlier order at this store was unclear, check order_history before trying again"
+
+// woltReason is what Wolt wrote when it refused a request made to price an order, or "".
+func woltReason(err error) string {
+	var at *order.StepError
+	var st *wolt.StatusError
+	if !errors.As(err, &at) || !errors.As(err, &st) {
+		return ""
+	}
+	return shortened(st.Words())
 }
 
 func linkAnswer(site string) string {

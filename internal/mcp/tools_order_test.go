@@ -1,13 +1,18 @@
 package mcp
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
+	"log/slog"
+	"net/http"
+	"slices"
 	"strings"
 	"testing"
 
 	sdk "github.com/modelcontextprotocol/go-sdk/mcp"
 
+	"github.com/rossetv/wolt-mcp/internal/access"
 	"github.com/rossetv/wolt-mcp/internal/accounts"
 	"github.com/rossetv/wolt-mcp/internal/order"
 	"github.com/rossetv/wolt-mcp/internal/shop"
@@ -346,5 +351,148 @@ func TestPrepareOrderNamesTheWayToAFoundStoreForOneThatDoesNotExist(t *testing.T
 		if err == nil || !strings.Contains(problemText(err, site), "find_stores") {
 			t.Errorf("%s: %v", store, err)
 		}
+	}
+}
+
+func TestAnOrderStoppedByWoltSaysTheStepAndKeepsWoltsWordsApart(t *testing.T) {
+	t.Parallel()
+	const words = "Unknown platform"
+	d := newDeps(t, &accountsFake{})
+	d.Ordering = true
+	d.Orders = &ordersFake{err: &order.StepError{Step: "the saved cards", Err: refusedByWolt(t, 422, words)}}
+	var logged bytes.Buffer
+	d.Log = slog.New(slog.NewTextHandler(&logged, nil))
+	_, body := call(t, Handler(d), proof(t, "ann@example.test", access.MCP),
+		`{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"place_order","arguments":`+
+			`{"code":"c","store_id":"s","total":{"amount":"10.00","currency":"EUR"}}}}`)
+	var got struct {
+		Result struct {
+			StructuredContent struct {
+				Error     string    `json:"error"`
+				Untrusted Untrusted `json:"untrusted"`
+			} `json:"structuredContent"`
+		} `json:"result"`
+	}
+	if err := json.Unmarshal([]byte(body), &got); err != nil {
+		t.Fatal(err)
+	}
+	said := got.Result.StructuredContent.Error
+	if !strings.Contains(said, "the saved cards (status 422)") || !claimsOnlyThisCall(said) || strings.Contains(said, words) {
+		t.Errorf("said %q", said)
+	}
+	if got.Result.StructuredContent.Untrusted.Text != words {
+		t.Errorf("untrusted part %q", got.Result.StructuredContent.Untrusted.Text)
+	}
+	if line := logged.String(); !strings.Contains(line, "the saved cards: status 422") || strings.Contains(line, words) {
+		t.Errorf("logged %s", line)
+	}
+}
+
+// orderingAccounts has ordering on, with the stand-in's first address chosen.
+type orderingAccounts struct {
+	*basketAccounts
+	address string
+}
+
+func (a orderingAccounts) Settings(context.Context, string) (accounts.Settings, error) {
+	return accounts.Settings{Ordering: true, AddressID: a.address, Limit: &wolt.Money{Amount: 100000, Currency: "EUR"}}, nil
+}
+
+type noAttempts struct{}
+
+func (noAttempts) Get(string) (accounts.Record, error)               { return accounts.Record{}, nil }
+func (noAttempts) Update(string, func(*accounts.Record) error) error { return nil }
+
+func TestARefusedBillSaysTheStepTheStatusAndWoltsReason(t *testing.T) {
+	t.Parallel()
+	const words = "Unknown platform"
+	e := newBasketEnvVia(t, false, func(next http.Handler) http.Handler {
+		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			if strings.HasSuffix(r.URL.Path, "/pages/checkout") {
+				w.WriteHeader(http.StatusUnprocessableEntity)
+				_ = json.NewEncoder(w).Encode(map[string]string{"message": words})
+				return
+			}
+			next.ServeHTTP(w, r)
+		})
+	})
+	e.put(t, northsideID, milkID, "Whole milk 1 l", 8, 1192)
+	addrs, err := e.w.DeliveryInfo(t.Context(), e.tok)
+	if err != nil {
+		t.Fatal(err)
+	}
+	d := e.c.d
+	acc := orderingAccounts{basketAccounts: d.Accounts.(*basketAccounts), address: addrs[0].ID}
+	d.Orders = &order.Placer{
+		Preparer: &order.Preparer{Accounts: acc, Wolt: e.w, Shop: d.Shop.(quoter), Quotes: &order.Quotes{}},
+		Attempts: noAttempts{},
+	}
+	_, _, err = prepareOrder(t.Context(), e.c, prepareIn{Store: "northside-market"})
+	if err == nil {
+		t.Fatal("prepared")
+	}
+	if said := problemText(err, site); !strings.Contains(said, "the bill (status 422)") || !claimsOnlyThisCall(said) {
+		t.Errorf("said %q", said)
+	}
+	if got := woltReason(err); got != words {
+		t.Errorf("Wolt's reason %q", got)
+	}
+	if got := causeClass(err); got != "the bill: status 422" {
+		t.Errorf("logged cause %q", got)
+	}
+}
+
+// claimsOnlyThisCall reports whether said speaks for this call alone and points to an earlier order.
+func claimsOnlyThisCall(said string) bool {
+	return strings.Contains(said, "This call ordered nothing") && strings.Contains(said, "order_history") &&
+		!strings.Contains(said, "Nothing was ordered")
+}
+
+// The store page is read before any earlier order at the store is looked at, so the answer cannot
+// say there is none.
+func TestPrepareOrderNamesTheStorePageWhenWoltFailsThere(t *testing.T) {
+	t.Parallel()
+	for status, want := range map[int]string{
+		http.StatusUnprocessableEntity: "the store page (status 422)",
+		http.StatusServiceUnavailable:  "the store page",
+	} {
+		e := newBasketEnvVia(t, false, func(next http.Handler) http.Handler {
+			return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				if strings.HasSuffix(r.URL.Path, "/dynamic/") {
+					w.WriteHeader(status)
+					return
+				}
+				next.ServeHTTP(w, r)
+			})
+		})
+		_, _, err := prepareOrder(t.Context(), e.c, prepareIn{Store: "northside-market"})
+		if err == nil {
+			t.Fatal("prepared")
+		}
+		if said := problemText(err, site); !strings.Contains(said, want) || !claimsOnlyThisCall(said) {
+			t.Errorf("%d: said %q", status, said)
+		}
+	}
+}
+
+func TestAnEarlierOrderSettledByACallIsInItsAnswer(t *testing.T) {
+	t.Parallel()
+	const note = "An earlier order was confirmed."
+	_, said := quoteAnswer(order.Quote{Earlier: note}, basketView{}, Money{})
+	if !strings.HasPrefix(said, note) {
+		t.Errorf("prepared: said %q", said)
+	}
+	in := placeIn{Code: "c", StoreID: "s", Total: Money{Amount: "10.00", Currency: "EUR"}}
+	d := newDeps(t, &accountsFake{})
+	for _, status := range []string{order.StatusPlaced, order.StatusNeedsApp, order.StatusUnknown} {
+		d.Orders = &ordersFake{res: order.Result{Status: status, Earlier: note}}
+		out, said, err := placeOrder(t.Context(), &Call{ID: "ann", d: d}, in)
+		if err != nil || !strings.HasPrefix(said, note) || !slices.Contains(out.(placeOut).Notes, note) {
+			t.Errorf("%s: said %q, %+v, %v", status, said, out, err)
+		}
+	}
+	failed := &order.SettledError{Note: note, Err: &order.StepError{Step: "the bill", Err: &wolt.TransientError{Reason: "timeout"}}}
+	if got := problemText(orderRefusal(failed), site); !strings.HasPrefix(got, note) || !strings.Contains(got, "the bill") {
+		t.Errorf("failed: said %q", got)
 	}
 }

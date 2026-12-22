@@ -52,6 +52,7 @@ func (q quoter) Update(context.Context, string, string, shop.Venue, []shop.Line)
 
 func (q quoter) Quote(ctx context.Context, tok string, b wolt.Basket, addr wolt.Address) (shop.Bill, error) {
 	if q.noBill {
+		b.Currency = "EUR" // the store's, as shop.Quote fills it
 		return shop.Bill{Basket: b, Subtotal: wolt.Money{Amount: 149, Currency: b.Currency}}, nil
 	}
 	return shop.Quote(ctx, q.c, tok, b, addr)
@@ -389,5 +390,72 @@ func TestViewBasketsSaysWhyTheFeesAreMissing(t *testing.T) {
 		if b := out.(viewOut).Baskets[0]; b.Priced || !strings.Contains(b.Message, tc.want) {
 			t.Errorf("%s: message %q", name, b.Message)
 		}
+	}
+}
+
+// inTenge is the stand-in with its stores in Kazakhstan, one of them in a currency unknown here.
+func inTenge(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		rec := httptest.NewRecorder()
+		next.ServeHTTP(rec, r)
+		code := "KZT"
+		if strings.Contains(r.URL.Path, "/corner-grocer/") {
+			code = "XXX"
+		}
+		w.WriteHeader(rec.Code)
+		_, _ = w.Write([]byte(strings.NewReplacer(`"currency":"EUR"`, `"currency":"`+code+`"`,
+			`"country":"FIN"`, `"country":"KAZ"`).Replace(rec.Body.String())))
+	})
+}
+
+func TestViewBasketsPricesABasketInTheStoresCurrency(t *testing.T) {
+	t.Parallel()
+	e := newBasketEnvVia(t, false, inTenge)
+	e.put(t, northsideID, milkID, "Whole milk 1 l", 2, 298)
+	e.put(t, cornerID, beerID, "Lager", 1, 189)
+	out, _, err := viewBaskets(t.Context(), e.c, viewIn{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	bs := out.(viewOut).Baskets
+	if len(bs) != 2 {
+		t.Fatalf("baskets = %+v", bs)
+	}
+	if b := bs[0]; !b.Priced || b.Total == nil || b.Total.Amount != "8.06" || b.Total.Currency != "KZT" || b.Lines[0].Price.Currency != "KZT" {
+		t.Errorf("basket = %+v", b)
+	}
+	if b := bs[1]; b.Priced || b.Total != nil || !strings.Contains(b.Message, "currency") {
+		t.Errorf("unknown currency: %+v", b)
+	}
+}
+
+// Not parallel: it shortens the time a basket is given.
+func TestViewBasketsLeavesAStoreThatHangsUnpricedAndPricesTheRest(t *testing.T) {
+	old := quoteTime
+	quoteTime = 200 * time.Millisecond
+	t.Cleanup(func() { quoteTime = old })
+	e := newBasketEnvVia(t, false, func(next http.Handler) http.Handler {
+		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			if strings.Contains(r.URL.Path, "/northside-market/dynamic") {
+				select {
+				case <-r.Context().Done():
+				case <-time.After(2 * time.Second):
+				}
+				return
+			}
+			next.ServeHTTP(w, r)
+		})
+	})
+	e.put(t, northsideID, milkID, "Whole milk 1 l", 1, 149)
+	e.put(t, cornerID, beerID, "Lager", 1, 189)
+	ctx, cancel := context.WithTimeout(t.Context(), time.Second)
+	defer cancel()
+	out, _, err := viewBaskets(ctx, e.c, viewIn{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	bs := out.(viewOut).Baskets
+	if len(bs) != 2 || bs[0].Priced || !strings.Contains(bs[0].Message, "did not give the fees") || !bs[1].Priced {
+		t.Errorf("baskets = %+v", bs)
 	}
 }

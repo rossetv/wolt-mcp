@@ -31,15 +31,16 @@ func get(c *Client) error {
 }
 
 func TestDoSendsTokenAndDecodes(t *testing.T) {
-	var auth, lang string
+	var auth, lang, platform string
 	c := testClient(t, func(w http.ResponseWriter, r *http.Request) {
 		auth, lang = r.Header.Get("Authorization"), r.Header.Get("Accept-Language")
+		platform = r.Header.Get("Platform")
 		_, _ = w.Write([]byte(`{"A":7}`))
 	}, WithLanguage("fi"))
 	var out struct{ A int }
 	err := c.Do(context.Background(), Request{Method: "GET", Host: HostRestaurant, Path: "/v2/delivery/info", Token: "tok"}, &out)
-	if err != nil || out.A != 7 || auth != "Bearer tok" || lang != "fi" {
-		t.Fatalf("err=%v out=%v auth=%q lang=%q", err, out, auth, lang)
+	if err != nil || out.A != 7 || auth != "Bearer tok" || lang != "fi" || platform != "Web" {
+		t.Fatalf("err=%v out=%v auth=%q lang=%q platform=%q", err, out, auth, lang, platform)
 	}
 }
 
@@ -171,6 +172,25 @@ func TestErrorsNameTheirCauseInFixedWords(t *testing.T) {
 		var c interface{ Cause() string }
 		if !errors.As(tc.err, &c) || c.Cause() != tc.want {
 			t.Errorf("want %q, got %v", tc.want, tc.err)
+		}
+	}
+}
+
+func TestStatusErrorReadsAValidationErrorsDetailButNotWhatWasSent(t *testing.T) {
+	for body, want := range map[string]string{
+		`{"detail":[{"loc":["body","country"],"msg":"Input should be 'FIN'","input":"secret"},{"loc":["body","items",0],"msg":"Field required"}]}`: "country: Input should be 'FIN'; items.0: Field required",
+		`{"details":"platform is not an allowed value"}`: "platform is not an allowed value",
+		`{"detail":[{"input":"secret"}]}`:                "",
+		`{"type":"about:blank","title":"Validation error","status":422,"detail":"Validation error: 1 validation error for RegattaEligibilityOptions\nplatform\n  none is not an allowed value (type=type_error.none.not_allowed)"}`: "Validation error: 1 validation error for RegattaEligibilityOptions platform   none is not an allowed value (type=type_error.none.not_allowed)",
+		`{"title":"Validation error","detail":"platform is missing"}`: "Validation error: platform is missing",
+	} {
+		err := get(testClient(t, func(w http.ResponseWriter, _ *http.Request) {
+			w.WriteHeader(422)
+			_, _ = w.Write([]byte(body))
+		}))
+		var se *StatusError
+		if !errors.As(err, &se) || se.Words() != want {
+			t.Errorf("%s: words = %q", body, se.Words())
 		}
 	}
 }
