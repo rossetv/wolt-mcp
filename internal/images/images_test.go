@@ -220,6 +220,13 @@ func TestPixelCapIsFourMegapixels(t *testing.T) {
 	}
 }
 
+func TestPixelsAreCheckedBeforeDecoding(t *testing.T) {
+	// A header with no pixels behind it: decoding first would fail with another error.
+	if _, err := process(pngHeader(2001, 2000)); err == nil || !strings.Contains(err.Error(), "too many pixels") {
+		t.Fatalf("err = %v", err)
+	}
+}
+
 func TestEachSideIsCappedAt8192(t *testing.T) {
 	for _, c := range []struct {
 		w, h uint32
