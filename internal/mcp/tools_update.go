@@ -2,8 +2,11 @@ package mcp
 
 import (
 	"context"
+	"errors"
+	"slices"
 
 	"github.com/rossetv/wolt-mcp/internal/shop"
+	"github.com/rossetv/wolt-mcp/internal/wolt"
 )
 
 // maxUpdateLines bounds one request, so one call cannot become a flood of work at Wolt.
@@ -43,12 +46,14 @@ var resultWords = map[shop.Result]string{
 	shop.NeedsOptions: "needs options (add it in the Wolt app)",
 	shop.NeedsGrams:   "this item is sold by weight; give grams",
 	shop.Invalid:      "invalid amount",
+	shop.HasOptions: "not changed, it has chosen options: change it in the Wolt app, " +
+		"or set it to 0, which also drops the options, then set the amount for a plain one",
 }
 
 func registerUpdate(r *registry) {
 	writeTool(r, "update_basket",
-		"Set lines in the person's basket at one store: give each item's quantity (0 removes it) or, for items sold by weight, grams. "+
-			"Lines not named stay; a quantity of 0 removes a line. Prices come only from Wolt. The answer says what happened to each line and shows the basket with Wolt's bill. "+
+		"Set lines in the person's basket at one store: give each item's quantity (0 removes every line of it) or, for items sold by weight, grams. "+
+			"Lines not named stay. An amount above 0 does not change an item that has chosen options (picked in the Wolt app). Prices come only from Wolt. The answer says what happened to each line and shows the basket with Wolt's bill. "+
 			"It changes the basket only; the person reviews and pays in the Wolt app.",
 		true, updateBasket)
 }
@@ -88,6 +93,7 @@ func updateBasket(ctx context.Context, c *Call, in UpdateIn) (any, string, error
 
 	var bill shop.Bill
 	var outcomes []shop.Outcome
+	wrote, unread := false, false
 	err = c.Session(ctx, func(ctx context.Context, tok string) error {
 		info, err := d.Wolt.VenueDynamic(ctx, tok, in.Store, addr.Lat, addr.Lon)
 		if err != nil {
@@ -95,16 +101,24 @@ func updateBasket(ctx context.Context, c *Call, in UpdateIn) (any, string, error
 		}
 		v := shop.Venue{ID: info.ID, Slug: in.Store, Currency: info.Currency}
 		basket, outs, err := d.Shop.Update(ctx, tok, c.ID, v, req)
-		if err != nil {
-			return err
-		}
 		// A retry meets the lines the first attempt already wrote, so it would call an added line updated.
 		for i := range outs {
 			if i < len(outcomes) && outcomes[i].Result.Changed() {
 				outs[i] = outcomes[i]
 			}
 		}
-		outcomes = outs
+		// An attempt that stopped before writing gives no outcomes and must not lose the earlier ones.
+		if outs != nil {
+			outcomes = outs
+		}
+		wrote = wrote || slices.ContainsFunc(outs, func(o shop.Outcome) bool { return o.Result.Changed() })
+		if unread = errors.Is(err, shop.ErrNotReadBack); unread {
+			bill = shop.Bill{Basket: basket, Subtotal: wolt.Money{Currency: basket.Currency}}
+			return nil
+		}
+		if err != nil {
+			return err
+		}
 		if basket.Currency == "" {
 			basket.Currency = info.Currency
 		}
@@ -113,6 +127,9 @@ func updateBasket(ctx context.Context, c *Call, in UpdateIn) (any, string, error
 		return err
 	})
 	if err != nil {
+		if wrote {
+			err = maybeSaved(err, d.Site)
+		}
 		return nil, "", err
 	}
 	for i, o := range outcomes {
@@ -120,13 +137,26 @@ func updateBasket(ctx context.Context, c *Call, in UpdateIn) (any, string, error
 			asked[sent[i]] = o
 		}
 	}
-	return updateAnswer(d.Language, in.Store, asked, bill)
+	return updateAnswer(d.Language, in.Store, asked, bill, unread)
 }
 
-func updateAnswer(lang, store string, asked []shop.Outcome, b shop.Bill) (any, string, error) {
+// maybeSaved adds to a failure after the write that the change may already be in the basket.
+func maybeSaved(err error, site string) error {
+	if errors.Is(err, context.DeadlineExceeded) {
+		err = errTimeout
+	}
+	return errors.Join(refuse("%s The change may already be saved; look with view_baskets before changing anything again.", problemText(err, site)), err)
+}
+
+func updateAnswer(lang, store string, asked []shop.Outcome, b shop.Bill, unread bool) (any, string, error) {
 	view, err := renderBill(lang, b)
 	if err != nil {
 		return nil, "", err
+	}
+	if unread {
+		// No lines and no amounts would read as an empty basket, which invites sending the change again.
+		view.Subtotal = Money{}
+		view.Message = "The change was sent, but the basket could not be read back. Look with view_baskets before changing it again."
 	}
 	out := updateOut{Store: store, Results: make([]lineResult, len(asked)), Basket: view}
 	said := "Basket at " + store + "."
@@ -138,7 +168,7 @@ func updateAnswer(lang, store string, asked []shop.Outcome, b shop.Bill) (any, s
 	if view.Total != nil {
 		said += " Total " + view.Total.String() + "."
 	} else {
-		said += " Wolt would not give the fees just now; the Wolt app shows them."
+		said += " " + view.Message
 	}
 	return out, said, nil
 }

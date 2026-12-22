@@ -13,7 +13,9 @@ type Bill struct {
 	Basket wolt.Basket
 	// Priced is false when Wolt would not give the bill: the fees are then shown in the app, and
 	// Checkout is empty.
-	Priced   bool
+	Priced bool
+	// Unlisted is true when the store no longer sells a line, so there is no bill to ask for.
+	Unlisted bool
 	Checkout wolt.Checkout // Wolt's rows, notes and total, as Wolt labels them
 	// Subtotal is the sum of the basket's line prices.
 	Subtotal wolt.Money
@@ -77,7 +79,8 @@ func Quote(ctx context.Context, c *wolt.Client, tok string, b wolt.Basket, addr 
 	for _, l := range b.Items {
 		it, ok := byID[l.ID]
 		if !ok {
-			return bill, nil // Wolt no longer lists a line, so it cannot price the basket
+			bill.Unlisted = true
+			return bill, nil
 		}
 		req.Items = append(req.Items, checkoutItem(l, it))
 	}

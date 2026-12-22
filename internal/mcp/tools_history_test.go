@@ -1,10 +1,15 @@
 package mcp
 
 import (
+	"bytes"
+	"context"
 	"encoding/json"
 	"errors"
+	"maps"
+	"net/http"
 	"net/http/httptest"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -17,10 +22,15 @@ func historyEnv(t *testing.T) (e basketEnv, onItsWay, delivered string) {
 	return historyWorld(t, true)
 }
 
-func historyWorld(t *testing.T, active bool) (e basketEnv, onItsWay, delivered string) {
+// wraps stand between the client and the dev Wolt, to make single answers go wrong.
+func historyWorld(t *testing.T, active bool, wraps ...func(*devwolt.Server) http.Handler) (e basketEnv, onItsWay, delivered string) {
 	t.Helper()
 	srv := devwolt.New(devwolt.Options{})
-	ts := httptest.NewServer(srv)
+	var h http.Handler = srv
+	for _, wrap := range wraps {
+		h = wrap(srv)
+	}
+	ts := httptest.NewServer(h)
 	t.Cleanup(ts.Close)
 	var opts []wolt.Option
 	for _, h := range []wolt.Host{wolt.HostRestaurant, wolt.HostConsumer, wolt.HostAuth, wolt.HostPayment} {
@@ -85,7 +95,7 @@ func TestTrackOrderWithoutAnIDFollowsOnlyOrdersOnTheirWay(t *testing.T) {
 	}
 	os := out.(trackOut).Orders
 	if len(os) != 1 || os[0].OrderID != onItsWay || os[0].Status.Text != "Being prepared" ||
-		os[0].DeliveryCode == nil || os[0].DeliveryCode.Text != "482" || os[0].Link == "" {
+		os[0].DeliveryCode == nil || os[0].DeliveryCode.Text != "482" || os[0].Link == "" || os[0].Store != "northside-market" {
 		t.Fatalf("orders = %+v", os)
 	}
 }
@@ -156,12 +166,198 @@ func TestPlacedTextKeepsAnUnreadableDateAsItIs(t *testing.T) {
 
 func TestWeighedLineInHistoryCarriesGramsNotQuantity(t *testing.T) {
 	t.Parallel()
-	v, err := historyView("en", wolt.Order{ID: "x", Items: []wolt.OrderItem{{ID: "a", Name: "Apples", Count: 1, Grams: 500}, {ID: "b", Name: "Milk", Count: 2}}})
-	if err != nil {
-		t.Fatal(err)
-	}
+	v := historyView("en", wolt.Order{ID: "x", Items: []wolt.OrderItem{{ID: "a", Name: "Apples", Count: 1, Grams: 500}, {ID: "b", Name: "Milk", Count: 2}}})
 	b, _ := json.Marshal(v.Items)
 	if !strings.Contains(string(b), `"grams":500`) || strings.Contains(string(b), `"quantity":1`) || !strings.Contains(string(b), `"quantity":2`) {
 		t.Fatalf("items = %s", b)
+	}
+}
+
+// twoOnTheirWay has two orders on their way, the newer of which answers its live state with live.
+func twoOnTheirWay(t *testing.T, live http.HandlerFunc) (e basketEnv, bad, good string) {
+	t.Helper()
+	var srv *devwolt.Server
+	var failing atomic.Value
+	failing.Store("")
+	e, good, _ = historyWorld(t, true, func(s *devwolt.Server) http.Handler {
+		srv = s
+		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			if r.URL.Path == "/v2/order_details/by_ids" && r.URL.Query().Get("purchases") == failing.Load() {
+				live(w, r)
+				return
+			}
+			s.ServeHTTP(w, r)
+		})
+	})
+	bad = srv.AddOrder(northsideID, map[string]int{milkID: 1}, devwolt.StatusAcknowledged, time.Date(2026, 12, 2, 12, 0, 0, 0, time.UTC))
+	failing.Store(bad)
+	return e, bad, good
+}
+
+func answering(status int) http.HandlerFunc {
+	return func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(status) }
+}
+
+func hanging(_ http.ResponseWriter, r *http.Request) { <-r.Context().Done() }
+
+func TestOrderHistoryAndTrackingKeepTheRestWhenOneLiveStatusFails(t *testing.T) {
+	t.Parallel()
+	for name, live := range map[string]http.HandlerFunc{
+		"fails": answering(http.StatusBadGateway), "runs out of time": hanging,
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			e, bad, good := twoOnTheirWay(t, live)
+			ctx, cancel := context.WithTimeout(t.Context(), time.Second)
+			defer cancel()
+			out, said, err := orderHistory(ctx, e.c, historyIn{})
+			if err != nil {
+				t.Fatal(err)
+			}
+			os := out.(historyOut).Orders
+			if len(os) != 3 || os[0].OrderID != bad || os[0].Problem == "" || os[0].Total == nil || len(os[0].Items) != 1 ||
+				os[2].Problem != "" || !strings.Contains(said, "problem") {
+				t.Fatalf("orders %+v said %q", os, said)
+			}
+
+			ctx, cancel = context.WithTimeout(t.Context(), time.Second)
+			defer cancel()
+			out, said, err = trackOrder(ctx, e.c, trackIn{})
+			if err != nil {
+				t.Fatal(err)
+			}
+			tr := out.(trackOut).Orders
+			if len(tr) != 2 || tr[0].OrderID != bad || tr[0].Problem == "" || tr[0].Untrusted.Name == "" ||
+				tr[1].OrderID != good || !strings.Contains(said, "problem") {
+				t.Fatalf("orders %+v said %q", tr, said)
+			}
+		})
+	}
+}
+
+func TestAnOrderWoltHasNoLiveStatusForIsNotCalledPartial(t *testing.T) {
+	t.Parallel()
+	e, bad, good := twoOnTheirWay(t, answering(http.StatusNotFound))
+	out, said, err := orderHistory(t.Context(), e.c, historyIn{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	os := out.(historyOut).Orders
+	if len(os) != 3 || os[0].OrderID != bad || os[0].Problem != "" || strings.Contains(said, "partial") {
+		t.Fatalf("orders %+v said %q", os, said)
+	}
+	out, said, err = trackOrder(t.Context(), e.c, trackIn{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	tr := out.(trackOut).Orders
+	if len(tr) != 2 || tr[0].OrderID != bad || tr[0].Problem != "" || tr[0].Untrusted.Name == "" ||
+		tr[1].OrderID != good || strings.Contains(said, "partial") {
+		t.Fatalf("orders %+v said %q", tr, said)
+	}
+}
+
+func TestLiveOrdersPastTheCapAreListedWithAProblem(t *testing.T) {
+	t.Parallel()
+	var srv *devwolt.Server
+	e, oldest, _ := historyWorld(t, true, func(s *devwolt.Server) http.Handler {
+		srv = s
+		return s
+	})
+	for i := range maxLive {
+		srv.AddOrder(northsideID, map[string]int{milkID: 1}, devwolt.StatusAcknowledged, time.Date(2026, 12, 2, i, 0, 0, 0, time.UTC))
+	}
+	out, _, err := orderHistory(t.Context(), e.c, historyIn{Limit: maxOrders})
+	if err != nil {
+		t.Fatal(err)
+	}
+	history := out.(historyOut).Orders
+	out, said, err := trackOrder(t.Context(), e.c, trackIn{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for name, os := range map[string][]orderView{"history": history[:maxLive+1], "tracking": out.(trackOut).Orders} {
+		if len(os) != maxLive+1 || os[maxLive-1].Problem != "" || os[maxLive].OrderID != oldest || os[maxLive].Problem == "" {
+			t.Errorf("%s: %+v", name, os)
+		}
+	}
+	if !strings.Contains(said, "partial") {
+		t.Errorf("said %q", said)
+	}
+}
+
+func TestOrderHistoryAndTrackingStopOnARefusedToken(t *testing.T) {
+	t.Parallel()
+	e, _, _ := twoOnTheirWay(t, answering(http.StatusUnauthorized))
+	if _, _, err := orderHistory(t.Context(), e.c, historyIn{}); !errors.Is(err, wolt.ErrUnauthorized) {
+		t.Fatalf("history err = %v", err)
+	}
+	if _, _, err := trackOrder(t.Context(), e.c, trackIn{}); !errors.Is(err, wolt.ErrUnauthorized) {
+		t.Fatalf("track err = %v", err)
+	}
+}
+
+func TestTrackOrderByIDGivesItsOwnError(t *testing.T) {
+	t.Parallel()
+	e, bad, _ := twoOnTheirWay(t, answering(http.StatusBadGateway))
+	var tr *wolt.TransientError
+	if _, _, err := trackOrder(t.Context(), e.c, trackIn{OrderID: bad}); !errors.As(err, &tr) {
+		t.Fatalf("err = %v", err)
+	}
+}
+
+func TestOrdersInAnUnknownCurrencyAreShownWithoutATotal(t *testing.T) {
+	t.Parallel()
+	var srv *devwolt.Server
+	e, onItsWay, delivered := historyWorld(t, true, func(s *devwolt.Server) http.Handler {
+		srv = s
+		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			rec := httptest.NewRecorder()
+			srv.ServeHTTP(rec, r)
+			body := rec.Body.Bytes()
+			switch r.URL.Path {
+			case "/order-xp/web/v1/pages/orders": // only the newest order's total
+				body = bytes.Replace(body, []byte(`"EUR`), []byte(`"UAH`), 1)
+			case "/v2/order_details/by_ids":
+				body = bytes.ReplaceAll(body, []byte(`"EUR"`), []byte(`"UAH"`))
+			}
+			maps.Copy(w.Header(), rec.Header())
+			w.Header().Del("Content-Length")
+			w.WriteHeader(rec.Code)
+			_, _ = w.Write(body)
+		})
+	})
+	out, said, err := orderHistory(t.Context(), e.c, historyIn{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	os := out.(historyOut).Orders
+	if len(os) != 2 || os[0].Total != nil || !strings.Contains(os[0].Problem, "currency") || os[1].OrderID != delivered ||
+		os[1].Total == nil || os[1].Problem != "" || !strings.Contains(said, "problem") {
+		t.Fatalf("orders %+v said %q", os, said)
+	}
+	out, _, err = trackOrder(t.Context(), e.c, trackIn{OrderID: onItsWay})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if o := out.(trackOut).Orders[0]; o.Total != nil || !strings.Contains(o.Problem, "currency") {
+		t.Fatalf("order = %+v", o)
+	}
+}
+
+func TestOrderHistoryNamesTheStoreTheOtherToolsTake(t *testing.T) {
+	t.Parallel()
+	e, _, _ := historyEnv(t)
+	out, _, err := orderHistory(t.Context(), e.c, historyIn{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	o := out.(historyOut).Orders[0]
+	if _, err := e.w.VenueDynamic(t.Context(), e.tok, o.Store, 0, 0); err != nil || o.StoreID == "" {
+		t.Fatalf("store %q of order %+v: %v", o.Store, o, err)
+	}
+	b, _ := json.Marshal(historyView("en", wolt.Order{ID: "x"}))
+	if strings.Contains(string(b), `"store":`) {
+		t.Fatalf("an order without a slug gave %s", b)
 	}
 }

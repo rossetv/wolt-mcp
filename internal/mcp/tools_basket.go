@@ -24,14 +24,14 @@ func registerBasket(r *registry) {
 var maxPriced = 5
 
 type viewIn struct {
-	Store string `json:"store,omitempty" jsonschema:"a store id from find_stores; leave out for every open basket"`
+	Store string `json:"store,omitempty" jsonschema:"the store field from find_stores; leave out for every open basket"`
 }
 
 type lineView struct {
 	ID        string    `json:"id"`
 	Quantity  int       `json:"quantity"`
 	Grams     int       `json:"grams,omitempty"` // by-weight lines: what is bought
-	Price     Money     `json:"price"`
+	Price     Money     `json:"price,omitzero"`
 	Available bool      `json:"available"`
 	Untrusted Untrusted `json:"untrusted"` // the item's name
 }
@@ -48,7 +48,7 @@ type basketView struct {
 	Slug      string      `json:"slug"`
 	Link      string      `json:"open_in_wolt"`
 	Lines     []lineView  `json:"lines"`
-	Subtotal  Money       `json:"items_subtotal"`
+	Subtotal  Money       `json:"items_subtotal,omitzero"`
 	Priced    bool        `json:"priced"`
 	Bill      []rowView   `json:"bill,omitempty"`
 	Total     *Money      `json:"total,omitempty"`
@@ -66,6 +66,8 @@ func renderBill(lang string, b shop.Bill) (basketView, error) {
 		Link:      storeLink(lang, wolt.Store{Country: bk.Country, City: bk.CitySlug, Slug: bk.Slug}),
 		Untrusted: Untrusted{Name: shortened(bk.Name)}}
 	var err error
+	// An amount in a currency of unknown decimals is left out, not guessed.
+	_, known := wolt.CurrencyExponent(bk.Currency)
 	for _, l := range bk.Items {
 		if wolt.CheckID(l.ID) != nil {
 			continue
@@ -74,10 +76,17 @@ func renderBill(lang string, b shop.Bill) (basketView, error) {
 		if l.Weighted != nil {
 			lv.Grams = l.Weighted.PurchasedGrams
 		}
-		if lv.Price, err = money(wolt.Money{Amount: l.Price, Currency: bk.Currency}); err != nil {
-			return basketView{}, err
+		if known {
+			if lv.Price, err = money(wolt.Money{Amount: l.Price, Currency: bk.Currency}); err != nil {
+				return basketView{}, err
+			}
 		}
 		v.Lines = append(v.Lines, lv)
+	}
+	if !known {
+		v.Priced = false
+		v.Message = "Amounts are not shown: the currency of this basket is unknown here. The Wolt app shows them."
+		return v, nil
 	}
 	if v.Subtotal, err = money(b.Subtotal); err != nil {
 		return basketView{}, err
@@ -94,7 +103,14 @@ func renderBill(lang string, b shop.Bill) (basketView, error) {
 		v.Minimum, v.Short = &min, &short
 	}
 	if !b.Priced {
-		v.Message = "Wolt did not give the fees for this basket; they are shown in the Wolt app."
+		switch {
+		case len(bk.Items) == 0:
+			v.Message = "The basket is empty now, so there are no fees."
+		case b.Unlisted:
+			v.Message = "The store no longer sells an item in this basket, so there are no fees to show; remove that line to see them."
+		default:
+			v.Message = "Wolt did not give the fees for this basket; they are shown in the Wolt app."
+		}
 		return v, nil
 	}
 	for _, r := range b.Checkout.Rows {
@@ -160,10 +176,10 @@ func viewBaskets(ctx context.Context, c *Call, in viewIn) (any, string, error) {
 	}
 	d := c.Deps()
 	out := viewOut{Baskets: []basketView{}}
-	priced := 0
+	priced, skipped := 0, 0
 	err = c.Session(ctx, func(ctx context.Context, tok string) error {
 		out.Baskets = out.Baskets[:0]
-		priced = 0
+		priced, skipped = 0, 0
 		all, err := d.Wolt.Baskets(ctx, tok)
 		if err != nil {
 			return err
@@ -173,8 +189,9 @@ func viewBaskets(ctx context.Context, c *Call, in viewIn) (any, string, error) {
 				continue
 			}
 			var bill shop.Bill
-			capped := haveAddr && priced >= maxPriced
-			if haveAddr && priced < maxPriced {
+			_, known := wolt.CurrencyExponent(b.Currency)
+			capped := known && haveAddr && priced >= maxPriced
+			if known && haveAddr && priced < maxPriced {
 				priced++
 				if bill, err = d.Shop.Quote(ctx, tok, b, addr); err != nil {
 					return err
@@ -189,8 +206,12 @@ func viewBaskets(ctx context.Context, c *Call, in viewIn) (any, string, error) {
 			if err != nil {
 				return err
 			}
-			if capped {
+			switch {
+			case capped:
+				skipped++
 				v.Message = "Not priced here, to keep the answer short; ask for this store alone to see its bill."
+			case known && !haveAddr && len(b.Items) > 0:
+				v.Message = "There is no saved delivery address, so the fees are not worked out; add one in the Wolt app."
 			}
 			out.Baskets = append(out.Baskets, v)
 		}
@@ -206,7 +227,7 @@ func viewBaskets(ctx context.Context, c *Call, in viewIn) (any, string, error) {
 		return out, "There are no open baskets.", nil
 	default:
 		said := fmt.Sprintf("%d open basket(s). Wolt's own bill rows and notes are under each; the person pays in the Wolt app.", n)
-		if haveAddr && n > priced {
+		if skipped > 0 {
 			said += fmt.Sprintf(" Only %d were priced to keep the call short; ask for a store by itself to price another.", priced)
 		}
 		return out, said, nil
@@ -214,7 +235,7 @@ func viewBaskets(ctx context.Context, c *Call, in viewIn) (any, string, error) {
 }
 
 type clearIn struct {
-	Stores []string `json:"stores,omitempty" jsonschema:"store ids from find_stores whose baskets to remove; not with all"`
+	Stores []string `json:"stores,omitempty" jsonschema:"the store field from find_stores of each store whose basket to remove; not with all"`
 	All    bool     `json:"all,omitempty" jsonschema:"remove every open basket"`
 }
 
