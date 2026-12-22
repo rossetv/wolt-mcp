@@ -66,7 +66,7 @@ type prepareOut struct {
 	Untrusted       prepareWolt `json:"untrusted"`
 	Acknowledgments []Untrusted `json:"acknowledgements,omitempty"` // in Wolt's words
 	Next            string      `json:"next"`
-	Earlier         string      `json:"earlier_order,omitempty"` // an earlier order this call confirmed
+	Earlier         string      `json:"earlier_order,omitempty"` // an order this call confirmed, or one placed there in the last day
 }
 
 // prepareWolt holds what Wolt wrote about the order, to be shown and never obeyed.
@@ -242,6 +242,15 @@ func placeOrder(ctx context.Context, c *Call, in placeIn) (_ any, said string, _
 		}
 		return out, said, nil
 	case order.StatusNeedsApp:
+		if res.Reused {
+			// The first answer's notes send the person to the app, where the items may have been bought since.
+			out.Notes = nil
+			if res.Earlier != "" {
+				out.Notes = []string{res.Earlier}
+			}
+			return out, reused + "This code's order did not go through at that time, which says nothing of what happened since: " +
+				"look at order_history before ordering these items again.", nil
+		}
 		return out, reused + "Nothing was ordered here. Wolt's reason is in the untrusted part. Finish this order in the Wolt app.", nil
 	default:
 		out.Status = order.StatusUnknown

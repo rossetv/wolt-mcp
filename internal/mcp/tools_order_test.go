@@ -315,6 +315,22 @@ func TestPlaceOrderSaysWhenTheCodeWasUsedAndWhenTheBasketStays(t *testing.T) {
 	}
 }
 
+// Another code may have bought the items since, and the stored reason need not be Wolt's.
+func TestAUsedCodeThatFailedPointsToTheHistoryAndNotTheApp(t *testing.T) {
+	t.Parallel()
+	d := newDeps(t, &accountsFake{})
+	d.Orders = &ordersFake{res: order.Result{Status: order.StatusNeedsApp, Reused: true, Reason: "no session, nothing sent",
+		Notes: []string{"This code was used already, and nothing was ordered with it. Prepare the order again, or finish it in the Wolt app."}}}
+	out, said, err := placeOrder(t.Context(), &Call{ID: "a", d: d}, placeIn{Code: "C", StoreID: "s", Total: Money{Amount: "12.50", Currency: "EUR"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	told := said + " " + strings.Join(out.(placeOut).Notes, " ")
+	if !strings.Contains(told, "order_history before ordering") || strings.Contains(told, "Wolt app") || strings.Contains(told, "Wolt's reason") {
+		t.Errorf("told %q", told)
+	}
+}
+
 func TestResolveOrderNotOrderedNeedsEvidenceAndTheAppLookIsPassedOn(t *testing.T) {
 	t.Parallel()
 	const store = "8103c4446a50ecfeeda48265"
