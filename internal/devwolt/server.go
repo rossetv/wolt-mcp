@@ -34,6 +34,8 @@ const (
 type Options struct {
 	RefreshTokens []string
 	SignInTokens  []string
+	// UserID is Wolt's id of the login that every token is for; a made-up one when empty.
+	UserID string
 }
 
 // maxCalls is how many of the latest requests a Server remembers.
@@ -65,12 +67,16 @@ type Server struct {
 	orders    []*order
 	orderSeq  int
 	desk      desk
+	userID    string
 }
 
 // New returns a Server with no baskets.
 func New(o Options) *Server {
 	s := &Server{refresh: map[string]string{}, signIn: map[string]bool{}, access: map[string]bool{}, chains: map[string][]string{}, latest: map[string]string{},
-		failures: map[string][]int{}, baskets: map[string]*basket{}}
+		failures: map[string][]int{}, baskets: map[string]*basket{}, userID: o.UserID}
+	if s.userID == "" {
+		s.userID = userID
+	}
 	if len(o.RefreshTokens) == 0 {
 		o.RefreshTokens = []string{DevRefreshToken}
 	}
@@ -219,7 +225,7 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 	switch name {
 	case "delivery":
-		writeJSON(w, 200, deliveryInfo())
+		writeJSON(w, 200, s.deliveryInfo())
 	case "search":
 		s.search(w, r)
 	case "dynamic":
@@ -305,11 +311,11 @@ func (s *Server) token(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, 200, map[string]any{"access_token": acc, "refresh_token": ref, "expires_in": 1800, "token_type": "Bearer"})
 }
 
-func deliveryInfo() map[string]any {
+func (s *Server) deliveryInfo() map[string]any {
 	point := map[string]any{"type": "Point", "coordinates": []float64{24.9384, 60.1699}}
 	return map[string]any{"results": []any{map[string]any{
 		"id": addressID, "alias": "Home", "label_type": "home", "is_verified": false,
-		"phone_number": "+358400000000", "version": "v2",
+		"phone_number": "+358400000000", "user_id": s.userID, "version": "v2",
 		"location": map[string]any{
 			"address": "Esimerkkikatu 12 A 7, 00100 Helsinki", "city": "Helsinki", "country": "FIN", "postcode": "00100",
 			"location_type": "apartment", "google_place_coordinates": point, "user_coordinates": point,

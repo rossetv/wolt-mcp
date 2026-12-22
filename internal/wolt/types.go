@@ -15,6 +15,8 @@ type Address struct {
 	Label string  `json:"label"` // its kind, such as home or work
 	Lat   float64 `json:"lat"`
 	Lon   float64 `json:"lon"`
+	// UserID is Wolt's id of the login that saved it; empty when Wolt does not say. It is never shown.
+	UserID string `json:"-"`
 }
 
 // Store is a venue that can deliver.

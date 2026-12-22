@@ -34,7 +34,7 @@ func TestDeliveryInfoGivesNameAndSpotOnly(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	want := Address{ID: "927c76a4ada7c8ed0fa75d89", Name: "Home", Label: "home", Lat: 60.1699, Lon: 24.9384}
+	want := Address{ID: "927c76a4ada7c8ed0fa75d89", Name: "Home", Label: "home", Lat: 60.1699, Lon: 24.9384, UserID: "2c1432543ea69e3d9e17e790"}
 	if len(got) != 1 || got[0] != want {
 		t.Fatalf("got %+v", got)
 	}

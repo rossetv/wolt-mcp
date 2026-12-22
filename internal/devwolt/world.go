@@ -7,6 +7,7 @@ import (
 
 // The made-up Helsinki world the server answers from. Nothing here exists.
 const (
+	userID    = "2c1432543ea69e3d9e17e790"
 	addressID = "927c76a4ada7c8ed0fa75d89"
 	cardID    = "b540271217ffaf7e498eea3899c144bc"
 
