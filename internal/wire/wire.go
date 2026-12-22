@@ -6,8 +6,11 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"log/slog"
 	"net/http"
+	"os"
+	"path/filepath"
 	"time"
 
 	"github.com/rossetv/wolt-mcp/internal/access"
@@ -42,7 +45,8 @@ type App struct {
 	Site     *site.Site // web mode only
 }
 
-// New opens the key file and builds everything. It fails when the key file is missing or wrong.
+// New opens the key file and builds everything. It fails when the key file is missing or wrong, or
+// when the data folder cannot be written.
 func New(cfg config.Config, o Options) (*App, error) {
 	log := o.Log
 	if log == nil {
@@ -51,6 +55,9 @@ func New(cfg config.Config, o Options) (*App, error) {
 	v, err := vault.OpenKeyFile(cfg.KeyFile)
 	if err != nil {
 		return nil, err
+	}
+	if err := writable(cfg.DataDir); err != nil {
+		return nil, fmt.Errorf("the data folder that WOLT_MCP_DATA_DIR names cannot be written: %w", err)
 	}
 	opts := []wolt.Option{wolt.WithLanguage(cfg.Language)}
 	if cfg.Ordering {
@@ -105,6 +112,19 @@ func New(cfg config.Config, o Options) (*App, error) {
 		a.Site = s
 	}
 	return a, nil
+}
+
+// writable writes a file where the account records go, the way they are written, and removes it.
+func writable(dataDir string) error {
+	probe := filepath.Join(dataDir, "accounts", "_writable")
+	if err := vault.WriteFileAtomic(probe, nil); err != nil {
+		return err
+	}
+	// Another process starting on the same folder may have removed it first.
+	if err := os.Remove(probe); err != nil && !errors.Is(err, os.ErrNotExist) {
+		return err
+	}
+	return nil
 }
 
 // Web is the whole web server: the site at / and the tools at /mcp.

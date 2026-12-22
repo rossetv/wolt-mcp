@@ -155,6 +155,23 @@ func TestAMissingKeyFileStopsTheStart(t *testing.T) {
 	}
 }
 
+func TestADataFolderThatCannotBeWrittenStopsTheStart(t *testing.T) {
+	if os.Geteuid() == 0 {
+		t.Skip("root may write anywhere")
+	}
+	key, data := filepath.Join(t.TempDir(), "key"), t.TempDir()
+	if err := vault.GenerateKeyFile(key); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chmod(data, 0o500); err != nil {
+		t.Fatal(err)
+	}
+	cfg := config.Config{Mode: config.Local, Language: "en", MaxAccounts: 5, DataDir: data, KeyFile: key}
+	if _, err := New(cfg, Options{}); err == nil || !strings.Contains(err.Error(), "WOLT_MCP_DATA_DIR") {
+		t.Fatalf("got %v, want an error that names the setting", err)
+	}
+}
+
 func TestRecordsThatWillNotOpenAreLoggedByCountAndShortIdAtStart(t *testing.T) {
 	dir := t.TempDir()
 	key := filepath.Join(dir, "key")
