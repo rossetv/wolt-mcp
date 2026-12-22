@@ -327,3 +327,21 @@ func TestAFailedToolCallLogsItsCauseAndNothingThePersonOrWoltSaid(t *testing.T) 
 		}
 	}
 }
+
+func TestARefusedRequestLeavesOneWarnLineWithItsCause(t *testing.T) {
+	t.Parallel()
+	for body, want := range map[string]string{
+		callWhoami + strings.Repeat(" ", maxBody):                  "request body too large",
+		"[" + callWhoami + "]":                                     "batch",
+		`{"jsonrpc":"2.0","id":1,"method":"subscriptions/listen"}`: "subscriptions/listen",
+	} {
+		d := newDeps(t, &accountsFake{})
+		var logged bytes.Buffer
+		d.Log = slog.New(slog.NewTextHandler(&logged, nil))
+		call(t, handler(d, []func(*registry){stubTools}), proof(t, "ann@example.test", access.MCP), body)
+		got := logged.String()
+		if strings.Count(got, "\n") != 1 || !strings.Contains(got, "level=WARN") || !strings.Contains(got, want) {
+			t.Errorf("logged %q, want one warning naming %q", got, want)
+		}
+	}
+}

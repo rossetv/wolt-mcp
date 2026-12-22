@@ -119,18 +119,22 @@ func handler(d *Deps, gs []func(*registry)) http.Handler {
 				w.WriteHeader(http.StatusInternalServerError)
 			}
 		}()
+		refused := func(status int, reason string) {
+			d.Log.Warn("mcp refused", "method", clip(r.Method), "status", status, "reason", reason)
+		}
 		email, err := d.Check.Email(r.Header, access.MCP)
 		if err != nil {
-			d.Log.Warn("mcp refused", "method", clip(r.Method), "status", http.StatusForbidden, "reason", err.Error())
+			refused(http.StatusForbidden, err.Error())
 			w.WriteHeader(http.StatusForbidden)
 			return
 		}
 		if !allowedHost(r, siteName) {
-			d.Log.Warn("mcp refused", "method", clip(r.Method), "status", http.StatusForbidden, "reason", "unknown host over loopback")
+			refused(http.StatusForbidden, "unknown host over loopback")
 			w.WriteHeader(http.StatusForbidden)
 			return
 		}
-		if !screen(w, r) {
+		if status, reason := screen(w, r); reason != "" {
+			refused(status, reason)
 			return
 		}
 		ctx := context.WithValue(r.Context(), callerKey{}, d.IDs.AccountID(email))
@@ -163,31 +167,32 @@ func loopback(name string) bool {
 	return strings.EqualFold(name, "localhost") || err == nil && ip.IsLoopback()
 }
 
-// screen reads the body within the size cap and answers, itself, a request the SDK must not get.
-func screen(w http.ResponseWriter, r *http.Request) bool {
+// screen reads the body within the size cap and answers, itself, a request the SDK must not get. For such a
+// request it gives the status it answered with and a fixed reason to log.
+func screen(w http.ResponseWriter, r *http.Request) (status int, reason string) {
 	body, err := io.ReadAll(http.MaxBytesReader(w, r.Body, maxBody))
 	if err != nil {
 		var tooBig *http.MaxBytesError
 		if errors.As(err, &tooBig) {
 			http.Error(w, fmt.Sprintf("request body exceeds %d bytes", tooBig.Limit), http.StatusRequestEntityTooLarge)
-		} else {
-			http.Error(w, "failed to read body", http.StatusBadRequest)
+			return http.StatusRequestEntityTooLarge, "request body too large"
 		}
-		return false
+		http.Error(w, "failed to read body", http.StatusBadRequest)
+		return http.StatusBadRequest, "unreadable request body"
 	}
 	r.Body = io.NopCloser(bytes.NewReader(body))
 	if trimmed := bytes.TrimLeft(body, " \t\r\n"); len(trimmed) > 0 && trimmed[0] == '[' {
 		rpcError(w, http.StatusBadRequest, nil, jsonrpc.CodeInvalidRequest, "Batches are not accepted: send one request at a time.")
-		return false
+		return http.StatusBadRequest, "batch"
 	}
 	// The SDK's own decoder, so both read the same method.
 	msg, err := jsonrpc.DecodeMessage(body)
 	if req, ok := msg.(*jsonrpc.Request); err == nil && ok && req.Method == "subscriptions/listen" {
 		// It would hold a stream open for notices this server never sends.
 		rpcError(w, http.StatusNotFound, req.ID.Raw(), jsonrpc.CodeMethodNotFound, "subscriptions/listen is not supported.")
-		return false
+		return http.StatusNotFound, "subscriptions/listen"
 	}
-	return true
+	return 0, ""
 }
 
 func rpcError(w http.ResponseWriter, status int, id any, code int, message string) {
