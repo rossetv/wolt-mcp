@@ -414,3 +414,116 @@ func TestACallStillWaitingForItsPlaceGivesUpWhenItsRequestIsGone(t *testing.T) {
 		t.Errorf("the call ran after its request had gone")
 	}
 }
+
+// stdioClient is the other end of a server run over a pair of pipes, with one tool that waits to be released.
+type stdioClient struct {
+	t                *testing.T
+	in               io.Writer
+	out              *json.Decoder
+	stop             context.CancelFunc
+	started, release chan struct{}
+	ended            chan error
+}
+
+func startStdio(t *testing.T) *stdioClient {
+	t.Helper()
+	ctx, stop := context.WithCancel(context.WithValue(t.Context(), callerKey{}, accounts.LocalID))
+	c := &stdioClient{t: t, stop: stop, started: make(chan struct{}), release: make(chan struct{}), ended: make(chan error, 1)}
+	s := newServer(newDeps(t, &accountsFake{}), sdk.NewSchemaCache(), []func(*registry){func(r *registry) {
+		readTool(r, "slow", "test", func(context.Context, *Call, struct{}) (any, string, error) {
+			c.started <- struct{}{}
+			<-c.release
+			return nil, "finished", nil
+		})
+	}})
+	serverIn, in := io.Pipe()
+	out, serverOut := io.Pipe()
+	// Nothing read or written here can hang the run: a silent server fails the test instead.
+	watchdog := time.AfterFunc(10*time.Second, func() { out.CloseWithError(errors.New("no answer in time")) })
+	t.Cleanup(func() { watchdog.Stop(); stop(); in.Close(); out.Close() })
+	c.in, c.out = in, json.NewDecoder(out)
+	go func() { c.ended <- serve(ctx, s, &sdk.IOTransport{Reader: serverIn, Writer: serverOut}) }()
+
+	c.send(`{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-06-18","capabilities":{},"clientInfo":{"name":"t","version":"1"}}}`)
+	c.answered(1)
+	c.send(`{"jsonrpc":"2.0","method":"notifications/initialized"}`)
+	return c
+}
+
+func (c *stdioClient) send(msg string) {
+	c.t.Helper()
+	if _, err := io.WriteString(c.in, msg+"\n"); err != nil {
+		c.t.Fatal(err)
+	}
+}
+
+// answered reads the next answer, which must be the one to the call with this id.
+func (c *stdioClient) answered(id int) string {
+	c.t.Helper()
+	var raw json.RawMessage
+	if err := c.out.Decode(&raw); err != nil {
+		c.t.Fatalf("answer to call %d: %v", id, err)
+	}
+	var got struct{ ID int }
+	if err := json.Unmarshal(raw, &got); err != nil || got.ID != id {
+		c.t.Fatalf("got %s, want the answer to call %d", raw, id)
+	}
+	return string(raw)
+}
+
+func (c *stdioClient) returned() {
+	c.t.Helper()
+	select {
+	case err := <-c.ended:
+		if !errors.Is(err, context.Canceled) {
+			c.t.Errorf("the run ended with %v, want the stop", err)
+		}
+	case <-time.After(10 * time.Second):
+		c.t.Fatal("the run did not end")
+	}
+}
+
+const callSlow = `{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"slow","arguments":{}}}`
+
+func TestAStopLetsACallUnderWayBeAnsweredAndRefusesLaterOnes(t *testing.T) {
+	t.Parallel()
+	c := startStdio(t)
+	c.send(callSlow)
+	<-c.started
+	c.stop()
+	c.send(`{"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"slow","arguments":{}}}`)
+	if got := c.answered(3); !strings.Contains(got, "was not started") {
+		t.Errorf("a call sent after the stop got %s", got)
+	}
+	close(c.release)
+	if got := c.answered(2); !strings.Contains(got, "finished") {
+		t.Errorf("the call under way got %s", got)
+	}
+	c.returned()
+}
+
+func TestAStopWithNothingUnderWayEndsTheRun(t *testing.T) {
+	t.Parallel()
+	c := startStdio(t)
+	c.stop()
+	c.returned()
+}
+
+func TestACancelledCallOfTheNewProtocolGetsNoAnswerAndDoesNotHoldTheStop(t *testing.T) {
+	t.Parallel()
+	c := startStdio(t)
+	c.send(`{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"slow","arguments":{},"_meta":{` +
+		`"io.modelcontextprotocol/protocolVersion":"2026-07-28","io.modelcontextprotocol/clientCapabilities":{}}}}`)
+	<-c.started
+	c.send(`{"jsonrpc":"2.0","method":"notifications/cancelled","params":{"requestId":2}}`)
+	// The answer to a later call shows that the cancellation before it has been read.
+	c.send(`{"jsonrpc":"2.0","id":3,"method":"ping"}`)
+	c.answered(3)
+	c.stop()
+	close(c.release)
+	c.returned()
+	var more json.RawMessage
+	if err := c.out.Decode(&more); err == nil {
+		t.Errorf("the cancelled call was answered: %s", more)
+	}
+}

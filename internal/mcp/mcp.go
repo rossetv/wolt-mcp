@@ -214,10 +214,10 @@ func methodName(method string) string {
 	return "other"
 }
 
-// RunStdio serves the one local account over standard input and output until it ends.
+// RunStdio serves the one local account over standard input and output until it ends, or until ctx does.
 func RunStdio(ctx context.Context, d *Deps) error {
 	s := newServer(d, sdk.NewSchemaCache(), groups(d.Ordering, registerOrder))
-	return s.Run(context.WithValue(ctx, callerKey{}, accounts.LocalID), &sdk.StdioTransport{})
+	return serve(context.WithValue(ctx, callerKey{}, accounts.LocalID), s, &sdk.StdioTransport{})
 }
 
 // Call is what a tool gets: who is asking, and the way to reach Wolt for them.
