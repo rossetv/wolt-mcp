@@ -289,8 +289,9 @@ func (c *Client) requiredConsents(ctx context.Context, tok string, r PurchaseReq
 	if err := c.Do(ctx, Request{Method: http.MethodPost, Host: HostRestaurant, Path: "/v1/post-checkout-config", Body: body, Token: tok}, &out); err != nil {
 		return nil, err
 	}
-	words := make([]string, 0, len(out.Required))
-	for _, raw := range out.Required {
+	// The first few say enough about why nothing was ordered.
+	words := make([]string, 0, maxConsents)
+	for _, raw := range out.Required[:min(len(out.Required), maxConsents)] {
 		w := wordsOf(raw)
 		if w == "" {
 			w = "a consent Wolt did not describe"

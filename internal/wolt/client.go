@@ -19,6 +19,7 @@ const (
 	timeout     = 30 * time.Second
 	answerLimit = 8 << 20
 	maxWords    = 300
+	maxConsents = 5
 )
 
 var errBadBase = errors.New("not a usable base address")
@@ -191,14 +192,20 @@ func readRefusal(raw []byte) refusedAnswer {
 }
 
 func cleanWords(s string) string {
-	s = strings.TrimSpace(strings.Map(func(r rune) rune {
+	s = strings.TrimFunc(s, func(r rune) bool { return unicode.IsSpace(r) || unicode.IsControl(r) })
+	// Cut before cleaning, so that a long text is never copied whole.
+	more, n := "", 0
+	for i := range s {
+		if n == maxWords {
+			s, more = s[:i], "…"
+			break
+		}
+		n++
+	}
+	return strings.Map(func(r rune) rune {
 		if unicode.IsControl(r) {
 			return ' '
 		}
 		return r
-	}, s))
-	if r := []rune(s); len(r) > maxWords {
-		return string(r[:maxWords]) + "…"
-	}
-	return s
+	}, s) + more
 }
