@@ -13,6 +13,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -573,5 +574,40 @@ func TestAWebServerWithNoKeyFileSaysWhichAndWhatToDo(t *testing.T) {
 		if !strings.Contains(err.Error(), want) {
 			t.Errorf("%q does not say %q", err, want)
 		}
+	}
+}
+
+func TestLinkChecksTheDataFolderBeforeItAsksForTheSignInValue(t *testing.T) {
+	dir := localEnv(t)
+	if err := os.Chmod(dir, 0o500); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.Chmod(dir, 0o700) })
+	var out bytes.Buffer
+	err := run(t.Context(), []string{"link"}, strings.NewReader("pasted"), &out, quiet)
+	if err == nil || !strings.Contains(err.Error(), "WOLT_MCP_DATA_DIR") || out.Len() != 0 {
+		t.Fatalf("got %v after asking %q", err, out.String())
+	}
+}
+
+func TestAStopWhileLinkAsksWoltIsAnsweredAndDoesNotCutTheExchange(t *testing.T) {
+	_, pretend := localWolt(t)
+	pretend.Delay(200 * time.Millisecond)
+	ctx, stop := context.WithCancel(t.Context())
+	defer stop()
+	in := strings.NewReader("https://wolt.com/en/me/magic_login?token=" + devwolt.DevSignInToken + "\n")
+	var mu sync.Mutex
+	var said strings.Builder
+	out := onWrite(func(p []byte) { mu.Lock(); defer mu.Unlock(); said.Write(p) })
+	go func() { renewal(t, pretend, 0); stop() }()
+	if err := run(ctx, []string{"link"}, in, out, quiet); err != nil {
+		t.Fatal(err)
+	}
+	mu.Lock()
+	defer mu.Unlock()
+	waiting := strings.Index(said.String(), "Waiting for Wolt")
+	stopping := strings.Index(said.String(), "stop when Wolt has answered")
+	if waiting < 0 || stopping < waiting || !strings.HasSuffix(said.String(), "linked\n") {
+		t.Fatalf("said %q", said.String())
 	}
 }

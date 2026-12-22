@@ -293,6 +293,12 @@ func link(ctx context.Context, in io.Reader, out io.Writer, log *slog.Logger) er
 			return err
 		}
 	}
+	// The sign-in value works once only: find a bad key or data folder before asking for it, not after.
+	early := cfg
+	early.Ordering = false // nothing about orders is touched before the paste
+	if _, err := wire.New(early, wire.Options{Log: log}); err != nil {
+		return err
+	}
 	if _, err := fmt.Fprintln(out, "Paste the sign-in link, or the value of the __wrtoken cookie, then press Enter and Ctrl-D."); err != nil {
 		return err
 	}
@@ -319,14 +325,27 @@ func link(ctx context.Context, in io.Reader, out io.Writer, log *slog.Logger) er
 		if strings.HasPrefix(pasted, "https://") {
 			do = app.Sessions.LinkWithSignInLink
 		}
+		if _, err := fmt.Fprintln(out, "Waiting for Wolt..."); err != nil {
+			return err
+		}
+		// The exchange goes on through a stop, so say why the command has not ended yet.
+		told := make(chan struct{})
+		unhook := context.AfterFunc(ctx, func() {
+			defer close(told)
+			_, _ = fmt.Fprintln(out, "The command will stop when Wolt has answered: the sign-in value works once only.")
+		})
+		err := do(ctx, accounts.LocalID, pasted)
+		if !unhook() {
+			<-told
+		}
 		msg := "linked"
-		switch err := do(ctx, accounts.LocalID, pasted); {
+		switch {
 		case errors.Is(err, accounts.ErrLinkUnchecked):
 			msg = "linked, but Wolt could not be reached to check it"
 		case err != nil:
 			return err
 		}
-		_, err := fmt.Fprintln(out, msg)
+		_, err = fmt.Fprintln(out, msg)
 		return err
 	})
 }
