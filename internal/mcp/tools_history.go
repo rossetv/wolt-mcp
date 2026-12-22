@@ -97,7 +97,10 @@ func stopsOrders(err error) bool {
 	return errors.Is(err, wolt.ErrUnauthorized) || errors.Is(err, wolt.ErrSignedOut)
 }
 
-const noLiveStatus = "The live status could not be read; try track_order again later."
+const (
+	noLiveStatus = "The live status could not be read; try track_order again later."
+	pastLive     = "The live status was not read: too many orders are on their way for one answer. Give track_order this order id."
+)
 
 // countNote tells how many of the orders are not whole.
 func countNote(orders []orderView) string {
@@ -172,7 +175,11 @@ func orderHistory(ctx context.Context, c *Call, in historyIn) (any, string, erro
 		live := 0
 		for _, o := range all {
 			v := historyView(d.Language, o)
-			if o.Active && live < maxLive {
+			switch {
+			case !o.Active:
+			case live == maxLive:
+				v.note(pastLive)
+			default:
 				live++
 				t, err := d.Wolt.TrackOrder(ctx, tok, o.ID, all)
 				switch {
@@ -235,27 +242,32 @@ func trackOrder(ctx context.Context, c *Call, in trackIn) (any, string, error) {
 		if err != nil {
 			return err
 		}
+		live := 0
 		for _, o := range all {
-			if !o.Active || len(out.Orders) == maxLive {
+			if !o.Active {
 				continue
 			}
-			t, err := d.Wolt.TrackOrder(ctx, tok, o.ID, all)
-			switch {
-			case stopsOrders(err):
-				return err
-			case err != nil:
-				// What the list says of the order, so that it is not lost.
-				v := historyView(d.Language, o)
-				v.Items = nil
-				if !isNotFound(err) { // an old order Wolt no longer follows lacks nothing
+			// What the list says of the order, so that it is not lost without its live status.
+			v := historyView(d.Language, o)
+			v.Items = nil
+			if live == maxLive {
+				v.note(pastLive)
+			} else {
+				live++
+				t, err := d.Wolt.TrackOrder(ctx, tok, o.ID, all)
+				switch {
+				case stopsOrders(err):
+					return err
+				case isNotFound(err):
+				case err != nil:
 					v.note(noLiveStatus)
+				default:
+					store := v.Store // only the list names it
+					v = trackView(d.Language, t)
+					v.Store = store
 				}
-				out.Orders = append(out.Orders, v)
-			default:
-				v := trackView(d.Language, t)
-				v.Store = historyView(d.Language, o).Store // only the list names it
-				out.Orders = append(out.Orders, v)
 			}
+			out.Orders = append(out.Orders, v)
 		}
 		return nil
 	})

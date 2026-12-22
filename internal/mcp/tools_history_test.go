@@ -257,6 +257,35 @@ func TestAnOrderWoltHasNoLiveStatusForIsNotCalledPartial(t *testing.T) {
 	}
 }
 
+func TestLiveOrdersPastTheCapAreListedWithAProblem(t *testing.T) {
+	t.Parallel()
+	var srv *devwolt.Server
+	e, oldest, _ := historyWorld(t, true, func(s *devwolt.Server) http.Handler {
+		srv = s
+		return s
+	})
+	for i := range maxLive {
+		srv.AddOrder(northsideID, map[string]int{milkID: 1}, devwolt.StatusAcknowledged, time.Date(2026, 12, 2, i, 0, 0, 0, time.UTC))
+	}
+	out, _, err := orderHistory(t.Context(), e.c, historyIn{Limit: maxOrders})
+	if err != nil {
+		t.Fatal(err)
+	}
+	history := out.(historyOut).Orders
+	out, said, err := trackOrder(t.Context(), e.c, trackIn{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for name, os := range map[string][]orderView{"history": history[:maxLive+1], "tracking": out.(trackOut).Orders} {
+		if len(os) != maxLive+1 || os[maxLive-1].Problem != "" || os[maxLive].OrderID != oldest || os[maxLive].Problem == "" {
+			t.Errorf("%s: %+v", name, os)
+		}
+	}
+	if !strings.Contains(said, "partial") {
+		t.Errorf("said %q", said)
+	}
+}
+
 func TestOrderHistoryAndTrackingStopOnARefusedToken(t *testing.T) {
 	t.Parallel()
 	e, _, _ := twoOnTheirWay(t, answering(http.StatusUnauthorized))
