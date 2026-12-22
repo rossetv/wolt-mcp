@@ -12,6 +12,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"runtime"
+	"slices"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -92,6 +93,8 @@ type world struct {
 	// storeless holds the orders the history lists without their store, nowhere those whose details
 	// lack it too.
 	storeless, nowhere map[string]bool
+	// listedAs is the date the history writes for an order, in place of its own.
+	listedAs map[string]string
 }
 
 func (w *world) Purchase(ctx context.Context, tok string, r wolt.PurchaseRequest) wolt.Outcome {
@@ -128,6 +131,9 @@ func (w *world) HistoryPage(ctx context.Context, tok string, limit int) ([]wolt.
 	for i := range hist {
 		if w.storeless[hist[i].ID] {
 			hist[i].StoreID = ""
+		}
+		if at, ok := w.listedAs[hist[i].ID]; ok {
+			hist[i].Placed = at
 		}
 	}
 	return hist, more, err
@@ -1814,12 +1820,102 @@ func TestAnOldHistoryOrderWithoutItsStoreDoesNotHideAnUndatedOneAtThisStore(t *t
 	if _, err := w.place(w.milkOrder(t)); err != nil {
 		t.Fatal(err)
 	}
-	undated := w.fake.AddOrder(northside, map[string]int{milk: 8}, devwolt.StatusReceived, noon.Add(-2*time.Hour))
+	// Listed below the old one, though the list dates it later: the list is not newest first.
+	undated := w.fake.AddOrder(northside, map[string]int{milk: 8}, devwolt.StatusReceived, noon.Add(-30*time.Minute))
 	old := w.fake.AddOrder(cornerID, map[string]int{beer: 1}, devwolt.StatusReceived, noon.Add(-time.Hour))
 	w.undated, w.storeless = map[string]bool{undated: true}, map[string]bool{old: true}
 	w.now = noon.Add(notOrderedAfter)
 	_, err := w.resolve(false)
 	refusedAs(t, err, VerbResolve, undated, "without a date")
+}
+
+// The list is newest first, so an order without details or a date is as old as any dated one above it.
+func TestAHistoryOrderThatCannotBeDatedIsOldOnlyBelowOneKnownToBeOld(t *testing.T) {
+	t.Parallel()
+	type listed struct {
+		store string
+		ago   time.Duration // before the unclear order was started
+		// how its details are: dated as listed when empty, else "gone", "undated" or "fails"
+		details string
+		status  string
+		listed  time.Duration // what the list says in place of ago, when set
+	}
+	const old = clockSkew + time.Minute
+	for name, tc := range map[string]struct {
+		orders []listed // newest first, as listed
+		said   string   // empty: recorded as not ordered
+	}{
+		"below an old order elsewhere, without details": {[]listed{{store: cornerID, ago: old}, {store: northside, ago: old, details: "gone"}}, ""},
+		"below an old order elsewhere, without a date":  {[]listed{{store: cornerID, ago: old}, {store: northside, ago: old, details: "undated"}}, ""},
+		"below, with others that cannot be dated between": {[]listed{{store: cornerID, ago: old}, {store: cornerID, ago: old, details: "gone"},
+			{store: cornerID, ago: old, details: "undated"}, {store: northside, ago: old, details: "gone"}, {store: northside, ago: old, details: "undated"}}, ""},
+		"above an old order":                      {[]listed{{store: northside, ago: old, details: "gone"}, {store: cornerID, ago: 2 * old}, {store: northside, ago: 3 * old}}, "without details"},
+		"below one from within the clocks' drift": {[]listed{{store: cornerID, ago: clockSkew}, {store: northside, ago: old, details: "gone"}}, "without details"},
+		"below a newer one that is below an old one": {[]listed{{store: cornerID, ago: old}, {store: cornerID, ago: -time.Minute, listed: old},
+			{store: northside, ago: old, details: "gone"}}, "without details"},
+		"listed as newer than the old one above it": {[]listed{{store: cornerID, ago: 2 * old}, {store: northside, ago: old, details: "gone"}}, "without details"},
+		"above a cancelled one with a later date": {[]listed{{store: cornerID, ago: 2 * old}, {store: northside, ago: 2 * old, details: "gone"},
+			{store: northside, ago: old, status: "cancelled"}}, "without details"},
+		"above a cancelled one that its details date later": {[]listed{{store: cornerID, ago: 3 * old}, {store: northside, ago: 3 * old, details: "gone"},
+			{store: northside, ago: old, status: "cancelled", listed: 4 * old}}, "without details"},
+		"above one made since": {[]listed{{store: cornerID, ago: old}, {store: northside, ago: old, details: "gone"},
+			{store: northside, ago: -time.Minute, listed: 2 * old}}, "may be that order"},
+		"below only orders that cannot be dated": {[]listed{{store: cornerID, ago: old, details: "undated"}, {store: northside, ago: old, details: "gone"}}, "without details"},
+		"below one whose details do not come":    {[]listed{{store: cornerID, ago: old, details: "fails"}, {store: northside, ago: old, details: "gone"}}, "could not be checked"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			w := newWorld(t)
+			w.fake.SetPurchaseMode(devwolt.PurchaseCut)
+			if _, err := w.place(w.milkOrder(t)); err != nil {
+				t.Fatal(err)
+			}
+			w.undated, w.lookupErr, w.listedAs = map[string]bool{}, map[string]error{}, map[string]string{}
+			for _, o := range slices.Backward(tc.orders) {
+				id := w.fake.AddOrder(o.store, map[string]int{milk: 1, beer: 1}, o.status, noon.Add(-o.ago))
+				switch o.details {
+				case "gone":
+					w.lookupErr[id] = &wolt.StatusError{Status: http.StatusNotFound}
+				case "fails":
+					w.lookupErr[id] = &wolt.TransientError{Reason: "status 503"}
+				}
+				w.undated[id] = o.details == "undated"
+				if o.listed != 0 {
+					w.listedAs[id] = noon.Add(-o.listed).Format(listedDate)
+				}
+			}
+			w.now = noon.Add(notOrderedAfter)
+			_, err := w.resolve(false)
+			if tc.said != "" {
+				refusedAs(t, err, VerbResolve, tc.said)
+			} else if err != nil {
+				t.Fatal(err)
+			}
+		})
+	}
+}
+
+func TestAHistoryWhoseDatesDoNotReadProvesNoOrderOld(t *testing.T) {
+	t.Parallel()
+	for name, placed := range map[string][2]string{
+		"written another way": {"5 Jan 2026 11:00", "5 Jan 2026 10:00"},
+		"not given":           {"", ""},
+		"one of them missing": {"05/01/2026, 11:00", ""},
+	} {
+		w := newWorld(t)
+		w.fake.SetPurchaseMode(devwolt.PurchaseCut)
+		if _, err := w.place(w.milkOrder(t)); err != nil {
+			t.Fatal(err)
+		}
+		undated := w.fake.AddOrder(northside, map[string]int{milk: 1}, "", noon.Add(-2*time.Hour))
+		above := w.fake.AddOrder(cornerID, map[string]int{beer: 1}, "", noon.Add(-time.Hour))
+		w.undated = map[string]bool{undated: true}
+		w.listedAs = map[string]string{above: placed[0], undated: placed[1]}
+		w.now = noon.Add(notOrderedAfter)
+		if _, err := w.resolve(false); err == nil || !strings.Contains(err.Error(), "without a date") {
+			t.Errorf("%s: err = %v", name, err)
+		}
+	}
 }
 
 func TestAChargeThatIsNotKnownIsNotGivenAsTheAgreedTotal(t *testing.T) {

@@ -79,6 +79,7 @@ type orderRec struct {
 	status string
 	basket basketKey // zero for an order not made by a purchase of ours
 	login  string
+	hidden string // what its details lack: "all" of them, or their "date"
 }
 
 // sim is Wolt and the account store in memory, scripted step by step, with a model of what Wolt
@@ -346,8 +347,11 @@ func (s *sim) OrderByID(_ context.Context, tok, id string) (*wolt.Tracking, erro
 		return nil, &wolt.StatusError{Status: 404}
 	}
 	o := s.orders[id]
-	if o == nil || o.login != tok {
+	if o == nil || o.login != tok || o.hidden == "all" {
 		return nil, &wolt.StatusError{Status: 404}
+	}
+	if o.hidden == "date" {
+		return &wolt.Tracking{OrderID: id, StoreID: o.store, StatusCode: o.status}, nil
 	}
 	// An order Wolt named, found at its own store, settles the attempt.
 	for _, st := range s.shops {
@@ -364,7 +368,7 @@ func (s *sim) HistoryPage(_ context.Context, tok string, _ int) ([]wolt.Order, b
 	var out []wolt.Order
 	for _, id := range slices.Backward(s.order) {
 		if o := s.orders[id]; o.login == tok && !s.now.Before(o.at.Add(o.lag)) {
-			out = append(out, wolt.Order{ID: id, StoreID: o.store})
+			out = append(out, wolt.Order{ID: id, StoreID: o.store, Placed: o.at.Format(listedDate)})
 		}
 	}
 	return out, false, nil
@@ -395,7 +399,7 @@ var simSteps = []string{
 	"next ok", "next lost", "next cut", "next named", "next named-not", "next named-other", "next named-earlier", "next refused",
 	"lookup normal", "lookup cancelled", "lookup not found", "lookup error",
 	"delete fails", "delete works", "resolve ordered", "resolve not ordered", "resolve not ordered",
-	"refill new", "refill same", "refill same", "add now", "add while sending", "clear", "new id", "new id", "new id", "cancel", "link one", "link two",
+	"refill new", "refill same", "refill same", "add now", "add while sending", "clear", "new id", "new id", "new id", "cancel", "link one", "link two", "hide all", "hide date",
 	"restart", "write fails",
 }
 
@@ -473,6 +477,12 @@ func (s *sim) step(ctx context.Context, op string, st *shopSim, codes *[]Quote, 
 		s.mu.Lock()
 		if o := s.orders[st.last]; o != nil {
 			o.status = "cancelled"
+		}
+		s.mu.Unlock()
+	case "hide":
+		s.mu.Lock()
+		if o := s.orders[st.last]; o != nil {
+			o.hidden = arg
 		}
 		s.mu.Unlock()
 	case "delete":
