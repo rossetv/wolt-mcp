@@ -12,7 +12,7 @@ import (
 	"time"
 )
 
-var errBadToken = errors.New("wolt: the token answer has an unexpected shape")
+var errBadToken error = &shapeError{"wolt: the token answer has an unexpected shape"}
 
 const (
 	pathToken = "/v1/wauth2/access_token"
@@ -71,7 +71,7 @@ func (c *Client) tokenCall(ctx context.Context, form url.Values) (Tokens, error)
 	u.Path = pathToken
 	req, err := http.NewRequestWithContext(ctx, http.MethodPost, u.String(), strings.NewReader(form.Encode()))
 	if err != nil {
-		return Tokens{}, &TransientError{Reason: "the request could not be made"}
+		return Tokens{}, &TransientError{Reason: "the request could not be made", cause: "the request to wolt could not be made"}
 	}
 	req.Header.Set("Accept", "application/json")
 	req.Header.Set("Accept-Language", c.lang)
@@ -89,7 +89,7 @@ func (c *Client) tokenCall(ctx context.Context, form url.Values) (Tokens, error)
 	defer func() { _ = resp.Body.Close() }()
 	raw, err := io.ReadAll(io.LimitReader(resp.Body, tokenAnswerLimit))
 	if err != nil {
-		return Tokens{}, &TransientError{Reason: "the answer could not be read"}
+		return Tokens{}, &TransientError{Reason: "the answer could not be read", cause: "wolt's answer could not be read"}
 	}
 	if resp.StatusCode == http.StatusBadRequest || resp.StatusCode == http.StatusUnauthorized {
 		var e struct {
@@ -100,7 +100,7 @@ func (c *Client) tokenCall(ctx context.Context, form url.Values) (Tokens, error)
 		}
 	}
 	if resp.StatusCode/100 != 2 {
-		return Tokens{}, &TransientError{Reason: "token endpoint status " + http.StatusText(resp.StatusCode)}
+		return Tokens{}, &TransientError{Reason: "token endpoint status " + http.StatusText(resp.StatusCode), cause: answered(resp.StatusCode)}
 	}
 	var a struct {
 		Access    string `json:"access_token"`
@@ -111,7 +111,7 @@ func (c *Client) tokenCall(ctx context.Context, form url.Values) (Tokens, error)
 		// Garbled or truncated text may pass on a retry; a well-formed answer of the wrong shape will not.
 		var syn *json.SyntaxError
 		if errors.As(err, &syn) {
-			return Tokens{}, &TransientError{Reason: "the answer is not JSON"}
+			return Tokens{}, &TransientError{Reason: "the answer is not JSON", cause: "wolt's answer was not JSON"}
 		}
 		return Tokens{}, errBadToken
 	}

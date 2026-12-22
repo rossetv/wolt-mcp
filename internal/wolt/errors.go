@@ -20,9 +20,25 @@ var (
 )
 
 // TransientError is a failure that may pass: a timeout, a 5xx, a 409, a 423, a status below 200, a 403 from the firewall, a page that is not JSON.
-type TransientError struct{ Reason string }
+type TransientError struct {
+	Reason string
+	cause  string
+}
 
 func (e *TransientError) Error() string { return "wolt: temporary failure: " + e.Reason }
+
+// Cause is what a log may hold: fixed words, with at most a status code.
+func (e *TransientError) Cause() string { return e.cause }
+
+// shapeError is an answer that was read but is not what Wolt sends.
+type shapeError struct{ text string }
+
+func (e *shapeError) Error() string { return e.text }
+
+// Cause is what a log may hold.
+func (e *shapeError) Cause() string { return "wolt's answer has the wrong shape" }
+
+func answered(status int) string { return fmt.Sprintf("wolt answered %d", status) }
 
 // StatusError is a definite answer other than success that is neither 401 nor transient.
 // What the answer said is kept beside the status and never printed by Error.
@@ -68,18 +84,18 @@ func cleanTransport(err error) error {
 	var ue *url.Error
 	isURL := errors.As(err, &ue)
 	if isURL && (ue.Timeout() || errors.Is(ue.Err, context.DeadlineExceeded)) {
-		return &TransientError{Reason: "timeout"}
+		return &TransientError{Reason: "timeout", cause: "wolt timed out"}
 	}
 	// Only a network error keeps its text; the rest get fixed words.
-	why := "the connection failed"
+	why, cause := "the connection failed", "the call to wolt failed"
 	var oe *net.OpError
 	if errors.As(err, &oe) {
-		why = oe.Error()
+		why, cause = oe.Error(), "network error reaching wolt"
 	}
 	if isURL {
 		why = ue.Op + ": " + why
 	}
-	return &TransientError{Reason: why}
+	return &TransientError{Reason: why, cause: cause}
 }
 
 // statusError maps a non-2xx status to an error that holds only the status. A 409 is transient: a
@@ -91,9 +107,9 @@ func statusError(status int) error {
 		return ErrUnauthorized
 	case status == http.StatusForbidden, status == http.StatusRequestTimeout, status == http.StatusConflict,
 		status == http.StatusTooManyRequests, status == http.StatusLocked, status < 200, status >= 500:
-		return &TransientError{Reason: fmt.Sprintf("status %d", status)}
+		return &TransientError{Reason: fmt.Sprintf("status %d", status), cause: answered(status)}
 	case status >= 300 && status < 400:
-		return &TransientError{Reason: fmt.Sprintf("unexpected redirect (status %d)", status)}
+		return &TransientError{Reason: fmt.Sprintf("unexpected redirect (status %d)", status), cause: answered(status)}
 	}
 	return &StatusError{Status: status}
 }

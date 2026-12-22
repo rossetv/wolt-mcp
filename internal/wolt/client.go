@@ -138,7 +138,7 @@ func (c *Client) Do(ctx context.Context, r Request, out any) error {
 	defer func() { _ = resp.Body.Close() }()
 	raw, err := io.ReadAll(io.LimitReader(resp.Body, answerLimit+1))
 	if err != nil {
-		return &TransientError{Reason: "the answer could not be read"}
+		return &TransientError{Reason: "the answer could not be read", cause: "wolt's answer could not be read"}
 	}
 	if resp.StatusCode/100 != 2 {
 		err := statusError(resp.StatusCode)
@@ -153,7 +153,7 @@ func (c *Client) Do(ctx context.Context, r Request, out any) error {
 		return err
 	}
 	if len(raw) > answerLimit {
-		return &TransientError{Reason: "the answer is too large"}
+		return &TransientError{Reason: "the answer is too large", cause: "wolt's answer was too large"}
 	}
 	if out == nil {
 		return nil
@@ -163,9 +163,9 @@ func (c *Client) Do(ctx context.Context, r Request, out any) error {
 		// may pass on a retry; a well-formed answer of the wrong shape will not.
 		var syn *json.SyntaxError
 		if errors.As(err, &syn) {
-			return &TransientError{Reason: "the answer is not JSON"}
+			return &TransientError{Reason: "the answer is not JSON", cause: "wolt's answer was not JSON"}
 		}
-		return errors.New("the answer has an unexpected shape")
+		return &shapeError{"the answer has an unexpected shape"}
 	}
 	return nil
 }
