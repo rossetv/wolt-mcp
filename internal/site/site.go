@@ -151,6 +151,18 @@ func (s *Site) who(w http.ResponseWriter, r *http.Request) (id, email string, ok
 	return id, email, true
 }
 
+// NotStarted answers a form that was turned away before it reached the site: said tells why.
+func NotStarted(w http.ResponseWriter, status int, said string) {
+	secured(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("Content-Type", "text/html; charset=utf-8")
+		w.WriteHeader(status)
+		// The status is out, so a client that has gone is all that can fail here.
+		_ = notStarted.ExecuteTemplate(w, "not_started", said)
+	})).ServeHTTP(w, nil)
+}
+
+var notStarted = template.Must(template.ParseFS(templateFiles, "templates/not_started.html"))
+
 const pageRules = "default-src 'none'; style-src 'self'; img-src 'self'; form-action 'self'; base-uri 'none'; frame-ancestors 'none'"
 
 func secured(next http.Handler) http.Handler {

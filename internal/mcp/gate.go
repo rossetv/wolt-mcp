@@ -15,6 +15,7 @@ import (
 	"github.com/rossetv/wolt-mcp/internal/access"
 	"github.com/rossetv/wolt-mcp/internal/accounts"
 	"github.com/rossetv/wolt-mcp/internal/order"
+	pages "github.com/rossetv/wolt-mcp/internal/site"
 )
 
 const (
@@ -146,6 +147,10 @@ func (l *Limit) Handler(part access.Part, next http.Handler) http.Handler {
 			w.Header().Set("Cache-Control", "no-store")
 			if part == access.MCP {
 				rpcError(w, status, requestID(body), codeNotStarted, said+" This call was not started: it ordered and changed nothing.")
+				return
+			}
+			if r.Method == http.MethodPost {
+				pages.NotStarted(w, status, said)
 				return
 			}
 			http.Error(w, said, status)
