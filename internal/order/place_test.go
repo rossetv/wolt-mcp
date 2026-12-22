@@ -77,8 +77,9 @@ type world struct {
 	answer *wolt.Outcome
 	// lose makes an order request that went through answer unknown, keeping the order id.
 	lose bool
-	// deleteFails makes every basket removal fail.
-	deleteFails bool
+	// deleteFails makes every basket removal fail; deleteRefused is what Wolt refuses it with.
+	deleteFails   bool
+	deleteRefused error
 	// lookupFails makes every look-up of an order's details fail.
 	lookupFails bool
 	// undated holds the stores and orders whose details give no payment time.
@@ -117,6 +118,9 @@ func (w *world) HistoryPage(ctx context.Context, tok string, limit int) ([]wolt.
 	return w.c.HistoryPage(ctx, tok, limit)
 }
 func (w *world) DeleteBaskets(ctx context.Context, tok string, ids []string) error {
+	if w.deleteRefused != nil {
+		return w.deleteRefused
+	}
 	if w.deleteFails {
 		return &wolt.TransientError{Reason: "status 503"}
 	}
@@ -1539,4 +1543,39 @@ func TestACallThatSettlesAnEarlierOrderAsPlacedSaysSoWhateverComesNext(t *testin
 			t.Errorf("%d purchases", n)
 		}
 	})
+}
+
+func TestANoBasketAnswerNamesAnOrderJustPlacedAtTheStoreForADay(t *testing.T) {
+	t.Parallel()
+	w := newWorld(t)
+	res, err := w.place(w.milkOrder(t))
+	if err != nil || res.Status != StatusPlaced {
+		t.Fatalf("result = %+v, %v", res, err)
+	}
+	again := func() error {
+		_, err := w.p.Prepare(context.Background(), "acct", shop.Venue{ID: northside})
+		return err
+	}
+	// Each time, not only the first.
+	for range 2 {
+		refusedAs(t, again(), VerbPrepare, "no basket", res.OrderID, "2026-01-05 12:00 UTC", "second order")
+	}
+	w.now = noon.Add(25 * time.Hour)
+	err = again()
+	refusedAs(t, err, VerbPrepare, "update_basket first")
+	if strings.Contains(err.Error(), res.OrderID) {
+		t.Fatalf("an old order is still named: %v", err)
+	}
+}
+
+func TestABasketWoltRefusesToRemoveSaysTheStepAndStatus(t *testing.T) {
+	t.Parallel()
+	w := newWorld(t)
+	w.deleteRefused = &wolt.StatusError{Status: http.StatusUnprocessableEntity}
+	res, err := w.place(w.milkOrder(t))
+	if err != nil || res.Status != StatusPlaced {
+		t.Fatalf("result = %+v, %v", res, err)
+	}
+	_, err = w.p.Prepare(context.Background(), "acct", shop.Venue{ID: northside})
+	refusedAs(t, err, VerbPrepare, res.OrderID, "the removal of the basket (status 422)")
 }

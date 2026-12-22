@@ -35,6 +35,8 @@ const (
 	historyChecked = 50
 	// proofLookups is how many of the oldest orders of a cut-off history are looked up for a date.
 	proofLookups = 5
+	// justPlaced is how long after it started a placed order is named where its store has no basket.
+	justPlaced = 24 * time.Hour
 )
 
 // Placement statuses.
@@ -195,9 +197,33 @@ func (p *Placer) Prepare(ctx context.Context, account string, v shop.Venue) (q Q
 	}
 	q, err = p.preview(ctx, account, v, VerbPrepare)
 	if err != nil {
+		if ref, ok := IsRefusal(err); ok && ref.Reason == noBasket {
+			p.namePlaced(account, v.ID, ref)
+		}
 		return Quote{}, err
 	}
 	return p.Preparer.Quotes.Add(q)
+}
+
+// namePlaced changes a no-basket refusal when the latest attempt at the store is an order placed
+// within justPlaced: its basket is gone for that reason, and filling it again may buy things twice.
+func (p *Placer) namePlaced(account, storeID string, ref *Refusal) {
+	rec, err := p.Attempts.Get(account)
+	if err != nil {
+		return
+	}
+	var last accounts.Attempt
+	for _, a := range rec.Attempts {
+		if a.Store == storeID && !a.StartedAt.Before(last.StartedAt) {
+			last = a
+		}
+	}
+	if last.State != accounts.AttemptPlaced || p.now().Sub(last.StartedAt) >= justPlaced {
+		return
+	}
+	ref.Advice = fmt.Sprintf("An order was placed here: %s, started %s for %s. See it with order_history, and do not order the same "+
+		"things again unless the person wants a second order; only then add items with update_basket and prepare again.",
+		named("order", checked(last.OrderID)), last.StartedAt.UTC().Format("2006-01-02 15:04 UTC"), moneyText(last.Total))
 }
 
 // Place orders what the code was prepared for, if the store and total are the ones shown and the
@@ -389,7 +415,7 @@ func (p *Placer) gate(ctx context.Context, account, storeID, verb string) (settl
 			}
 		case a.State == accounts.AttemptPlaced && a.BasketPending:
 			if err := p.removeBasket(ctx, account, a); err != nil {
-				return settled, basketLeft(verb, a)
+				return settled, basketLeft(verb, a, err)
 			}
 		}
 	}
@@ -403,8 +429,15 @@ func earlierPlaced(a accounts.Attempt) string {
 		a.StartedAt.UTC().Format("2006-01-02 15:04 UTC"), moneyText(a.Total), named("order", checked(a.OrderID)))
 }
 
-func basketLeft(verb string, a accounts.Attempt) error {
-	return &Refusal{Verb: verb, Reason: named("order", a.OrderID) + " is placed and its basket at this store is still there",
+// basketLeft refuses while the basket of a placed order is still there; err is why it was not removed.
+func basketLeft(verb string, a accounts.Attempt, err error) error {
+	reason := named("order", a.OrderID) + " is placed and its basket at this store is still there"
+	var at *StepError
+	var st *wolt.StatusError
+	if errors.As(err, &at) && errors.As(err, &st) {
+		reason += fmt.Sprintf(", as Wolt refused the request for %s (status %d)", at.Step, st.Status)
+	}
+	return &Refusal{Verb: verb, Reason: reason,
 		Advice: "Ask the person to clear that basket in the Wolt app, then try again."}
 }
 
@@ -438,7 +471,7 @@ func (p *Placer) settleOpen(ctx context.Context, account string, a accounts.Atte
 			return nil, unrecorded(verb)
 		}
 		if err := p.removeBasket(ctx, account, placed); err != nil {
-			return nil, basketLeft(verb, placed)
+			return nil, basketLeft(verb, placed, err)
 		}
 		return &placed, nil
 	case t.StatusCode == "rejected" || t.StatusCode == "cancelled":
@@ -784,11 +817,14 @@ func (p *Placer) removeBasket(ctx context.Context, account string, a accounts.At
 	err := p.session(ctx, account, func(ctx context.Context, tok string) error {
 		bs, err := p.Preparer.Wolt.Baskets(ctx, tok)
 		if err != nil {
-			return err
+			return &StepError{"the baskets", err}
 		}
 		for _, b := range bs {
 			if b.ID == a.BasketID {
-				return p.Wolt.DeleteBaskets(ctx, tok, []string{a.BasketID})
+				if err := p.Wolt.DeleteBaskets(ctx, tok, []string{a.BasketID}); err != nil {
+					return &StepError{"the removal of the basket", err}
+				}
+				return nil
 			}
 		}
 		return nil
