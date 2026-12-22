@@ -19,7 +19,7 @@ regexes = [
   '''(?i)^support@github\.com$''',
 ]
 
-# Two test fixtures that look like secrets but are made up. Each is matched by
+# Three test fixtures that look like secrets but are made up. Each is matched by
 # its file and its exact line, so nothing else in a test file is skipped.
 [[allowlists]]
 description = "fake credentials in the credential-stripping test URL"
@@ -34,3 +34,10 @@ condition = "AND"
 regexTarget = "line"
 paths = ['''internal/vault/vault_test\.go$''']
 regexes = ['''secret := "c3VwZXJzZWNyZXRzdXBlcnNlY3JldA=="''']
+
+[[allowlists]]
+description = "made-up user and password in the refused address of the allowlist test"
+condition = "AND"
+regexTarget = "line"
+paths = ['''internal/wolt/allowlist_test\.go$''']
+regexes = ['''"https://user:pw@consumer-api\.wolt\.com/order-xp/web/v1/pages/baskets"''']
