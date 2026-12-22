@@ -228,6 +228,23 @@ func TestAWeightThatCannotBeOrderedIsRefusedNamingTheLineByItsCheckedID(t *testi
 	}
 }
 
+// Raising the limit or adding items does not help a basket that cannot be ordered here.
+func TestALineThatCannotBeOrderedIsRefusedBeforeTheLimitAndTheMinimum(t *testing.T) {
+	for name, also := range map[string]func(*fake){
+		"above the limit":   func(f *fake) { f.bill.Checkout.Total, f.bill.Checkout.Payable = eur(1001), eur(1001) },
+		"below the minimum": func(f *fake) { f.bill.MinKnown, f.bill.Short = true, eur(50) },
+	} {
+		f := happy()
+		f.weigh("number_of_items", wolt.WeightedInfo{Count: 3, PurchasedGrams: 500})
+		also(f)
+		p, _ := prep(f)
+		_, err := p.Prepare(context.Background(), "acc", venue)
+		if r, ok := IsRefusal(err); !ok || !strings.Contains(r.Error(), "priced by weight") {
+			t.Errorf("%s: %v", name, err)
+		}
+	}
+}
+
 func TestTheItemsCarryWhatWoltGaveAndTheMenusLanguage(t *testing.T) {
 	f := happy()
 	f.item = func(it *wolt.Item) { it.AlcoholPermille = 125 }

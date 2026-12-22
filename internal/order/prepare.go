@@ -276,6 +276,10 @@ func (p *Preparer) build(ctx context.Context, tok, account string, v shop.Venue,
 	}
 	// The bill's basket has the store's currency where Wolt's baskets page gives none.
 	b = bill.Basket
+	lines, err := purchaseItems(b, bill.Items, lang)
+	if err != nil {
+		return Quote{}, err
+	}
 	if bill.MinKnown && bill.Short.Amount > 0 {
 		return Quote{}, &Refusal{Reason: "the basket is below the store's minimum order",
 			Advice: "Add items with update_basket first, then prepare the order again."}
@@ -305,10 +309,6 @@ func (p *Preparer) build(ctx context.Context, tok, account string, v shop.Venue,
 		if s := strings.TrimSpace(t.Text); s != "" {
 			acks = append(acks, s)
 		}
-	}
-	lines, err := purchaseItems(b, bill.Items, lang)
-	if err != nil {
-		return Quote{}, err
 	}
 	for _, it := range lines {
 		for _, r := range it.Restrictions {
