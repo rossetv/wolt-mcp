@@ -120,8 +120,7 @@ func serve(ctx context.Context, app *wire.App, siteLn, healthLn net.Listener) er
 	well := &http.Server{Handler: app.Health(), ReadHeaderTimeout: 5 * time.Second, WriteTimeout: 5 * time.Second,
 		IdleTimeout: 10 * time.Second, MaxHeaderBytes: 4 << 10}
 
-	// The keep-alive outlives the servers, as a request under way may still refresh a session.
-	background, stopBackground := context.WithCancel(context.WithoutCancel(ctx))
+	background, stopBackground := context.WithCancel(ctx)
 	defer stopBackground()
 	kept := make(chan struct{})
 	go func() { app.Run(background); close(kept) }()
