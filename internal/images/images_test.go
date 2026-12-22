@@ -6,6 +6,7 @@ import (
 	"crypto/tls"
 	"crypto/x509"
 	"encoding/binary"
+	"errors"
 	"hash/crc32"
 	"image"
 	"image/color" //nolint:misspell // standard library name
@@ -19,6 +20,7 @@ import (
 	"sync"
 	"sync/atomic"
 	"testing"
+	"testing/iotest"
 	"time"
 )
 
@@ -89,8 +91,10 @@ func TestRefusesForeignURLs(t *testing.T) {
 		if err := ValidateURL(u); err == nil {
 			t.Errorf("%q passes ValidateURL", u)
 		}
-		if _, err := f.Fetch(context.Background(), u); err == nil {
-			t.Errorf("%q fetched", u)
+		_, err := f.Fetch(context.Background(), u)
+		var c interface{ Cause() string }
+		if !errors.As(err, &c) || c.Cause() != "address refused" {
+			t.Errorf("%q: %v", u, err)
 		}
 	}
 }
@@ -306,3 +310,37 @@ func (roundTripFail) RoundTrip(r *http.Request) (*http.Response, error) {
 type errString string
 
 func (e errString) Error() string { return string(e) }
+
+func TestErrorsNameTheirCauseInFixedWords(t *testing.T) {
+	answering := func(status int, body []byte) *Fetcher {
+		return newFetcher(t, http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+			w.WriteHeader(status)
+			_, _ = w.Write(body)
+		}))
+	}
+	truncated := encodePNG(40, 30)
+	truncated = truncated[:len(truncated)/2]
+	for want, f := range map[string]*Fetcher{
+		"fetch failed":                New(Options{Transport: roundTripFail{}, MinInterval: 1}),
+		"picture server answered 403": answering(http.StatusForbidden, []byte("secret words")),
+		"too large":                   answering(http.StatusOK, make([]byte, 2<<20+1)),
+		"too many pixels":             answering(http.StatusOK, pngHeader(2001, 2000)),
+		"unknown format":              answering(http.StatusOK, []byte("secret words")),
+		"decoding failed":             answering(http.StatusOK, truncated),
+	} {
+		_, err := f.Fetch(context.Background(), okURL)
+		var c interface{ Cause() string }
+		if !errors.As(err, &c) || c.Cause() != want {
+			t.Errorf("want cause %q from %v", want, err)
+		}
+	}
+}
+
+func TestReadFailureKeepsItsErrorAndNamesACause(t *testing.T) {
+	f := New(Options{Transport: answerWith{iotest.ErrReader(io.ErrUnexpectedEOF)}, MinInterval: 1})
+	_, err := f.Fetch(context.Background(), okURL)
+	var c interface{ Cause() string }
+	if !errors.Is(err, io.ErrUnexpectedEOF) || !errors.As(err, &c) || c.Cause() != "fetch failed" {
+		t.Fatalf("err = %v", err)
+	}
+}
