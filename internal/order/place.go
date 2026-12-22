@@ -145,7 +145,12 @@ func refusePlace(advice, format string, a ...any) error {
 	return &Refusal{Reason: fmt.Sprintf(format, a...), Verb: VerbPlace, Advice: advice}
 }
 
-func unreadable(verb string) error {
+// unreadable stops a call for which the record could not be read. A record that is damaged or not there
+// stays so, and is handed on as itself: only the caller knows where the person puts that right.
+func unreadable(verb string, err error) error {
+	if errors.Is(err, accounts.ErrUnreadable) || errors.Is(err, accounts.ErrNotFound) {
+		return err
+	}
 	return &Refusal{Verb: verb, Reason: "the person's earlier orders could not be read", Advice: "Try again shortly."}
 }
 
@@ -172,7 +177,7 @@ func (p *Placer) preview(ctx context.Context, account string, v shop.Venue, verb
 	}
 	rec, err := p.Attempts.Get(account)
 	if err != nil {
-		return Quote{}, unreadable(verb)
+		return Quote{}, unreadable(verb, err)
 	}
 	if accounts.BasketOrdered(&rec, q.Bill.Basket.ID) {
 		return Quote{}, basketOrdered(verb)
@@ -194,7 +199,8 @@ const (
 
 // Prepare prices the person's basket at the store and, when the order can be placed safely, keeps
 // a quote under a new single-use code. It refuses while an earlier order at the store is not
-// settled. A refusal is a *Refusal. When the call first recorded an earlier order there as placed, or
+// settled. A refusal is a *Refusal, except that a record that is damaged or not there is given as its
+// accounts error, here and in Place and Resolve. When the call first recorded an earlier order there as placed, or
 // a placed one's basket as gone, the quote's Earlier says so, and a failure is a *SettledError. Earlier
 // also names an order placed there within the last day.
 func (p *Placer) Prepare(ctx context.Context, account string, v shop.Venue) (q Quote, err error) {
@@ -218,7 +224,7 @@ func (p *Placer) Prepare(ctx context.Context, account string, v shop.Venue) (q Q
 	}
 	rec, err := p.Attempts.Get(account)
 	if err != nil {
-		return Quote{}, unreadable(VerbPrepare)
+		return Quote{}, unreadable(VerbPrepare, err)
 	}
 	q, err = p.preview(ctx, account, v, VerbPrepare)
 	if err != nil {
@@ -346,7 +352,7 @@ func (p *Placer) Place(ctx context.Context, account, code, storeID string, total
 	}()
 	rec, err := p.Attempts.Get(account)
 	if err != nil {
-		return Result{}, unreadable(VerbPlace)
+		return Result{}, unreadable(VerbPlace, err)
 	}
 	if a := accounts.FindAttempt(&rec, accounts.AttemptKey(code)); a != nil {
 		if a.Store != storeID {
@@ -438,7 +444,7 @@ func (p *Placer) Resolve(ctx context.Context, account, storeID string, ordered b
 	defer shop.Lock(account, storeID)()
 	rec, err := p.Attempts.Get(account)
 	if err != nil {
-		return Result{}, unreadable(VerbResolve)
+		return Result{}, unreadable(VerbResolve, err)
 	}
 	var open *accounts.Attempt
 	for i := range rec.Attempts {
@@ -515,7 +521,7 @@ func (p *Placer) Resolve(ctx context.Context, account, storeID string, ordered b
 func (p *Placer) gate(ctx context.Context, account, storeID, verb string) (settled *settledAttempt, err error) {
 	rec, err := p.Attempts.Get(account)
 	if err != nil {
-		return nil, unreadable(verb)
+		return nil, unreadable(verb, err)
 	}
 	defer func() {
 		// A code made before the order can still match its basket, back under a new id.
@@ -603,7 +609,7 @@ func (p *Placer) settleOpen(ctx context.Context, account string, a accounts.Atte
 	}
 	rec, err := p.Attempts.Get(account)
 	if err != nil {
-		return nil, unreadable(verb)
+		return nil, unreadable(verb, err)
 	}
 	for _, o := range rec.Attempts {
 		if o.Key != a.Key && o.OrderID == a.OrderID {
@@ -741,7 +747,7 @@ func (p *Placer) namedOrderGone(ctx context.Context, account string, a accounts.
 func (p *Placer) noLaterOrder(ctx context.Context, account string, a accounts.Attempt) error {
 	rec, err := p.Attempts.Get(account)
 	if err != nil {
-		return unreadable(VerbResolve)
+		return unreadable(VerbResolve, err)
 	}
 	// An order that a placed attempt at this store has on record is that attempt's, not this one's.
 	// An id on an attempt elsewhere, or one not placed, is only what Wolt named, which proves nothing.

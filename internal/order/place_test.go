@@ -1514,6 +1514,43 @@ func TestAnOrderOfUnknownOutcomeIsLoggedOncePerSend(t *testing.T) {
 	}
 }
 
+// unreadStore is an account store whose records cannot be read, for the reason err gives.
+type unreadStore struct {
+	AttemptStore
+	err error
+}
+
+func (u unreadStore) Get(string) (accounts.Record, error) { return accounts.Record{}, u.err }
+
+func TestARecordThatCannotBeReadStopsEveryCallAndOnlyAPassingFailureSaysToTryAgain(t *testing.T) {
+	t.Parallel()
+	for name, tc := range map[string]struct {
+		err    error
+		passes bool
+	}{
+		"a damaged record": {fmt.Errorf("%w: record 1a2b3c: cipher", accounts.ErrUnreadable), false},
+		"no record":        {accounts.ErrNotFound, false},
+		"a busy disk":      {errors.New("input/output error"), true},
+	} {
+		w := newWorld(t)
+		q := w.milkOrder(t)
+		w.p.Attempts = unreadStore{w.acc, tc.err}
+		_, prepare := w.p.Prepare(context.Background(), "acct", shop.Venue{ID: northside})
+		_, place := w.place(q)
+		_, resolve := w.resolve(true)
+		for verb, err := range map[string]error{VerbPrepare: prepare, VerbPlace: place, VerbResolve: resolve} {
+			if tc.passes {
+				refusedAs(t, err, verb, "could not be read", "Try again shortly")
+			} else if _, ok := IsRefusal(err); ok || !errors.Is(err, tc.err) {
+				t.Errorf("%s, %s: got %v, want the cause itself", name, verb, err)
+			}
+		}
+		if n := len(w.fake.Purchases()); n != 0 {
+			t.Errorf("%s: %d purchases", name, n)
+		}
+	}
+}
+
 func TestAnOrderThatCannotBeRecordedIsNotSent(t *testing.T) {
 	w := newWorld(t)
 	q := w.milkOrder(t)

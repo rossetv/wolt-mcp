@@ -327,6 +327,37 @@ func TestTheToolsAreToldWhenARecordThatCannotBeReadHoldsOrdering(t *testing.T) {
 	}
 }
 
+func TestTheOrderToolsSayWhatToDoWhenTheRecordCannotBeRead(t *testing.T) {
+	app, pretendWolt := newOrderingApp(t, true)
+	web, err := app.Web()
+	if err != nil {
+		t.Fatal(err)
+	}
+	record := filepath.Join(app.Config.DataDir, "accounts", app.Vault.AccountID("ann@example.test")+".json")
+	calls := map[string]string{
+		"place_order":   `{"code":"ABCD","store_id":"8103c4446a50ecfeeda48265","total":{"amount":"15.50","currency":"EUR"}}`,
+		"resolve_order": `{"store_id":"8103c4446a50ecfeeda48265","outcome":"ordered","evidence":"an email"}`,
+	}
+	says := func(want string) {
+		t.Helper()
+		for name, args := range calls {
+			out, failed := tool(t, web, name, args)
+			said, _ := out["error"].(string)
+			if !failed || !strings.Contains(said, want) || strings.Contains(said, "Try again shortly") {
+				t.Errorf("%s: failed %v: %v", name, failed, out)
+			}
+		}
+	}
+	says("Link your Wolt account at " + app.Config.Site)
+	if err := vault.WriteFileAtomic(record, []byte("damaged")); err != nil {
+		t.Fatal(err)
+	}
+	says("cannot be read. Open " + app.Config.Site)
+	if n := len(pretendWolt.Purchases()); n != 0 {
+		t.Fatalf("%d purchases", n)
+	}
+}
+
 func TestAPreparedOrderIsPlacedOnceEvenWhenAskedTwice(t *testing.T) {
 	app, pretendWolt := newOrderingApp(t, true)
 	web, err := app.Web()
