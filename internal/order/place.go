@@ -551,6 +551,9 @@ func (p *Placer) settle(account, key string, ordered bool, outcome, evidence str
 		out = *a
 		return nil
 	})
+	if err != nil {
+		slog.Error("order: could not record what became of an attempt", "account", accounts.ShortID(account), "error", err)
+	}
 	return out, err
 }
 
@@ -766,6 +769,7 @@ func (p *Placer) send(ctx context.Context, account, code string, q Quote, seen a
 			Reason: "another order at this store was made or settled while this one was being priced, so nothing was sent by this call",
 			Advice: "Look at order_history and tell the person before preparing anything again: a new order could buy the same things twice."}
 	case err != nil:
+		slog.Error("order: could not record an attempt, so nothing was sent", "account", accounts.ShortID(account), "error", err)
 		return Result{Status: StatusNeedsApp, Reason: "the order could not be recorded, so nothing was ordered"}, nil
 	}
 

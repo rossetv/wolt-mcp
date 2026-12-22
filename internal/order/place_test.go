@@ -1267,12 +1267,57 @@ func TestAnOrderThatCannotBeRecordedIsNotSent(t *testing.T) {
 	store := &flakyStore{memAccounts: w.acc}
 	store.arm()
 	w.p.Attempts = store
+	logged := logLines(t)
 	res, err := w.place(q)
 	if err != nil || res.Status != StatusNeedsApp {
 		t.Fatalf("result = %+v, %v", res, err)
 	}
 	if n := len(w.fake.Purchases()); n != 0 {
 		t.Fatalf("%d purchases", n)
+	}
+	if logged("ERROR") != 1 || logged("disk full") != 1 {
+		t.Fatalf("%d errors logged", logged("ERROR"))
+	}
+}
+
+func TestAnEarlierOrderThatCannotBeSettledOnRecordIsLogged(t *testing.T) {
+	for name, tc := range map[string]struct {
+		status string // of the order Wolt named; "" for none
+		call   func(*world) error
+	}{
+		"as ordered by the person":     {"", func(w *world) error { _, err := w.resolve(true); return err }},
+		"as not ordered by the person": {"", func(w *world) error { _, err := w.resolve(false); return err }},
+		"as placed by its details": {devwolt.StatusReceived, func(w *world) error {
+			_, err := w.p.Prepare(context.Background(), "acct", shop.Venue{ID: northside})
+			return err
+		}},
+		"as cancelled by its details": {"cancelled", func(w *world) error {
+			_, err := w.p.Prepare(context.Background(), "acct", shop.Venue{ID: northside})
+			return err
+		}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			w := newWorld(t)
+			w.answer = &wolt.Outcome{Kind: wolt.OutcomeUnknown}
+			if tc.status != "" {
+				w.answer.OrderID = w.fake.AddOrder(northside, map[string]int{milk: 8}, tc.status, noon)
+			} else {
+				w.fake.SetPurchaseMode(devwolt.PurchaseCut)
+			}
+			if _, err := w.place(w.milkOrder(t)); err != nil {
+				t.Fatal(err)
+			}
+			store := &flakyStore{memAccounts: w.acc}
+			store.arm()
+			w.p.Attempts, w.now = store, noon.Add(notOrderedAfter)
+			logged := logLines(t)
+			if err := tc.call(w); err == nil || !strings.Contains(err.Error(), "could not be recorded") {
+				t.Fatalf("err = %v", err)
+			}
+			if logged("ERROR") != 1 || logged("disk full") != 1 {
+				t.Fatalf("%d errors logged", logged("ERROR"))
+			}
+		})
 	}
 }
 
