@@ -17,7 +17,7 @@ go run ./cmd/dev   # the whole app on http://127.0.0.1:8080, against a fake Wolt
 
 ## Checks
 
-CI requires every check below; `make check` runs them all. `gitleaks` and `golangci-lint` need to be on `PATH`.
+`make check` runs the secret scan, formatting, vet, lint and tests. CI also runs `govulncheck` and builds the image. `gitleaks` and `golangci-lint` need to be on `PATH`.
 
 ```bash
 make check      # secret scan, gofmt, go vet, golangci-lint and tests

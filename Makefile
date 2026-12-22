@@ -1,6 +1,7 @@
 .PHONY: check secrets test build dev hooks
 
-# Everything the publishing job runs, and the formatting, vet and lint checks besides.
+# The secret scan, formatting, vet, lint and tests. CI also runs govulncheck, reviews dependency
+# changes and builds the image.
 check: secrets
 	@test -z "$$(gofmt -l .)" || { echo "run gofmt on:"; gofmt -l .; exit 1; }
 	go vet ./...
