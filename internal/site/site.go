@@ -46,6 +46,8 @@ type Accounts interface {
 	// accounts.ErrTooManyAccounts past the cap.
 	Create(id string, now time.Time) error
 	Get(id string) (accounts.Record, error)
+	// OrderingHeld fails with an *accounts.HeldError while ordering cannot be turned on for the account.
+	OrderingHeld(id string) error
 }
 
 // Identifier turns an email into the short account id.

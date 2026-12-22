@@ -555,3 +555,44 @@ func TestAnUnreadableRecordsErrorGivesAFixedCause(t *testing.T) {
 		t.Fatalf("no fixed cause in %v", err)
 	}
 }
+
+func TestOrderingStaysOffForADayAfterARecordThatCouldNotBeReadWasLastSaved(t *testing.T) {
+	s, dir := newStore(t)
+	path := filepath.Join(dir, "accounts", "aa.json")
+	_ = s.Create("bb", noon)
+	breakRecord(t, s, dir, "aa", "bb")
+	// The guard reads the real clock, as the file's own time does.
+	saved := time.Now().Add(-23 * time.Hour).Truncate(time.Second)
+	if err := os.Chtimes(path, saved, saved); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.Create("aa", noon); err != nil {
+		t.Fatal(err)
+	}
+	if fi, err := os.Stat(path + ".unreadable"); err != nil || !fi.ModTime().Equal(saved) {
+		t.Fatalf("setting aside must keep the last save's time: %v", err)
+	}
+	turn := func(id string, on bool) error {
+		return s.Update(id, func(r *Record) error { r.Settings.Ordering = on; return nil })
+	}
+	var held *HeldError
+	if err := turn("aa", true); !errors.As(err, &held) || !held.Until.Equal(saved.Add(24*time.Hour)) {
+		t.Fatalf("turning ordering on an hour short of a day: %v", err)
+	}
+	if r, _ := s.Get("aa"); r.Settings.Ordering {
+		t.Fatal("a refused change was saved")
+	}
+	if err := turn("aa", false); err != nil {
+		t.Fatalf("leaving ordering off: %v", err)
+	}
+	if err := turn("bb", true); err != nil {
+		t.Fatalf("another account was held: %v", err)
+	}
+	old := time.Now().Add(-25 * time.Hour)
+	if err := os.Chtimes(path+".unreadable", old, old); err != nil {
+		t.Fatal(err)
+	}
+	if err := turn("aa", true); err != nil {
+		t.Fatalf("still held after a day: %v", err)
+	}
+}

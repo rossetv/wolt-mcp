@@ -205,8 +205,15 @@ func (s *Store) Update(id string, fn func(*Record) error) error {
 	if err != nil {
 		return err
 	}
+	wasOn := rec.Settings.Ordering
 	if err := fn(&rec); err != nil {
 		return err
+	}
+	// Here, so that it holds however ordering is turned on.
+	if rec.Settings.Ordering && !wasOn {
+		if err := s.OrderingHeld(id); err != nil {
+			return err
+		}
 	}
 	rec.ID = id
 	return s.write(rec)

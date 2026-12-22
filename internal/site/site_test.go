@@ -40,7 +40,10 @@ type fakeAccounts struct {
 	max  int
 
 	writeErr error
+	held     error
 }
+
+func (f *fakeAccounts) OrderingHeld(string) error { return f.held }
 
 func (f *fakeAccounts) Create(id string, now time.Time) error {
 	f.mu.Lock()

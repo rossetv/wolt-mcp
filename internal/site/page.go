@@ -34,6 +34,7 @@ var notices = map[string]string{
 	"wolt_slow":      "Wolt is slow right now. Reload in a moment to see the rest.",
 	"needs_limit":    "Set a limit first: ordering stays refused until you do.",
 	"needs_choice":   "Pick one of the saved options.",
+	"order_held":     "Ordering was not turned on: the earlier record of your account could not be read, so an order from it may have gone through. Check your Wolt order history first.",
 }
 
 // noticeFor gives the message of a code from the address bar, if it is still true of the page: the address
@@ -46,6 +47,8 @@ func (s *Site) noticeFor(code string, rec accounts.Record) string {
 		fits = linked
 	case "needs_limit":
 		fits = linked && s.cfg.Ordering && rec.Settings.Ordering && rec.Settings.Limit == nil
+	case "order_held":
+		fits = linked && s.cfg.Ordering && !rec.Settings.Ordering
 	case "bad_limit":
 		fits = linked && s.cfg.Ordering
 	case "unlinked", "not_linked":
@@ -65,6 +68,19 @@ func (s *Site) noticeFor(code string, rec accounts.Record) string {
 		return ""
 	}
 	return notices[code]
+}
+
+// heldNotice completes the notice with when ordering can be turned on, asked now so that the address bar
+// decides nothing. It is empty once the account is no longer held.
+func (s *Site) heldNotice(id, notice string) string {
+	var held *accounts.HeldError
+	switch err := s.accounts.OrderingHeld(id); {
+	case !errors.As(err, &held):
+		return ""
+	case held.Until.IsZero():
+		return notice + " Try again later."
+	}
+	return notice + " You can turn ordering on from " + held.UntilText() + "."
 }
 
 // fillRefused puts a refused limit back in the form. Only what would be refused again goes back, and nothing with
@@ -163,6 +179,9 @@ func (s *Site) page(w http.ResponseWriter, r *http.Request) {
 	if code == "bad_limit" && notice != "" {
 		notice = badLimit(q.Get("currency"))
 		fillRefused(&v, q.Get("limit"), q.Get("currency"))
+	}
+	if code == "order_held" && notice != "" {
+		notice = s.heldNotice(id, notice)
 	}
 	v.Notice = strings.TrimSpace(notice + " " + v.Notice)
 	v.CookieOpen = code == "bad_cookie" || q.Get("form") == "cookie"
