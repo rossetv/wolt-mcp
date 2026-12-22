@@ -5,6 +5,8 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
+	"io/fs"
 	"log"
 	"net/http"
 	"net/http/httptest"
@@ -1463,6 +1465,34 @@ func TestAnOrderThatCannotBeRecordedIsNotSent(t *testing.T) {
 	}
 	if logged("ERROR") != 1 || logged("disk full") != 1 {
 		t.Fatalf("%d errors logged", logged("ERROR"))
+	}
+}
+
+func TestARecordWriteThatFailsIsLoggedWithoutThePathOrTheWholeAccount(t *testing.T) {
+	const account = "account-of-a-person"
+	const path = "/data/accounts/" + account + ".json"
+	for name, failure := range map[string]error{
+		"at a file":        fmt.Errorf("vault: %w", &fs.PathError{Op: "open", Path: path, Err: fs.ErrPermission}),
+		"replacing a file": &os.LinkError{Op: "rename", Old: path + ".tmp", New: path, Err: fs.ErrPermission},
+	} {
+		t.Run(name, func(t *testing.T) {
+			w := newWorld(t)
+			w.fill(t, northside, shop.Line{ItemID: milk, Quantity: 8})
+			q, err := w.p.Prepare(context.Background(), account, shop.Venue{ID: northside})
+			if err != nil {
+				t.Fatal(err)
+			}
+			store := &flakyStore{memAccounts: w.acc, err: failure}
+			store.arm()
+			w.p.Attempts = store
+			logged := logLines(t)
+			if _, err := w.p.Place(context.Background(), account, q.Code, q.StoreID, q.Total); err != nil {
+				t.Fatal(err)
+			}
+			if logged("account=accoun ") != 1 || logged("permission denied") != 1 || logged(account) != 0 || logged("/data") != 0 {
+				t.Fatalf("path %d, account %d, cause %d", logged("/data"), logged(account), logged("permission denied"))
+			}
+		})
 	}
 }
 

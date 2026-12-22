@@ -31,6 +31,7 @@ type flakyStore struct {
 	*memAccounts
 	mu   sync.Mutex
 	fail bool
+	err  error // what that write fails with, in place of a full disk
 }
 
 func (k *flakyStore) arm() {
@@ -45,6 +46,9 @@ func (k *flakyStore) Update(id string, fn func(*accounts.Record) error) error {
 	k.fail = false
 	k.mu.Unlock()
 	if failed {
+		if k.err != nil {
+			return k.err
+		}
 		return errors.New("disk full")
 	}
 	return k.memAccounts.Update(id, fn)

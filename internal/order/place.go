@@ -4,9 +4,11 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io/fs"
 	"log/slog"
 	"maps"
 	"net/http"
+	"os"
 	"slices"
 	"strconv"
 	"strings"
@@ -611,7 +613,7 @@ func (p *Placer) settle(account, key string, ordered bool, outcome, evidence str
 		return nil
 	})
 	if err != nil {
-		slog.Error("order: could not record what became of an attempt", "account", accounts.ShortID(account), "error", err)
+		slog.Error("order: could not record what became of an attempt", "account", accounts.ShortID(account), "error", pathless(err))
 	}
 	return out, err
 }
@@ -828,7 +830,7 @@ func (p *Placer) send(ctx context.Context, account, code string, q Quote, seen a
 			Reason: "another order at this store was made or settled while this one was being priced, so nothing was sent by this call",
 			Advice: "Look at order_history and tell the person before preparing anything again: a new order could buy the same things twice."}
 	case err != nil:
-		slog.Error("order: could not record an attempt, so nothing was sent", "account", accounts.ShortID(account), "error", err)
+		slog.Error("order: could not record an attempt, so nothing was sent", "account", accounts.ShortID(account), "error", pathless(err))
 		return Result{Status: StatusNeedsApp, Reason: "the order could not be recorded, so nothing was ordered"}, nil
 	}
 
@@ -1027,7 +1029,7 @@ func (p *Placer) removeBasket(ctx context.Context, account string, a accounts.At
 		return nil
 	})
 	if err != nil {
-		slog.Error("order: could not record that a basket is gone", "account", accounts.ShortID(account), "error", err)
+		slog.Error("order: could not record that a basket is gone", "account", accounts.ShortID(account), "error", pathless(err))
 	}
 	return end, nil
 }
@@ -1075,10 +1077,24 @@ func (p *Placer) finish(account, key string, state accounts.AttemptState, orderI
 		return nil
 	})
 	if err != nil {
-		slog.Error("order: could not record the end of an attempt", "account", accounts.ShortID(account), "error", err)
+		slog.Error("order: could not record the end of an attempt", "account", accounts.ShortID(account), "error", pathless(err))
 		return accounts.Attempt{}
 	}
 	return kept
+}
+
+// pathless is err as it may be logged: a file error's text names the record's file, which holds the
+// folder and the whole account id.
+func pathless(err error) error {
+	var at *fs.PathError
+	if errors.As(err, &at) {
+		return fmt.Errorf("%s: %w", at.Op, at.Err)
+	}
+	var link *os.LinkError
+	if errors.As(err, &link) {
+		return fmt.Errorf("%s: %w", link.Op, link.Err)
+	}
+	return err
 }
 
 // checked is id when it is shaped like a Wolt id, else "".
