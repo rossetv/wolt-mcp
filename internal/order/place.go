@@ -481,8 +481,8 @@ func usedAnswer(prior any) (Result, error) {
 // it may have been changed since; not
 // ordered, it is failed and ordering at the store opens again. That is refused while the order may
 // still be being sent; for ten minutes from the start of the attempt, unless ctx is marked with
-// WithPersonChecked, which skips that wait only, and not when Wolt does not know the order it named; while the order Wolt named for the attempt stands
-// or cannot be looked up; and unless the history reaches back to the attempt and shows no order
+// WithPersonChecked, which skips that wait only, and not when Wolt does not know the order it named; while the order Wolt named for the attempt stands,
+// and is not dated well before it, or cannot be looked up; and unless the history reaches back to the attempt and shows no order
 // there made since. Not ordered needs evidence. The store's unused codes are dropped. evidence is kept,
 // shortened, on the attempt.
 func (p *Placer) Resolve(ctx context.Context, account, storeID string, ordered bool, evidence string) (Result, error) {
@@ -722,6 +722,12 @@ func datedToAttempt(t *wolt.Tracking, a accounts.Attempt) bool {
 	return !t.PlacedAt.IsZero() && !t.PlacedAt.Before(a.StartedAt.Add(-ownClockSkew))
 }
 
+// madeWellBefore reports whether an order's details show it placed before the attempt started, by more
+// than the clocks can differ.
+func madeWellBefore(t *wolt.Tracking, a accounts.Attempt) bool {
+	return !t.PlacedAt.IsZero() && t.PlacedAt.Before(a.StartedAt.Add(-clockSkew))
+}
+
 // settle ends an attempt whose outcome is not known, as placed or failed, and returns it as kept.
 // A placed one keeps its basket pending until the basket is known to be gone.
 func (p *Placer) settle(account, key string, ordered bool, outcome, evidence string) (accounts.Attempt, error) {
@@ -760,6 +766,7 @@ func stillSending(ctx context.Context, a accounts.Attempt, sent time.Time, wait 
 
 // namedOrderGone refuses while the order Wolt named for the attempt stands at its store, or when
 // that cannot be told: a new order can be missing from the history, and for a while from its details.
+// One that its details date well before the attempt is another order, and does not count.
 func (p *Placer) namedOrderGone(ctx context.Context, account string, a accounts.Attempt) error {
 	if a.OrderID == "" {
 		return nil
@@ -787,6 +794,9 @@ func (p *Placer) namedOrderGone(ctx context.Context, account string, a accounts.
 	case err != nil || t == nil || t.OrderID != a.OrderID:
 		return &Refusal{Verb: VerbResolve, Reason: named("order", a.OrderID) + ", which Wolt named for the unclear order, could not be looked up",
 			Advice: "Try again shortly, or call resolve_order with ordered: that never sends anything, and it is the safe choice when unsure."}
+	case madeWellBefore(t, a):
+		// Sent after its start was recorded, the unclear order cannot be this one: Wolt named an earlier one.
+		return nil
 	case (t.StoreID == a.Store || t.StoreID == "") && t.StatusCode != "rejected" && t.StatusCode != "cancelled":
 		reason := "Wolt has " + named("order", a.OrderID) + ", which it named for the unclear order"
 		if datedToAttempt(t, a) {
@@ -796,7 +806,7 @@ func (p *Placer) namedOrderGone(ctx context.Context, account string, a accounts.
 		if t.PlacedAt.IsZero() {
 			reason += ", without the time it was placed, so it cannot be told whether it is that order"
 		} else {
-			reason += ", but it was made before the unclear order was started, so it may be another order"
+			reason += ", but it was made shortly before the unclear order was started, so it may be another order"
 		}
 		return &Refusal{Verb: VerbResolve, Reason: reason,
 			Advice: "Check it with track_order, and ask the person to look in the Wolt app. If it is the unclear order, or you cannot tell, " +

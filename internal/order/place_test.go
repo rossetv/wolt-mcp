@@ -1221,13 +1221,17 @@ func TestThePersonLookingInTheAppOpensTheStoreOnceTheSendIsSurelyOver(t *testing
 func TestNotOrderedLooksUpTheOrderWoltNamed(t *testing.T) {
 	for name, tc := range map[string]struct {
 		status      string // empty: Wolt knows no order by that id
+		before      time.Duration
+		undated     bool
 		lookupFails bool
 		refusal     string // empty: recorded as not ordered
 	}{
-		"that order is live":             {status: devwolt.StatusReceived, refusal: "call resolve_order with ordered"},
-		"that order cannot be looked up": {status: devwolt.StatusReceived, lookupFails: true, refusal: "could not be looked up"},
-		"that order was cancelled":       {status: "cancelled"},
-		"that order was rejected":        {status: "rejected"},
+		"that order is live":             {status: devwolt.StatusReceived, before: clockSkew, refusal: "call resolve_order with ordered"},
+		"that order is live and undated": {status: devwolt.StatusReceived, before: time.Hour, undated: true, refusal: "without the time it was placed"},
+		"that order is an earlier one":   {status: devwolt.StatusReceived, before: clockSkew + time.Second},
+		"that order cannot be looked up": {status: devwolt.StatusReceived, before: time.Hour, lookupFails: true, refusal: "could not be looked up"},
+		"that order was cancelled":       {status: "cancelled", before: time.Hour},
+		"that order was rejected":        {status: "rejected", before: time.Hour},
 		"Wolt knows no such order":       {},
 	} {
 		t.Run(name, func(t *testing.T) {
@@ -1236,9 +1240,9 @@ func TestNotOrderedLooksUpTheOrderWoltNamed(t *testing.T) {
 				w.fake.SetPurchaseMode(devwolt.PurchaseCut) // the order request makes no order of its own
 				id := "00000000000000000000dead"
 				if tc.status != "" {
-					// Dated long before the attempt, so the history check alone lets it pass.
-					id = w.fake.AddOrder(northside, map[string]int{milk: 8}, tc.status, noon.Add(-time.Hour))
+					id = w.fake.AddOrder(northside, map[string]int{milk: 8}, tc.status, noon.Add(-tc.before))
 				}
+				w.undated = map[string]bool{id: tc.undated}
 				w.answer = &wolt.Outcome{Kind: wolt.OutcomeUnknown, OrderID: id}
 				if _, err := w.place(w.milkOrder(t)); err != nil {
 					t.Fatal(err)
@@ -2626,6 +2630,21 @@ func TestAnOrderDatedToTheAttemptSettlesIt(t *testing.T) {
 	}
 }
 
+func TestAnEarlierOrderNamedForTheUnclearOneDoesNotHideALaterOne(t *testing.T) {
+	t.Parallel()
+	w := newWorld(t)
+	w.fake.SetPurchaseMode(devwolt.PurchaseCut)
+	earlier := w.fake.AddOrder(northside, map[string]int{milk: 8}, devwolt.StatusReceived, noon.Add(-time.Hour))
+	w.answer = &wolt.Outcome{Kind: wolt.OutcomeUnknown, OrderID: earlier}
+	if _, err := w.place(w.milkOrder(t)); err != nil {
+		t.Fatal(err)
+	}
+	later := w.fake.AddOrder(northside, map[string]int{milk: 8}, devwolt.StatusReceived, noon.Add(time.Second))
+	w.now = noon.Add(notOrderedAfter)
+	_, err := w.resolve(false)
+	refusedAs(t, err, VerbResolve, later, "may be that order")
+}
+
 // Advising "ordered" for an order that cannot be this one would record an order that may not exist.
 func TestNotOrderedSaysWhenTheNamedOrderMayBeAnother(t *testing.T) {
 	t.Parallel()
@@ -2634,8 +2653,8 @@ func TestNotOrderedSaysWhenTheNamedOrderMayBeAnother(t *testing.T) {
 		undated bool
 		says    []string
 	}{
-		"made before the attempt": {placed: noon.Add(-time.Hour),
-			says: []string{"made before the unclear order was started", "do not record this one as ordered", "order in the Wolt app"}},
+		"made shortly before the attempt": {placed: noon.Add(-5 * time.Minute),
+			says: []string{"made shortly before the unclear order was started", "do not record this one as ordered", "order in the Wolt app"}},
 		"without a time": {placed: noon, undated: true,
 			says: []string{"without the time it was placed", "do not record this one as ordered", "order in the Wolt app"}},
 		"made since the attempt": {placed: noon, says: []string{"call resolve_order with ordered: that never sends anything"}},

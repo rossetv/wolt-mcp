@@ -301,6 +301,14 @@ func (s *sim) Purchase(_ context.Context, tok string, r wolt.PurchaseRequest) wo
 		s.seq++
 		st.pending = fmt.Sprintf("%024x", s.seq)
 		out = wolt.Outcome{Kind: wolt.OutcomeUnknown, OrderID: st.pending}
+	case "named-earlier": // it went through, and Wolt named an earlier order at this store
+		out = wolt.Outcome{Kind: wolt.OutcomeUnknown}
+		for _, id := range s.order {
+			if o := s.orders[id]; o.store == st.id && o.login == tok {
+				out.OrderID = id
+			}
+		}
+		made()
 	case "named-other": // it went through, and Wolt named an order at the other store
 		made()
 		other := s.otherShop(st)
@@ -384,7 +392,7 @@ func (s *sim) DeleteBaskets(_ context.Context, tok string, ids []string) error {
 // simSteps are the steps a run draws from; preparing and placing come up most, so runs reach far.
 var simSteps = []string{
 	"prepare", "prepare", "prepare", "prepare elsewhere", "prepare elsewhere", "place last", "place last", "place last", "place any", "place earlier", "place earlier", "later 1", "later 5", "later 11", "later 60",
-	"next ok", "next lost", "next cut", "next named", "next named-not", "next named-other", "next refused",
+	"next ok", "next lost", "next cut", "next named", "next named-not", "next named-other", "next named-earlier", "next refused",
 	"lookup normal", "lookup cancelled", "lookup not found", "lookup error",
 	"delete fails", "delete works", "resolve ordered", "resolve not ordered", "resolve not ordered",
 	"refill new", "refill same", "refill same", "add now", "add while sending", "clear", "new id", "new id", "new id", "cancel", "link one", "link two",
