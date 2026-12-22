@@ -82,7 +82,7 @@ Environment variables in `deploy/.env`. A missing or wrong one is named in the l
 | `WOLT_MCP_KEY_FILE` | `/run/secrets/wolt_mcp_key` | The key; must be outside the data folder |
 | `WOLT_MCP_LISTEN` / `HEALTH_LISTEN` | `:8080` / `127.0.0.1:8081` | Site and `/mcp`; health check |
 
-A record the key cannot open is set aside as `<id>.json.unreadable`; a start removes it once 120 days have passed since it was last saved.
+A record the key cannot open is set aside as `<id>.json.unreadable`; a start removes it once it was last saved, and replaced by a record the key opens, over 120 days ago.
 
 ## Contributing
 

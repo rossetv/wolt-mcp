@@ -41,7 +41,7 @@ func (s *Store) sweepSetAside(now time.Time) {
 		}
 		age := now.Sub(info.ModTime())
 		said := fmt.Sprintf("%s (%d days old)", ShortID(m[1]), int(age/(24*time.Hour)))
-		if age > keepSetAside && os.Remove(filepath.Join(s.dir, e.Name())) == nil {
+		if age > keepSetAside && !s.replacedLately(m[1], now) && os.Remove(filepath.Join(s.dir, e.Name())) == nil {
 			removed = append(removed, said)
 		} else {
 			kept = append(kept, said)
@@ -51,8 +51,18 @@ func (s *Store) sweepSetAside(now time.Time) {
 		slog.Warn("removed set-aside account records last saved over 120 days ago", "accounts", removed)
 	}
 	if len(kept) > 0 {
-		slog.Warn("account records that could not be opened are still set aside; they are removed 120 days after their last save", "accounts", kept)
+		slog.Warn("account records that could not be opened are still set aside; they are removed 120 days after their last save, later if replaced since", "accounts", kept)
 	}
+}
+
+// replacedLately is true while the record that took a set-aside one's place does not open or is still new:
+// a record already old can have been set aside only just now, by a wrong key.
+func (s *Store) replacedLately(id string, now time.Time) bool {
+	rec, err := s.read(id)
+	if errors.Is(err, ErrNotFound) {
+		return false
+	}
+	return err != nil || now.Sub(rec.Created) <= keepSetAside
 }
 
 // HeldError refuses to turn ordering on: a record of this account that may remember an order was set aside.

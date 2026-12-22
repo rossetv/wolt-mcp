@@ -643,3 +643,32 @@ func TestOpeningTheStoreRemovesOnlySetAsideRecordsOlderThanTheKeptTime(t *testin
 		t.Errorf("the log does not name them by short id and age: %s", said)
 	}
 }
+
+func TestOpeningTheStoreKeepsAnOldSetAsideRecordUntilItsReplacementIsOld(t *testing.T) {
+	s, dir := newStore(t)
+	const old = 121 * 24 * time.Hour
+	for id, made := range map[string]time.Time{"new": time.Now(), "shut": time.Now(), "old": time.Now().Add(-old)} {
+		if err := s.Create(id, made); err != nil {
+			t.Fatal(err)
+		}
+		kept := filepath.Join(dir, "accounts", id+".json.unreadable")
+		if err := os.WriteFile(kept, []byte("x"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Chtimes(kept, time.Now().Add(-old), time.Now().Add(-old)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := os.WriteFile(filepath.Join(dir, "accounts", "shut.json"), []byte("x"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	New(s.v, dir, 5)
+
+	for id, want := range map[string]bool{"new": true, "shut": true, "old": false} {
+		_, err := os.Stat(filepath.Join(dir, "accounts", id+".json.unreadable"))
+		if got := err == nil; got != want {
+			t.Errorf("set-aside record of %q kept = %v, want %v", id, got, want)
+		}
+	}
+}
