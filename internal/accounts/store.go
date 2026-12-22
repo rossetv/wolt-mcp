@@ -274,7 +274,7 @@ func (s *Store) Create(id string, now time.Time) error {
 	return s.write(Record{ID: id, Created: now, LastUsed: now, State: NotLinked})
 }
 
-// setAside renames a record that cannot be opened, so the right key or a repair can still bring it back.
+// setAside renames a record that cannot be opened, so a repair can still bring it back.
 // The new name does not end in .json, so it is not listed. The caller holds the record's locks.
 func (s *Store) setAside(id string) error {
 	kept := s.path(id) + ".unreadable"
@@ -406,11 +406,17 @@ func (s *Store) List() ([]string, error) {
 	}
 	var ids []string
 	for _, e := range ents {
-		if name, ok := strings.CutSuffix(e.Name(), ".json"); ok && !e.IsDir() && validID(name) {
-			ids = append(ids, name)
+		if id, ok := recordID(e); ok {
+			ids = append(ids, id)
 		}
 	}
 	return ids, nil
+}
+
+// recordID is the account id of a record's file; ok is false for any other file.
+func recordID(e os.DirEntry) (id string, ok bool) {
+	id, ok = strings.CutSuffix(e.Name(), ".json")
+	return id, ok && !e.IsDir() && validID(id)
 }
 
 // each calls fn on every readable record; unreadable files are skipped.

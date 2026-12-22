@@ -598,6 +598,102 @@ func TestOrderingStaysOffForADayAfterARecordThatCouldNotBeReadWasLastSaved(t *te
 	}
 }
 
+// newKeyStore opens the data folder with another key than newStore's.
+func newKeyStore(t *testing.T, dir string) *Store {
+	t.Helper()
+	v, err := vault.New([]byte("fedcba9876543210fedcba9876543210"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	return New(v, dir, 50)
+}
+
+func TestAfterAKeyChangeOrderingStaysOffForADayAfterTheOldRecordsLastSave(t *testing.T) {
+	old, dir := newStore(t)
+	if err := old.Create("aa", noon); err != nil {
+		t.Fatal(err)
+	}
+	path := filepath.Join(dir, "accounts", "aa.json")
+	saved := time.Now().Add(-23 * time.Hour).Truncate(time.Second)
+	if err := os.Chtimes(path, saved, saved); err != nil {
+		t.Fatal(err)
+	}
+	s := newKeyStore(t, dir)
+	// Made before the old record's last save, as when the old key was put back for a while.
+	if err := s.Create("bb", saved.Add(-time.Hour)); err != nil {
+		t.Fatal(err)
+	}
+	turn := func(on bool) error {
+		return s.Update("bb", func(r *Record) error { r.Settings.Ordering = on; return nil })
+	}
+	if err := turn(false); err != nil {
+		t.Fatalf("a save that leaves ordering off: %v", err)
+	}
+	var held *HeldError
+	if err := turn(true); !errors.As(err, &held) || !held.Until.Equal(saved.Add(24*time.Hour)) {
+		t.Fatalf("turning ordering on an hour short of a day: %v", err)
+	}
+	over := time.Now().Add(-25 * time.Hour)
+	if err := os.Chtimes(path, over, over); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.Create("cc", noon); err != nil {
+		t.Fatal(err)
+	}
+	if err := turn(true); err != nil {
+		t.Fatalf("still held after a day, with only readable records saved since: %v", err)
+	}
+}
+
+func TestARecordThatCannotBeReadAtAllHoldsOrdering(t *testing.T) {
+	s, dir := newStore(t)
+	if err := s.Create("bb", noon); err != nil {
+		t.Fatal(err)
+	}
+	// Reading a folder fails, whoever runs the test.
+	if err := os.Symlink(t.TempDir(), filepath.Join(dir, "accounts", "aa.json")); err != nil {
+		t.Fatal(err)
+	}
+	var held *HeldError
+	if err := s.OrderingHeld("bb"); !errors.As(err, &held) {
+		t.Fatalf("got %v", err)
+	}
+}
+
+func TestTheOrderHistoryIsToBeCheckedWhileALostRecordStandsEvenAfterTheHold(t *testing.T) {
+	s, dir := newStore(t)
+	for _, id := range []string{"aa", "bb"} {
+		if err := s.Create(id, noon); err != nil {
+			t.Fatal(err)
+		}
+	}
+	over := time.Now().Add(-25 * time.Hour)
+	leave := func(name string) {
+		path := filepath.Join(dir, "accounts", name)
+		if err := os.WriteFile(path, []byte("damaged"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Chtimes(path, over, over); err != nil {
+			t.Fatal(err)
+		}
+	}
+	leave("aa.json.unreadable")
+	if err := s.OrderingHeld("aa"); err != nil {
+		t.Fatalf("held after a day: %v", err)
+	}
+	if !s.CheckHistory("aa") {
+		t.Error("the account whose record was set aside is told nothing")
+	}
+	if s.CheckHistory("bb") {
+		t.Error("another account is told of it")
+	}
+	// It may be of any account: a changed key gives its owner another id.
+	leave("cc.json")
+	if !s.CheckHistory("bb") {
+		t.Error("a record that does not open is not told of")
+	}
+}
+
 func TestOpeningTheStoreRemovesOnlySetAsideRecordsOlderThanTheKeptTime(t *testing.T) {
 	_, dir := newStore(t)
 	accts := filepath.Join(dir, "accounts")

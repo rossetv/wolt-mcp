@@ -74,7 +74,7 @@ func New(cfg config.Config, o Options) (*App, error) {
 		for i, id := range bad {
 			short[i] = accounts.ShortID(id)
 		}
-		log.Error("account records cannot be opened with this key (it is not the one they were made with, or the files are damaged); they are left out of the account cap; if the key was changed on purpose, delete the files by hand, otherwise put the right key back and they open again; one already set aside (<id>.json.unreadable) must also be renamed back",
+		log.Error("account records cannot be opened with this key (it is not the one they were made with, or the files are damaged); they are left out of the account cap; an order in them may have gone through, so nobody can turn ordering on until a day after their last save; if the key was changed on purpose, delete the files by hand after that day, not before, otherwise put the right key back and they open again",
 			"count", len(bad), "accounts", short)
 	}
 	sessions := accounts.NewSessions(store, client, accounts.Config{IdleAfter: cfg.IdleAfter, PurgeAfter: cfg.PurgeAfter, Log: log,
