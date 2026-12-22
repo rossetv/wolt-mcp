@@ -332,6 +332,43 @@ func TestUpdateLeavesAnItemWithChosenOptionsAloneAndSaysWhatToDo(t *testing.T) {
 	}
 }
 
+// unlisted is the stand-in going on listing the baskets as they were before the first change.
+func unlisted() http.Handler {
+	fake := devwolt.New(devwolt.Options{})
+	var first []byte
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method != http.MethodGet || !strings.HasSuffix(r.URL.Path, "/pages/baskets") {
+			fake.ServeHTTP(w, r)
+			return
+		}
+		if first == nil {
+			rec := httptest.NewRecorder()
+			fake.ServeHTTP(rec, r)
+			first = rec.Body.Bytes()
+		}
+		_, _ = w.Write(first)
+	})
+}
+
+func TestUpdateDoesNotCallTheBasketEmptyWhenWrittenLinesCannotBeReadBack(t *testing.T) {
+	t.Parallel()
+	c := updEnvVia(t, &updAccounts{}, unlisted())
+	out, said, err := updateBasket(t.Context(), c, UpdateIn{Store: updStore, Lines: []UpdateLine{{ItemID: updMilk, Quantity: qty(1)}}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	o := out.(updateOut)
+	if words(o)[updMilk] != "added" || strings.Contains(said, "empty") {
+		t.Errorf("words %v said %q", words(o), said)
+	}
+	if o.Basket.Slug != updStore || o.Basket.Subtotal != (Money{}) {
+		t.Errorf("basket %+v", o.Basket)
+	}
+	if !strings.Contains(o.Basket.Message, "view_baskets") || !strings.Contains(said, o.Basket.Message) {
+		t.Errorf("message %q said %q", o.Basket.Message, said)
+	}
+}
+
 // inCurrency is the stand-in with every answer's currency changed.
 func inCurrency(code string) http.Handler {
 	fake := devwolt.New(devwolt.Options{})

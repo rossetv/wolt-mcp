@@ -92,7 +92,7 @@ func updateBasket(ctx context.Context, c *Call, in UpdateIn) (any, string, error
 
 	var bill shop.Bill
 	var outcomes []shop.Outcome
-	wrote := false
+	wrote, unread := false, false
 	err = c.Session(ctx, func(ctx context.Context, tok string) error {
 		info, err := d.Wolt.VenueDynamic(ctx, tok, in.Store, addr.Lat, addr.Lon)
 		if err != nil {
@@ -111,6 +111,10 @@ func updateBasket(ctx context.Context, c *Call, in UpdateIn) (any, string, error
 			outcomes = outs
 		}
 		wrote = wrote || slices.ContainsFunc(outs, func(o shop.Outcome) bool { return o.Result.Changed() })
+		if unread = errors.Is(err, shop.ErrNotReadBack); unread {
+			bill = shop.Bill{Basket: basket, Subtotal: wolt.Money{Currency: basket.Currency}}
+			return nil
+		}
 		if err != nil {
 			return err
 		}
@@ -132,7 +136,7 @@ func updateBasket(ctx context.Context, c *Call, in UpdateIn) (any, string, error
 			asked[sent[i]] = o
 		}
 	}
-	return updateAnswer(d.Language, in.Store, asked, bill)
+	return updateAnswer(d.Language, in.Store, asked, bill, unread)
 }
 
 // maybeSaved adds to a failure after the write that the change may already be in the basket.
@@ -143,10 +147,15 @@ func maybeSaved(err error, site string) error {
 	return errors.Join(refuse("%s The change may already be saved; look with view_baskets before changing anything again.", problemText(err, site)), err)
 }
 
-func updateAnswer(lang, store string, asked []shop.Outcome, b shop.Bill) (any, string, error) {
+func updateAnswer(lang, store string, asked []shop.Outcome, b shop.Bill, unread bool) (any, string, error) {
 	view, err := renderBill(lang, b)
 	if err != nil {
 		return nil, "", err
+	}
+	if unread {
+		// No lines and no amounts would read as an empty basket, which invites sending the change again.
+		view.Subtotal = Money{}
+		view.Message = "The change was sent, but the basket could not be read back. Look with view_baskets before changing it again."
 	}
 	out := updateOut{Store: store, Results: make([]lineResult, len(asked)), Basket: view}
 	said := "Basket at " + store + "."

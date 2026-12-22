@@ -16,6 +16,9 @@ type Venue struct {
 
 var errNoVenue = errors.New("shop: the store needs an id, a slug and a currency")
 
+// ErrNotReadBack means lines were written but Wolt's next read did not list the basket.
+var ErrNotReadBack = errors.New("shop: the basket could not be read back")
+
 // FindBasket returns the basket at the venue, if there is one.
 func FindBasket(baskets []wolt.Basket, venueID string) (wolt.Basket, bool) {
 	for _, b := range baskets {
@@ -87,6 +90,9 @@ func Update(ctx context.Context, c *wolt.Client, tok, account string, v Venue, r
 		// Wolt drops an emptied basket; the store's name and link are known from before.
 		cur.ID, cur.Total, cur.Items = "", "", nil
 		after = cur
+		if len(lines) > 0 {
+			return orEmpty(after, v), outcomes, ErrNotReadBack
+		}
 	}
 	return orEmpty(after, v), outcomes, nil
 }
