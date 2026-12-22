@@ -329,6 +329,11 @@ func stdio(ctx context.Context, app *wire.App) error {
 		r.Settings.Ordering = app.Config.Ordering
 		return nil
 	}); err != nil {
+		var held *accounts.HeldError
+		if errors.As(err, &held) {
+			return fmt.Errorf("the server did not start, because WOLT_MCP_ORDERING is on and %w. "+
+				"To use baskets now, start it with WOLT_MCP_ORDERING off", err)
+		}
 		return err
 	}
 	served := make(chan error, 1)

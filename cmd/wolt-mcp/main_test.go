@@ -305,6 +305,26 @@ func TestASavedAccountTheKeyCannotOpenIsRefusedAndLeftAlone(t *testing.T) {
 	}
 }
 
+func TestAHeldAccountStopsStdioFromStartingAndSaysWhatToDo(t *testing.T) {
+	dir := localEnv(t)
+	linkLocal(t)
+	if err := os.WriteFile(filepath.Join(dir, "accounts", accounts.LocalID+".json.unreadable"), []byte("damaged"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("WOLT_MCP_ORDERING", "on")
+	err := run(t.Context(), []string{"stdio"}, nil, io.Discard, quiet)
+	var held *accounts.HeldError
+	if !errors.As(err, &held) {
+		t.Fatalf("got %v", err)
+	}
+	for _, want := range []string{"did not start", "WOLT_MCP_ORDERING is on", "could not be read", "Wolt order history",
+		held.UntilText(), "baskets", "WOLT_MCP_ORDERING off"} {
+		if !strings.Contains(err.Error(), want) {
+			t.Errorf("%q does not say %q", err, want)
+		}
+	}
+}
+
 // renewal waits until the pretend Wolt is asked for new tokens.
 func renewal(t *testing.T, pretend *devwolt.Server, after int) {
 	t.Helper()
