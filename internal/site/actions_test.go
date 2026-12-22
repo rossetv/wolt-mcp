@@ -169,7 +169,7 @@ func TestChoosingAnAddressAndACard(t *testing.T) {
 	g.lk.err = accounts.ErrNeedBasket
 	wantNotice(t, g.post(t, "alex@example.com", "/card", url.Values{"card_id": {"c1"}}), "needs_choice")
 	g.lk.err = wolt.ErrUnauthorized
-	wantNotice(t, g.post(t, "alex@example.com", "/address", url.Values{"address_id": {"a1"}}), "wolt_failed")
+	wantNotice(t, g.post(t, "alex@example.com", "/address", url.Values{"address_id": {"a1"}}), "wolt_refused")
 }
 
 func TestOrderingOnWithoutALimitIsSavedButSaysItIsRefused(t *testing.T) {
