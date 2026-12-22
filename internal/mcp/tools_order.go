@@ -44,7 +44,8 @@ func registerOrder(r *registry) {
 			"Even with person_checked_app, not_ordered is also refused for the first 90 seconds, while the order may still be being sent "+
 			"(wait and try again); while Wolt still shows the order it named for it as neither rejected nor cancelled, or does not answer about it "+
 			"(until the 10 minutes are over it is also refused while Wolt cannot find that order; after them that does not refuse it); "+
-			"and when Wolt gives only the newest orders and they do not reach back to before this order was started, which proves nothing.",
+			"and when Wolt gives only the newest orders and they do not reach back to before this order was started, which proves nothing. "+
+			"not_ordered is also refused, whatever the person checked, while the history lists an order at that store without details or without a date.",
 		true, resolveOrder)
 	writeTool(r, "set_order_limit",
 		"Set the most the person allows for one order. This changes how much Claude can spend: only use it when the person says the amount "+
@@ -256,7 +257,7 @@ type resolveIn struct {
 	Outcome  string `json:"outcome" jsonschema:"ordered or not_ordered"`
 	Evidence string `json:"evidence,omitempty" jsonschema:"a short note of what shows the outcome, such as an order email from Wolt, a card transaction or what the person saw in the Wolt app; required for not_ordered"`
 	// PersonChecked is for a person who looked in the Wolt app and found no such order.
-	PersonChecked bool `json:"person_checked_app,omitempty" jsonschema:"true only when the person looked in the Wolt app themselves; lets not_ordered be recorded before the 10 minutes are over. It is still refused in the first 90 seconds; while Wolt shows the order it named as neither rejected nor cancelled, does not answer about it, or cannot find it yet; and when the history shows a later order or does not reach back far enough"`
+	PersonChecked bool `json:"person_checked_app,omitempty" jsonschema:"true only when the person looked in the Wolt app themselves; lets not_ordered be recorded before the 10 minutes are over. It is still refused in the first 90 seconds; while Wolt shows the order it named as neither rejected nor cancelled, does not answer about it, or cannot find it yet; and when the history shows a later order, does not reach back far enough or lists an order at that store without details or a date"`
 }
 
 type resolveOut struct {
