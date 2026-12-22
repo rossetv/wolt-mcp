@@ -594,8 +594,21 @@ func (p *Placer) namedOrderGone(ctx context.Context, account string, a accounts.
 		return &Refusal{Verb: VerbResolve, Reason: named("order", a.OrderID) + ", which Wolt named for the unclear order, could not be looked up",
 			Advice: "Try again shortly, or call resolve_order with ordered: that never sends anything, and it is the safe choice when unsure."}
 	case (t.StoreID == a.Store || t.StoreID == "") && t.StatusCode != "rejected" && t.StatusCode != "cancelled":
-		return &Refusal{Verb: VerbResolve, Reason: "Wolt has " + named("order", a.OrderID) + ", which it named for the unclear order",
-			Advice: "Check it with track_order, and call resolve_order with ordered: that never sends anything."}
+		reason := "Wolt has " + named("order", a.OrderID) + ", which it named for the unclear order"
+		if datedToAttempt(t, a) {
+			return &Refusal{Verb: VerbResolve, Reason: reason,
+				Advice: "Check it with track_order, and call resolve_order with ordered: that never sends anything."}
+		}
+		if t.PlacedAt.IsZero() {
+			reason += ", without the time it was placed, so it cannot be told whether it is that order"
+		} else {
+			reason += ", but it was made before the unclear order was started, so it may be another order"
+		}
+		return &Refusal{Verb: VerbResolve, Reason: reason,
+			Advice: "Check it with track_order, and ask the person to look in the Wolt app. If it is the unclear order, or you cannot tell, " +
+				"call resolve_order with ordered: that never sends anything. If it is certainly another order and they find no other, " +
+				"do not record this one as ordered: it cannot be recorded as not ordered while Wolt shows that order as neither rejected " +
+				"nor cancelled, so this server keeps ordering at this store blocked, and the person can order in the Wolt app."}
 	}
 	return nil
 }

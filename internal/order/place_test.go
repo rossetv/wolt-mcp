@@ -1744,3 +1744,40 @@ func TestAnOrderDatedToTheAttemptSettlesIt(t *testing.T) {
 		})
 	}
 }
+
+// Advising "ordered" for an order that cannot be this one would record an order that may not exist.
+func TestNotOrderedSaysWhenTheNamedOrderMayBeAnother(t *testing.T) {
+	t.Parallel()
+	for name, tc := range map[string]struct {
+		placed  time.Time
+		undated bool
+		says    []string
+	}{
+		"made before the attempt": {placed: noon.Add(-time.Hour),
+			says: []string{"made before the unclear order was started", "do not record this one as ordered", "order in the Wolt app"}},
+		"without a time": {placed: noon, undated: true,
+			says: []string{"without the time it was placed", "do not record this one as ordered", "order in the Wolt app"}},
+		"made since the attempt": {placed: noon, says: []string{"call resolve_order with ordered: that never sends anything"}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			w := newWorld(t)
+			w.fake.SetPurchaseMode(devwolt.PurchaseCut)
+			id := w.fake.AddOrder(northside, map[string]int{milk: 8}, devwolt.StatusReceived, tc.placed)
+			w.undated = map[string]bool{id: tc.undated}
+			w.answer = &wolt.Outcome{Kind: wolt.OutcomeUnknown, OrderID: id}
+			if _, err := w.place(w.milkOrder(t)); err != nil {
+				t.Fatal(err)
+			}
+			w.now = noon.Add(notOrderedAfter)
+			_, err := w.resolve(false)
+			refusedAs(t, err, VerbResolve, tc.says...)
+			if len(tc.says) == 1 && strings.Contains(err.Error(), "do not record") {
+				t.Errorf("err = %v", err)
+			}
+			if a := w.acc.attempts(); a[0].State != accounts.AttemptUnknown {
+				t.Fatalf("attempts = %+v", a)
+			}
+		})
+	}
+}
