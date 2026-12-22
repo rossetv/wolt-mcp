@@ -220,6 +220,17 @@ func TestPixelCapIsFourMegapixels(t *testing.T) {
 	}
 }
 
+func TestEachSideIsCappedAt8192(t *testing.T) {
+	for _, c := range []struct {
+		w, h uint32
+		ok   bool
+	}{{8192, 1, true}, {1, 8192, true}, {8193, 1, false}, {1, 8193, false}} {
+		if _, err := checkHeader(pngHeader(c.w, c.h)); (err == nil) != c.ok {
+			t.Errorf("%dx%d: %v", c.w, c.h, err)
+		}
+	}
+}
+
 func TestOnlyOnePictureIsHandledAtATimeAcrossFetchers(t *testing.T) {
 	var now, peak atomic.Int32
 	h := http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {

@@ -22,11 +22,12 @@ import (
 )
 
 const (
-	maxBytes     = 2 << 20
-	maxPixels    = 4_000_000
-	maxSide      = 512
-	jpegQuality  = 80
-	fetchTimeout = 20 * time.Second
+	maxBytes      = 2 << 20
+	maxPixels     = 4_000_000
+	maxSourceSide = 8192 // the decoder and the scaler hold whole rows, so a thin, very long picture is costly too
+	maxSide       = 512
+	jpegQuality   = 80
+	fetchTimeout  = 20 * time.Second
 )
 
 var allowedHosts = map[string]bool{
@@ -176,7 +177,8 @@ func checkHeader(body []byte) (image.Config, error) {
 	if err != nil {
 		return cfg, errors.New("images: not a JPEG, PNG or WebP picture")
 	}
-	if cfg.Width <= 0 || cfg.Height <= 0 || cfg.Width*cfg.Height > maxPixels {
+	if cfg.Width <= 0 || cfg.Height <= 0 ||
+		cfg.Width > maxSourceSide || cfg.Height > maxSourceSide || cfg.Width*cfg.Height > maxPixels {
 		return cfg, errors.New("images: picture has too many pixels")
 	}
 	return cfg, nil
