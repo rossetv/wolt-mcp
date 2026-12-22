@@ -40,7 +40,10 @@ func registerOrder(r *registry) {
 			"An order missing from order_history is NOT proof that nothing was ordered: Wolt can take a while to list a new order. "+
 			"not_ordered needs evidence, and is refused until 10 minutes after the order was started (the answer says when to try again) "+
 			"unless the person looked in the Wolt app themselves and you set person_checked_app to true; it is refused whenever the history "+
-			"shows a later order at that store. ordered is accepted at any time and never sends anything.",
+			"shows a later order at that store. ordered is accepted at any time and never sends anything. "+
+			"Even with person_checked_app, not_ordered is also refused for the first 90 seconds, while the order may still be being sent "+
+			"(wait and try again); while an order Wolt named for it is live or cannot be looked up; and when the order history Wolt gives "+
+			"is cut off before the order was started, which proves nothing.",
 		true, resolveOrder)
 	writeTool(r, "set_order_limit",
 		"Set the most the person allows for one order. This changes how much Claude can spend: only use it when the person says the amount "+
@@ -224,7 +227,7 @@ type resolveIn struct {
 	Outcome  string `json:"outcome" jsonschema:"ordered or not_ordered"`
 	Evidence string `json:"evidence,omitempty" jsonschema:"a short note of what shows the outcome, such as an order email from Wolt, a card transaction or what the person saw in the Wolt app; required for not_ordered"`
 	// PersonChecked is for a person who looked in the Wolt app and found no such order.
-	PersonChecked bool `json:"person_checked_app,omitempty" jsonschema:"true only when the person looked in the Wolt app themselves; lets not_ordered be recorded before the 10 minutes are over, never when the history shows a later order"`
+	PersonChecked bool `json:"person_checked_app,omitempty" jsonschema:"true only when the person looked in the Wolt app themselves; lets not_ordered be recorded before the 10 minutes are over, never in the first 90 seconds, while an order Wolt named stands or cannot be looked up, or when the history shows a later order or does not reach back far enough"`
 }
 
 type resolveOut struct {
