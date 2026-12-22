@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"testing"
+	"time"
 
 	"github.com/rossetv/wolt-mcp/internal/devwolt"
 	"github.com/rossetv/wolt-mcp/internal/wolt"
@@ -127,5 +128,39 @@ func TestAChoiceIsRefusedWhenTheAccountWasLinkedAgainSinceTheListWasRead(t *test
 		if s := e.state(t).Settings; s.AddressID != "" || s.CardID != "" {
 			t.Errorf("%s: a choice from before the link was saved: %+v", name, s)
 		}
+	}
+}
+
+func TestAChoiceReadsNoListWhileALinkIsBeingWritten(t *testing.T) {
+	e := newEnv(t).linked(t)
+	// As a link does: the count goes up inside the record's update, before the record is written.
+	counted, write := make(chan struct{}), make(chan struct{})
+	written := make(chan error, 1)
+	go func() {
+		written <- e.store.Update(e.id, func(*Record) error {
+			e.sess.mu.Lock()
+			e.sess.links[e.id]++
+			e.sess.mu.Unlock()
+			close(counted)
+			<-write
+			return nil
+		})
+	}()
+	<-counted
+	asked := make(chan struct{})
+	e.onPath("/v2/delivery/info", func() { close(asked) })
+	chosen := make(chan error, 1)
+	go func() { chosen <- e.sess.ChooseAddress(context.Background(), e.id, "no-such-address") }()
+	select {
+	case <-asked:
+		t.Error("the list was read with the session the link was about to replace")
+	case <-time.After(200 * time.Millisecond):
+	}
+	close(write)
+	if err := <-written; err != nil {
+		t.Fatal(err)
+	}
+	if err := <-chosen; !errors.Is(err, ErrNoSuchChoice) {
+		t.Fatalf("err = %v", err)
 	}
 }
