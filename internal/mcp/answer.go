@@ -116,7 +116,7 @@ func problemText(err error, site string) string {
 	case errors.Is(err, errTimeout):
 		return "That took too long. Try again."
 	case stepped:
-		return "Something went wrong on the server when asking for " + at.Step + ". Try again, or use the Wolt app."
+		return "Something went wrong on the server when asking for " + at.Step + ". " + onlyThisCall + "."
 	}
 	return "Something went wrong on the server. Try again, or use the Wolt app."
 }

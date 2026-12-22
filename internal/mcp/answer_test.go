@@ -97,7 +97,8 @@ func TestLocalModeAnswersPointToCommandsAndNotToASite(t *testing.T) {
 func TestAnAnswerOfAnUnexpectedShapeNamesTheStep(t *testing.T) {
 	t.Parallel()
 	err := &order.StepError{Step: "the bill", Err: errors.New("json: cannot unmarshal")}
-	if got := problemText(err, "https://wolt.example.test"); !strings.Contains(got, "the bill") || strings.Contains(got, "json") {
+	got := problemText(err, "https://wolt.example.test")
+	if !strings.Contains(got, "the bill") || !claimsOnlyThisCall(got) || strings.Contains(got, "json") || strings.Contains(got, "Wolt app") {
 		t.Errorf("said %q", got)
 	}
 }
