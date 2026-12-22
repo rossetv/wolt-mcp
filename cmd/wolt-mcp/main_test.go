@@ -207,6 +207,33 @@ func TestOnlyStdioWritesTheLocalOrderingSetting(t *testing.T) {
 	}
 }
 
+func TestALinkKeepsWhatStdioSaidWhileItWasAtWolt(t *testing.T) {
+	_, pretend := localWolt(t)
+	t.Setenv("WOLT_MCP_ORDERING", "on")
+	linkLocal(t)
+	serveNobody(t)
+	pretend.Delay(200 * time.Millisecond)
+	asked := len(pretend.Calls())
+	linked := make(chan error, 1)
+	in := strings.NewReader("https://wolt.com/en/me/magic_login?token=" + devwolt.DevSignInToken + "\n")
+	go func() { linked <- run(t.Context(), []string{"link"}, in, io.Discard, quiet) }()
+	renewal(t, pretend, asked)
+	t.Setenv("WOLT_MCP_ORDERING", "off")
+	serveNobody(t)
+	if err := <-linked; err != nil {
+		t.Fatal(err)
+	}
+	if err := local(t.Context(), quiet, func(app *wire.App) error {
+		s, err := app.Deps.Accounts.Settings(t.Context(), accounts.LocalID)
+		if s.Ordering {
+			t.Error("the link put back the ordering stdio had turned off meanwhile")
+		}
+		return err
+	}); err != nil {
+		t.Fatal(err)
+	}
+}
+
 // snapshot reads every file of the local account's folder.
 func snapshot(t *testing.T, dir string) map[string]string {
 	t.Helper()

@@ -46,6 +46,8 @@ type Config struct {
 	PurgeAfter time.Duration    // accounts unused this long are deleted
 	Now        func() time.Time // the clock; time.Now when nil
 	Log        *slog.Logger     // slog.Default() when nil
+	// KeepOrdering leaves Settings.Ordering alone at a link, for when it is not the person's choice to make again.
+	KeepOrdering bool
 }
 
 // Sessions keeps each linked person's Wolt session working.
@@ -79,6 +81,9 @@ func NewSessions(store *Store, client *wolt.Client, cfg Config) *Sessions {
 	}
 	return &Sessions{store: store, wolt: client, cfg: cfg, unsaved: map[string]unsaved{}, links: map[string]int{}}
 }
+
+// KeepOrdering sets Config.KeepOrdering, for local mode. Call it before the first link.
+func (s *Sessions) KeepOrdering() { s.cfg.KeepOrdering = true }
 
 // Client returns the shared Wolt client.
 func (s *Sessions) Client() *wolt.Client { return s.wolt }
@@ -480,10 +485,12 @@ func (s *Sessions) link(ctx context.Context, id string, exchange func(context.Co
 		r.Session = &Session{Access: t.Access, Refresh: t.Refresh, ExpiresAt: t.ExpiresAt, RefreshedAt: now}
 		r.State = Linked
 		r.LastUsed = now
-		// It may be another Wolt account: its addresses and cards are not these, and ordering is a new choice.
+		// It may be another Wolt account: its addresses and cards are not these, and on the site ordering is a new choice.
 		r.Settings.AddressID, r.Settings.AddressName = "", ""
 		r.Settings.CardID, r.Settings.CardLabel = "", ""
-		r.Settings.Ordering = false
+		if !s.cfg.KeepOrdering {
+			r.Settings.Ordering = false
+		}
 		s.mu.Lock()
 		s.links[id]++
 		s.mu.Unlock()

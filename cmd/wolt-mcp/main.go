@@ -216,6 +216,8 @@ func local(ctx context.Context, log *slog.Logger, fn func(*wire.App) error) erro
 	if _, err := app.Store.Get(accounts.LocalID); errors.Is(err, accounts.ErrUnreadable) {
 		return cannotOpen(cfg)
 	}
+	// Only the stdio server's own setting turns local ordering on or off, so a link must not.
+	app.Sessions.KeepOrdering()
 	if err := app.Store.Create(accounts.LocalID, time.Now()); err != nil {
 		return err
 	}
@@ -290,10 +292,6 @@ func link(ctx context.Context, in io.Reader, out io.Writer, log *slog.Logger) er
 		if strings.HasPrefix(pasted, "https://") {
 			do = app.Sessions.LinkWithSignInLink
 		}
-		was, err := app.Store.Get(accounts.LocalID)
-		if err != nil {
-			return err
-		}
 		msg := "linked"
 		switch err := do(ctx, accounts.LocalID, pasted); {
 		case errors.Is(err, accounts.ErrLinkUnchecked):
@@ -301,14 +299,7 @@ func link(ctx context.Context, in io.Reader, out io.Writer, log *slog.Logger) er
 		case err != nil:
 			return err
 		}
-		// A new link turns ordering off, as a site visitor must opt in again; here only stdio's setting counts.
-		if err := app.Store.Update(accounts.LocalID, func(r *accounts.Record) error {
-			r.Settings.Ordering = was.Settings.Ordering
-			return nil
-		}); err != nil {
-			return err
-		}
-		_, err = fmt.Fprintln(out, msg)
+		_, err := fmt.Fprintln(out, msg)
 		return err
 	})
 }
