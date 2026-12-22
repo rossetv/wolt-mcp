@@ -24,7 +24,7 @@ func registerHistory(r *registry) {
 			"The item ids can go to update_basket to order the same things again: pass grams, not quantity, for a line that shows grams. "+
 			"An order's store field is what search_items and update_basket take as store. "+
 			"placed is in local time with no zone named. placed_utc, which matches the UTC times in order messages, "+
-			"is given for orders on their way; track_order with its id gives it for any other order. "+
+			"is given for orders on their way; track_order with its id gives it for other orders Wolt still follows. "+
 			"A problem field says what is missing from an order.", orderHistory)
 	readTool(r, "track_order",
 		"Check an order's live status in Wolt's words, its expected arrival, the delivery code the courier asks for, "+
@@ -210,7 +210,7 @@ func orderHistory(ctx context.Context, c *Call, in historyIn) (any, string, erro
 	}
 	return out, fmt.Sprintf("%d order(s), newest first. To order the same again, pass the item ids and quantities (grams for items sold by weight) to update_basket. "+
 		"The placed times are local, with no zone named; order messages use UTC. placed_utc gives that "+
-		"for orders on their way; for any other order, track_order with its id gives it.", len(out.Orders)) + countNote(out.Orders), nil
+		"for orders on their way; for other orders Wolt still follows, track_order with its id gives it.", len(out.Orders)) + countNote(out.Orders), nil
 }
 
 type trackIn struct {
