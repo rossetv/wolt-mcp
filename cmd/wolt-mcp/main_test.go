@@ -409,7 +409,17 @@ func TestAStopDoesNotWaitPastItsDeadlineForTheSweep(t *testing.T) {
 		t.Fatal(err)
 	}
 	held, release := make(chan struct{}), make(chan struct{})
-	t.Cleanup(func() { close(release) })
+	t.Cleanup(func() {
+		close(release)
+		// The freed sweep writes in the data folder, which is removed next: wait until it is done with the account.
+		for range 500 {
+			if _, err := app.Store.Get(id); errors.Is(err, accounts.ErrNotFound) {
+				return
+			}
+			time.Sleep(10 * time.Millisecond)
+		}
+		t.Error("the sweep did not purge the account once it was released")
+	})
 	go func() {
 		_ = app.Store.Update(id, func(*accounts.Record) error {
 			close(held)
