@@ -43,7 +43,7 @@ const (
 	historyChecked = 50
 	// proofLookups is how many of the oldest orders of a cut-off history are looked up for a date.
 	proofLookups = 5
-	// justPlaced is how long after it started a placed order is named where its store has no basket.
+	// justPlaced is how long after it started a placed order is named to who prepares another at its store.
 	justPlaced = 24 * time.Hour
 )
 
@@ -186,7 +186,8 @@ const findOut = "Find out whether it went through before ordering here again: ch
 // Prepare prices the person's basket at the store and, when the order can be placed safely, keeps
 // a quote under a new single-use code. It refuses while an earlier order at the store is not
 // settled. A refusal is a *Refusal. When the call first recorded an earlier order there as placed, or
-// a placed one's basket as gone, the quote's Earlier says so, and a failure is a *SettledError.
+// a placed one's basket as gone, the quote's Earlier says so, and a failure is a *SettledError. Earlier
+// also names an order placed there within the last day.
 func (p *Placer) Prepare(ctx context.Context, account string, v shop.Venue) (q Quote, err error) {
 	defer shop.Lock(account, v.ID)()
 	settled, err := p.gate(ctx, account, v.ID, VerbPrepare)
@@ -222,27 +223,40 @@ func (p *Placer) Prepare(ctx context.Context, account string, v shop.Venue) (q Q
 			q.placed = append(q.placed, a.Key)
 		}
 	}
-	return p.Preparer.Quotes.Add(q)
+	q, err = p.Preparer.Quotes.Add(q)
+	if last, ok := p.justPlacedAt(rec, v.ID); ok && err == nil {
+		q.Earlier = placedHere(last) + "make sure that this is meant to be another one."
+	}
+	return q, err
 }
 
-// namePlaced changes a no-basket refusal when the latest attempt at the store is an order placed
-// within justPlaced: its basket is gone for that reason, and filling it again may buy things twice.
-func (p *Placer) namePlaced(account, storeID string, ref *Refusal) {
-	rec, err := p.Attempts.Get(account)
-	if err != nil {
-		return
-	}
+// justPlacedAt gives the latest attempt at the store when it is an order placed within justPlaced.
+func (p *Placer) justPlacedAt(rec accounts.Record, storeID string) (accounts.Attempt, bool) {
 	var last accounts.Attempt
 	for _, a := range rec.Attempts {
 		if a.Store == storeID && !a.StartedAt.Before(last.StartedAt) {
 			last = a
 		}
 	}
-	if last.State != accounts.AttemptPlaced || p.now().Sub(last.StartedAt) >= justPlaced {
+	return last, last.State == accounts.AttemptPlaced && p.now().Sub(last.StartedAt) < justPlaced
+}
+
+// placedHere names an order placed at the store, up to what to do about it.
+func placedHere(a accounts.Attempt) string {
+	return "An order was placed here: " + startedFor(a) + ". See it with order_history, and "
+}
+
+// namePlaced changes a no-basket refusal when an order was just placed at the store: its basket is
+// gone for that reason, and filling it again may buy things twice.
+func (p *Placer) namePlaced(account, storeID string, ref *Refusal) {
+	rec, err := p.Attempts.Get(account)
+	if err != nil {
 		return
 	}
-	ref.Advice = "An order was placed here: " + startedFor(last) + ". See it with order_history, and do not order the same " +
-		"things again unless the person wants a second order; only then add items with update_basket and prepare again."
+	if last, ok := p.justPlacedAt(rec, storeID); ok {
+		ref.Advice = placedHere(last) + "do not order the same things again unless the person wants a second order; " +
+			"only then add items with update_basket and prepare again."
+	}
 }
 
 // startedFor names the order of an attempt, with when it was started and its total.

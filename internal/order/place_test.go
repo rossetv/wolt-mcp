@@ -2028,6 +2028,9 @@ func TestACallThatSettlesAnEarlierOrderAsPlacedSaysSoWhateverComesNext(t *testin
 			t.Fatal(err)
 		}
 		says(t, told, id)
+		if strings.Count(told, id) != 1 {
+			t.Errorf("told twice: %q", told)
+		}
 	})
 	t.Run("placing another code", func(t *testing.T) {
 		t.Parallel()
@@ -2063,6 +2066,25 @@ func TestANoBasketAnswerNamesAnOrderJustPlacedAtTheStoreForADay(t *testing.T) {
 	refusedAs(t, err, VerbPrepare, "update_basket first")
 	if strings.Contains(err.Error(), res.OrderID) {
 		t.Fatalf("an old order is still named: %v", err)
+	}
+}
+
+func TestAQuoteNamesAnOrderJustPlacedAtTheStoreForADay(t *testing.T) {
+	t.Parallel()
+	w := newWorld(t)
+	res, err := w.place(w.milkOrder(t))
+	if err != nil || res.Status != StatusPlaced {
+		t.Fatalf("result = %+v, %v", res, err)
+	}
+	// Each time, not only the first.
+	for range 2 {
+		if q := w.milkOrder(t); !strings.Contains(q.Earlier, "order "+res.OrderID+", started 2026-01-05 12:00 UTC for "+moneyText(q.Total)) {
+			t.Fatalf("earlier = %q", q.Earlier)
+		}
+	}
+	w.now = noon.Add(25 * time.Hour)
+	if q := w.milkOrder(t); q.Earlier != "" {
+		t.Fatalf("an old order is still named: %q", q.Earlier)
 	}
 }
 
