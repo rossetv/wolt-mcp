@@ -697,9 +697,9 @@ func TestAStopOfStdioDoesNotWaitWithoutLimitForACallUnderWay(t *testing.T) {
 	}), nil))
 	ended := make(chan error, 1)
 	go func() { ended <- run(ctx, []string{"stdio"}, nil, io.Discard, log) }()
-	send(`{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-06-18","capabilities":{},"clientInfo":{"name":"t","version":"1"}}}`)
+	send(`{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-06-18","capabilities":{},"clientInfo":{"name":"t","version":"1"}}}`) //nolint:misspell // protocol method name
 	answered("1")
-	send(`{"jsonrpc":"2.0","method":"notifications/initialized"}`)
+	send(`{"jsonrpc":"2.0","method":"notifications/initialized"}`) //nolint:misspell // protocol method name
 	pretend.Delay(time.Second)
 	asked := len(pretend.Calls())
 	send(`{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"view_baskets","arguments":{}}}`)
