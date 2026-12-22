@@ -186,7 +186,7 @@ func screen(w http.ResponseWriter, r *http.Request) (status int, reason string) 
 	// The SDK's own decoder, so both read the same method.
 	msg, err := jsonrpc.DecodeMessage(body)
 	if req, ok := msg.(*jsonrpc.Request); err == nil && ok && req.Method == "subscriptions/listen" {
-		// It would hold a stream open for notices this server never sends.
+		// This server sends no notices, so it offers no stream to listen on.
 		rpcError(w, http.StatusNotFound, req.ID.Raw(), jsonrpc.CodeMethodNotFound, "subscriptions/listen is not supported.")
 		return http.StatusNotFound, "subscriptions/listen"
 	}

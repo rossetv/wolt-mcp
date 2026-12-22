@@ -5,7 +5,7 @@ import (
 	"sync"
 )
 
-// callsAtOnce is how many tool calls one person may have in progress, so one cannot take the shared rate to Wolt from the rest.
+// callsAtOnce is how many tool calls one person may have in progress; the rate to Wolt is shared by everyone.
 const callsAtOnce = 4
 
 // gate counts each account's tool calls in progress. An account with none has no entry.
