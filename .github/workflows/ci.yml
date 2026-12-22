@@ -77,7 +77,7 @@ jobs:
         with:
           go-version-file: go.mod
 
-      - run: go test -p 4 ./...
+      - run: go test -race -p 4 ./...
 
   lint:
     name: Lint (gofmt, go vet, golangci-lint)
