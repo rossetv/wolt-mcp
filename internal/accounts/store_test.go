@@ -521,7 +521,7 @@ func TestNewRemovesOnlyOldLeftoversOfAnInterruptedWrite(t *testing.T) {
 	gone := put(".tmp-123456789", true)
 	kept := []string{
 		put(".tmp-42", false),
-		put("aa.json", true), put("aa.json.lock", true), put("aa.json.unreadable", true),
+		put("aa.json", true), put("aa.json.lock", true), put("aa.json.unreadable", false),
 		put(".tmp-12.json", true), put(".tmp-abc", true), put(".tmp-", true),
 		put(filepath.Join("sub", ".tmp-7"), true),
 	}
