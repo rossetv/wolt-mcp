@@ -10,6 +10,8 @@ import (
 	"sync"
 	"time"
 
+	"github.com/modelcontextprotocol/go-sdk/jsonrpc"
+
 	"github.com/rossetv/wolt-mcp/internal/access"
 	"github.com/rossetv/wolt-mcp/internal/accounts"
 )
@@ -23,6 +25,12 @@ const (
 	requestsAtOnce = 16
 	// seatWait, with callTimeout after it, stays under the web server's time limit for an answer.
 	seatWait = 10 * time.Second
+	// maxPeek is how much is read of a request past callsInLine, enough to find its id and too little to fill the memory.
+	maxPeek = 4 << 10
+	// maxID caps, in bytes, the text of a request id that is repeated in a refusal.
+	maxID = 128
+	// codeNotStarted is from the range JSON-RPC leaves to servers.
+	codeNotStarted = -32000
 )
 
 // gate counts each account's calls in progress. An account with none has no entry.
@@ -117,31 +125,40 @@ func (l *Limit) Handler(part access.Part, next http.Handler) http.Handler {
 			return
 		}
 		id := l.d.IDs.AccountID(email)
+		s, users, forget := l.persons.join(id)
+		defer forget()
+		most := maxBody
+		if users > callsInLine {
+			most = maxPeek
+		}
+		r = r.WithContext(context.WithValue(r.Context(), seatedKey{}, true))
+		body, err := readAhead(r, most)
 		// Every refusal is written, even to a client that seems gone: an empty answer would go out as a 200.
 		refuse := func(status int, said string) {
 			if r.Context().Err() == nil || status == http.StatusRequestTimeout {
 				l.d.Log.Warn("request refused before it started", "account", accounts.ShortID(id), "status", status)
 			}
 			w.Header().Set("Cache-Control", "no-store")
+			if part == access.MCP {
+				rpcError(w, status, requestID(body), codeNotStarted, said+" This call was not started: it ordered and changed nothing.")
+				return
+			}
 			http.Error(w, said, status)
 		}
 		busy := func() {
 			w.Header().Set("Retry-After", "5")
 			refuse(http.StatusServiceUnavailable, "Too many requests at once. Try again in a moment.")
 		}
-		s, users, forget := l.persons.join(id)
-		defer forget()
-		if users > callsInLine {
-			busy()
-			return
-		}
-		r = r.WithContext(context.WithValue(r.Context(), seatedKey{}, true))
-		if err := readAhead(r); err != nil {
+		if err != nil {
 			status := http.StatusBadRequest
 			if errors.Is(err, os.ErrDeadlineExceeded) {
 				status = http.StatusRequestTimeout
 			}
 			refuse(status, "The request did not arrive whole. Try again.")
+			return
+		}
+		if users > callsInLine {
+			busy()
 			return
 		}
 
@@ -175,21 +192,35 @@ func take(ctx context.Context, c chan struct{}) bool {
 	return false
 }
 
-// readAhead takes in the body, up to more than any handler accepts, and fails when it does not arrive. The
-// server notices that a client has gone only once the body is read, and a slow body then holds no seat.
-func readAhead(r *http.Request) error {
-	n := r.ContentLength
-	if n < 0 || n > maxBody {
-		n = maxBody
+// readAhead takes in the body, up to most bytes and one more, and fails when it does not arrive. What it gives
+// is good until r.Body is read. The server notices that a client has gone only once the body is read, and a
+// slow body then holds no seat.
+func readAhead(r *http.Request, most int) ([]byte, error) {
+	if n := r.ContentLength; n >= 0 && n < int64(most) {
+		most = int(n)
 	}
-	ahead := bufio.NewReaderSize(r.Body, int(n)+1)
-	_, err := ahead.Peek(int(n) + 1)
+	ahead := bufio.NewReaderSize(r.Body, most+1)
+	body, err := ahead.Peek(most + 1)
 	r.Body = struct {
 		io.Reader
 		io.Closer
 	}{ahead, r.Body}
 	if errors.Is(err, io.EOF) {
+		err = nil
+	}
+	return body, err
+}
+
+// requestID gives the id to answer a body with, or nil when it is no single request or its id is too long to repeat.
+func requestID(body []byte) any {
+	msg, err := jsonrpc.DecodeMessage(body)
+	req, ok := msg.(*jsonrpc.Request)
+	if err != nil || !ok {
 		return nil
 	}
-	return err
+	id := req.ID.Raw()
+	if text, ok := id.(string); ok && len(text) > maxID {
+		return nil
+	}
+	return id
 }

@@ -12,6 +12,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -323,5 +324,68 @@ func TestABodyThatDoesNotArriveIsRefused(t *testing.T) {
 		}
 		_ = resp.Body.Close()
 		_ = conn.Close()
+	}
+}
+
+// neverSent is a body that says when it is first read, and then does not arrive until the test is over.
+type neverSent struct {
+	asked chan<- struct{}
+	over  <-chan struct{}
+}
+
+func (b neverSent) Read([]byte) (int, error) {
+	select {
+	case b.asked <- struct{}{}:
+	case <-b.over:
+	}
+	<-b.over
+	return 0, io.ErrUnexpectedEOF
+}
+
+func TestABusyMCPAnswersInJSONRPCWithTheCallsOwnID(t *testing.T) {
+	app := newApp(t)
+	web, err := app.Web()
+	if err != nil {
+		t.Fatal(err)
+	}
+	p, err := pretend.Proof("ann@example.test", access.MCP)
+	if err != nil {
+		t.Fatal(err)
+	}
+	asked, over := make(chan struct{}), make(chan struct{})
+	var waiting sync.WaitGroup
+	defer waiting.Wait()
+	defer close(over)
+	for range 20 {
+		req := httptest.NewRequestWithContext(t.Context(), "POST", "/mcp", neverSent{asked, over})
+		req.Header.Set(access.Header, p)
+		waiting.Go(func() { web.ServeHTTP(httptest.NewRecorder(), req) })
+		<-asked
+	}
+	long := strings.Repeat("x", 500)
+	for body, id := range map[string]string{
+		`{"jsonrpc":"2.0","id":7,"method":"tools/list"}`:                              `7`,
+		`{"jsonrpc":"2.0","id":"a-7","method":"tools/call","params":{"x":"PRIVATE"}}`: `"a-7"`,
+		`{"jsonrpc":"2.0","id":"` + long + `","method":"tools/list"}`:                 `null`,
+		`{"jsonrpc":"2.0","method":"notifications/initialized"}`:                      `null`,
+		`[{"jsonrpc":"2.0","id":7,"method":"tools/list"}]`:                            `null`,
+		`PRIVATE`: `null`,
+	} {
+		w := do(t, web, "POST", "/mcp", body, p)
+		var got struct {
+			ID    json.RawMessage
+			Error struct {
+				Code    int
+				Message string
+			}
+		}
+		if err := json.Unmarshal(w.Body.Bytes(), &got); err != nil {
+			t.Errorf("%.60s: got %q: %v", body, w.Body, err)
+			continue
+		}
+		if w.Code != http.StatusServiceUnavailable || w.Header().Get("Retry-After") == "" || string(got.ID) != id ||
+			got.Error.Code == 0 || !strings.Contains(got.Error.Message, "not started") || strings.Contains(w.Body.String(), "PRIVATE") {
+			t.Errorf("%.60s: got %d %v %s, want id %s", body, w.Code, w.Header(), w.Body, id)
+		}
 	}
 }
