@@ -319,11 +319,12 @@ func (p *Preparer) build(ctx context.Context, tok, account string, v shop.Venue,
 	if expected == "" && info.EstimateMinutes > 0 {
 		expected = fmt.Sprintf("about %d minutes", info.EstimateMinutes)
 	}
+	delivery, bag := billedFees(co, info.DeliveryFee.Amount)
 	return Quote{
 		Account: account, StoreID: v.ID, StoreName: b.Name, Bill: bill, Total: co.Total,
 		Card: card, CardLabel: card.Label(), Address: addr, AddressName: addr.Name,
 		Expected: expected, Acknowledgments: acks,
-		Items: lines, DeliveryPrice: deliveryPrice(co, info.DeliveryFee.Amount), PreEstimate: preEstimate(info.EstimateLabel),
+		Items: lines, DeliveryPrice: delivery, BagFee: bag, PreEstimate: preEstimate(info.EstimateLabel),
 		Fingerprint: Fingerprint(bill, card.ID, addr, acks), login: login,
 	}, nil
 }
@@ -373,16 +374,20 @@ func purchaseItems(b wolt.Basket, items []wolt.Item, lang string) ([]wolt.Purcha
 	return out, nil
 }
 
-// deliveryPrice is the delivery fee in the bill Wolt gave, which is what the order has to carry; the
-// venue's base fee is only the fallback when the bill does not say.
-func deliveryPrice(co wolt.Checkout, fallback int64) int64 {
+// billedFees are the delivery fee and the bag fee in the bill Wolt gave, which the order has to carry; bag is
+// nil without one. The venue's base delivery fee is only the fallback when the bill does not say.
+func billedFees(co wolt.Checkout, fallback int64) (delivery int64, bag *int64) {
 	var v struct {
 		DeliveryPrice *int64 `json:"delivery_price"`
+		BagFee        *int64 `json:"bag_fee"`
 	}
-	if json.Unmarshal(co.PurchaseValidation, &v) == nil && v.DeliveryPrice != nil {
-		return *v.DeliveryPrice
+	if json.Unmarshal(co.PurchaseValidation, &v) != nil {
+		return fallback, nil
 	}
-	return fallback
+	if v.DeliveryPrice == nil {
+		return fallback, v.BagFee
+	}
+	return *v.DeliveryPrice, v.BagFee
 }
 
 // weighable refuses a line whose weight cannot be ordered as it stands in the basket.

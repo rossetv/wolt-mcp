@@ -61,7 +61,7 @@ type BrowserInfo struct {
 var defaultBrowser = BrowserInfo{ColorDepth: 24, Language: "en-GB", ScreenHeight: 1080, ScreenWidth: 1920,
 	UserAgent: "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36"}
 
-// PurchaseRequest is what the person was shown and agreed to. Total and DeliveryPrice come from the
+// PurchaseRequest is what the person was shown and agreed to. Total, DeliveryPrice and BagFee come from the
 // checkout preview, so what is charged is what was shown.
 type PurchaseRequest struct {
 	VenueID        string
@@ -74,6 +74,7 @@ type PurchaseRequest struct {
 	DeliveryInfoID string
 	Total          int64
 	DeliveryPrice  int64
+	BagFee         *int64 // nil when the bill has none
 	CheckoutID     string
 	PreEstimate    string // the delivery estimate the checkout showed, such as "30-40"
 	Browser        BrowserInfo
@@ -140,7 +141,8 @@ type purchaseBody struct {
 		ID         oidField `json:"id"`
 		AddrPicker bool     `json:"use_last_100m_address_picker"`
 	} `json:"delivery_info"`
-	DeliveryPrice int64 `json:"delivery_price"`
+	DeliveryPrice int64  `json:"delivery_price"`
+	BagFee        *int64 `json:"bag_fee,omitempty"`
 	Additional    struct {
 		NoContact bool `json:"no_contact_delivery"`
 	} `json:"additional_checkout_options"`
@@ -204,14 +206,14 @@ func (c *Client) purchaseBody(r PurchaseRequest) (purchaseBody, error) {
 		Language: r.Language, Currency: r.Currency, PreEstimate: r.PreEstimate,
 		DeliveryMethod: "homedelivery", Items: items, Type: "purchase", Signature: "N/A", PricingModel: 2023,
 		PaymentType: "card", PaymentID: r.CardID, EndAmount: r.Total, DeviceChannel: "browser", ToType: "venue",
-		VenueID: r.VenueID, Browser: r.Browser, DeliveryPrice: r.DeliveryPrice,
+		VenueID: r.VenueID, Browser: r.Browser, DeliveryPrice: r.DeliveryPrice, BagFee: r.BagFee,
 		Discounts: []string{}, Offers: []string{}, Surcharges: []string{},
 		MenuSource: "consumer-assortment", CheckoutID: r.CheckoutID, SelfCancel: true,
 	}
 	b.PaymentLinks.ReturnURL = r.ReturnURL
 	b.DeliveryInfo.ID = oidField{r.DeliveryInfoID}
 	b.DeliveryInfo.AddrPicker = true
-	b.PriceShadowing = shadow{EndAmount: r.Total, DeliveryPrice: r.DeliveryPrice,
+	b.PriceShadowing = shadow{EndAmount: r.Total, DeliveryPrice: r.DeliveryPrice, BagFee: r.BagFee,
 		Discounts: []string{}, Surcharges: []string{}, Offers: []string{}}
 	return b, nil
 }

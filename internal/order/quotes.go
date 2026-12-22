@@ -59,6 +59,7 @@ type Quote struct {
 	Acknowledgments []string            // in Wolt's words
 	Items           []wolt.PurchaseItem // the order's lines, with the restrictions Wolt gave them
 	DeliveryPrice   int64
+	BagFee          *int64 // nil when the bill has none
 	PreEstimate     string // the delivery estimate Wolt showed, such as "30-40"
 	Expires         time.Time
 	Fingerprint     string

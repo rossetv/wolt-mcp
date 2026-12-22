@@ -1218,7 +1218,7 @@ func (p *Placer) purchaseRequest(q Quote) wolt.PurchaseRequest {
 		VenueID: b.VenueID, Country: b.Country, Currency: q.Total.Currency,
 		ReturnURL: ret + "/checkout", PreEstimate: q.PreEstimate,
 		Items: q.Items, CardID: q.Card.ID, DeliveryInfoID: q.Address.ID,
-		Total: q.Total.Amount, DeliveryPrice: q.DeliveryPrice, CheckoutID: q.Bill.Checkout.ID, Stop: p.Stop,
+		Total: q.Total.Amount, DeliveryPrice: q.DeliveryPrice, BagFee: q.BagFee, CheckoutID: q.Bill.Checkout.ID, Stop: p.Stop,
 	}
 }
 

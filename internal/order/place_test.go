@@ -505,12 +505,14 @@ func TestThePurchaseCarriesTheBillAndTheItemFieldsWoltGave(t *testing.T) {
 	var body struct {
 		Items         []json.RawMessage `json:"items"`
 		DeliveryPrice int64             `json:"delivery_price"`
+		BagFee        int64             `json:"bag_fee"`
 		PreEstimate   string            `json:"client_pre_estimate"`
 		Links         struct {
 			ReturnURL string `json:"return_url"`
 		} `json:"payment_links"`
 		Shadow struct {
 			DeliveryPrice int64 `json:"delivery_price"`
+			BagFee        int64 `json:"bag_fee"`
 		} `json:"price_shadowing"`
 	}
 	if err := json.Unmarshal(w.fake.Purchases()[0], &body); err != nil {
@@ -518,10 +520,14 @@ func TestThePurchaseCarriesTheBillAndTheItemFieldsWoltGave(t *testing.T) {
 	}
 	var bill struct {
 		DeliveryPrice int64 `json:"delivery_price"`
+		BagFee        int64 `json:"bag_fee"`
 	}
 	_ = json.Unmarshal(q.Bill.Checkout.PurchaseValidation, &bill)
 	if bill.DeliveryPrice == 0 || body.DeliveryPrice != bill.DeliveryPrice || body.Shadow.DeliveryPrice != bill.DeliveryPrice {
 		t.Fatalf("delivery price %d, the bill says %d", body.DeliveryPrice, bill.DeliveryPrice)
+	}
+	if bill.BagFee == 0 || body.BagFee != bill.BagFee || body.Shadow.BagFee != bill.BagFee {
+		t.Fatalf("bag fee %d and %d, the bill says %d", body.BagFee, body.Shadow.BagFee, bill.BagFee)
 	}
 	if body.PreEstimate == "" || !strings.HasPrefix(body.Links.ReturnURL, "https://wolt.com/en/") ||
 		!strings.HasSuffix(body.Links.ReturnURL, "/venue/northside-market/checkout") {
