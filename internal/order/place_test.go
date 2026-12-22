@@ -939,6 +939,23 @@ func TestNotOrderedLooksUpTheOrderWoltNamed(t *testing.T) {
 	}
 }
 
+func TestAnOrderWoltNamedButDoesNotKnowYetWaitsTheTenMinutesEvenWhenThePersonLooked(t *testing.T) {
+	w := newWorld(t)
+	w.fake.SetPurchaseMode(devwolt.PurchaseCut)
+	w.answer = &wolt.Outcome{Kind: wolt.OutcomeUnknown, OrderID: "00000000000000000000dead"}
+	if _, err := w.place(w.milkOrder(t)); err != nil {
+		t.Fatal(err)
+	}
+	ctx := WithPersonChecked(context.Background())
+	w.now = noon.Add(90 * time.Second)
+	_, err := w.p.Resolve(ctx, "acct", northside, false, "the person saw nothing in the Wolt app")
+	refusedAs(t, err, VerbResolve, "may not be readable yet", noon.Add(notOrderedAfter).Format("15:04:05 UTC"))
+	w.now = noon.Add(notOrderedAfter)
+	if _, err := w.p.Resolve(ctx, "acct", northside, false, "the person saw nothing in the Wolt app"); err != nil {
+		t.Fatal(err)
+	}
+}
+
 func TestAHistoryCutOffBeforeTheAttemptIsNoProof(t *testing.T) {
 	for name, tc := range map[string]struct {
 		others  time.Time // when the orders at another store that fill the page were placed

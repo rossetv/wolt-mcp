@@ -258,7 +258,7 @@ func usedAnswer(prior any) (Result, error) {
 // found out, and never sends anything. Ordered, the attempt is placed and its basket removed; not
 // ordered, it is failed and ordering at the store opens again. That is refused while the order may
 // still be being sent; for ten minutes from the start of the attempt, unless ctx is marked with
-// WithPersonChecked, which skips that wait only; while the order Wolt named for the attempt stands
+// WithPersonChecked, which skips that wait only, and not when Wolt does not know the order it named; while the order Wolt named for the attempt stands
 // or cannot be looked up; and unless the history reaches back to the attempt and shows no order
 // there made since. Not ordered needs evidence. The store's unused codes are dropped. evidence is kept,
 // shortened, on the attempt.
@@ -428,7 +428,7 @@ func stillSending(ctx context.Context, a accounts.Attempt, sent time.Time, wait 
 }
 
 // namedOrderGone refuses while the order Wolt named for the attempt stands at its store, or when
-// that cannot be told: a new order can be missing from the history.
+// that cannot be told: a new order can be missing from the history, and for a while from its details.
 func (p *Placer) namedOrderGone(ctx context.Context, account string, a accounts.Attempt) error {
 	if a.OrderID == "" {
 		return nil
@@ -442,7 +442,14 @@ func (p *Placer) namedOrderGone(ctx context.Context, account string, a accounts.
 	var status *wolt.StatusError
 	switch {
 	case errors.As(err, &status) && status.Status == http.StatusNotFound:
-		return nil
+		until := a.StartedAt.Add(notOrderedAfter)
+		if !p.now().Before(until) {
+			return nil
+		}
+		return &Refusal{Verb: VerbResolve, Reason: "Wolt does not show " + named("order", a.OrderID) + ", which it named for the unclear order, " +
+			"and a brand new order may not be readable yet",
+			Advice: "Call resolve_order with not_ordered again no earlier than " + until.UTC().Format("15:04:05 UTC") +
+				", or with ordered once you know the order went through."}
 	case err != nil || t == nil || t.OrderID != a.OrderID:
 		return &Refusal{Verb: VerbResolve, Reason: named("order", a.OrderID) + ", which Wolt named for the unclear order, could not be looked up",
 			Advice: "Try again shortly, or call resolve_order with ordered: that never sends anything, and it is the safe choice when unsure."}
