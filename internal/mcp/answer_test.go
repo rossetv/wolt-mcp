@@ -1,6 +1,7 @@
 package mcp
 
 import (
+	"errors"
 	"strings"
 	"testing"
 
@@ -90,5 +91,13 @@ func TestLocalModeAnswersPointToCommandsAndNotToASite(t *testing.T) {
 	if _, said, err := setOrderLimit(t.Context(), &Call{ID: "a", d: d}, limitIn{Amount: "25"}); err != nil ||
 		!strings.Contains(said, "WOLT_MCP_ORDERING=on") || strings.Contains(said, "site") {
 		t.Errorf("limit: %q, %v", said, err)
+	}
+}
+
+func TestAnAnswerOfAnUnexpectedShapeNamesTheStep(t *testing.T) {
+	t.Parallel()
+	err := &order.StepError{Step: "the bill", Err: errors.New("json: cannot unmarshal")}
+	if got := problemText(err, "https://wolt.example.test"); !strings.Contains(got, "the bill") || strings.Contains(got, "json") {
+		t.Errorf("said %q", got)
 	}
 }

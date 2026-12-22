@@ -115,6 +115,8 @@ func problemText(err error, site string) string {
 		return "That id or store name is not one Wolt uses. Search again for it."
 	case errors.Is(err, errTimeout):
 		return "That took too long. Try again."
+	case stepped:
+		return "Something went wrong on the server when asking for " + at.Step + ". Try again, or use the Wolt app."
 	}
 	return "Something went wrong on the server. Try again, or use the Wolt app."
 }
