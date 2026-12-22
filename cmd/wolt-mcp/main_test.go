@@ -777,3 +777,15 @@ func TestAStopThatEndsACallSaysHowManyAndNothingElse(t *testing.T) {
 		t.Fatalf("logged %q", said)
 	}
 }
+
+func TestBothServersLimitWhatARequestsHeadersMayTakeAndWeigh(t *testing.T) {
+	web, well := newServers(http.NotFoundHandler(), http.NotFoundHandler())
+	for name, s := range map[string]*http.Server{"site": web, "health": well} {
+		if s.ReadHeaderTimeout <= 0 {
+			t.Errorf("%s: no header read timeout", name)
+		}
+		if s.MaxHeaderBytes <= 0 || s.MaxHeaderBytes >= http.DefaultMaxHeaderBytes {
+			t.Errorf("%s: header size limit %d", name, s.MaxHeaderBytes)
+		}
+	}
+}

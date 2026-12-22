@@ -142,24 +142,30 @@ func start(ctx context.Context, log *slog.Logger) error {
 	return serve(ctx, app, siteLn, healthLn)
 }
 
+// newServers is the server of the site and /mcp, and the one of the health check.
+func newServers(site, health http.Handler) (web, well *http.Server) {
+	// Answers are whole bodies, never streams. WriteTimeout is for what is refused or served from memory: a request
+	// that is let in gets a longer time from mcp.Limit, since sending an order may take a minute after its pricing.
+	web = &http.Server{Handler: site, ReadHeaderTimeout: 10 * time.Second, ReadTimeout: 30 * time.Second,
+		WriteTimeout: 60 * time.Second, IdleTimeout: 90 * time.Second, MaxHeaderBytes: 16 << 10}
+	well = &http.Server{Handler: health, ReadHeaderTimeout: 5 * time.Second, WriteTimeout: 5 * time.Second,
+		IdleTimeout: 10 * time.Second, MaxHeaderBytes: 4 << 10}
+	return web, well
+}
+
 // serve runs the web server on these listeners until ctx is done, and closes them.
 func serve(ctx context.Context, app *wire.App, siteLn, healthLn net.Listener) error {
 	handler, err := app.Web()
 	if err != nil {
 		return errors.Join(err, siteLn.Close(), healthLn.Close())
 	}
-	// Answers are whole bodies, never streams. WriteTimeout is for what is refused or served from memory: a request
-	// that is let in gets a longer time from mcp.Limit, since sending an order may take a minute after its pricing.
 	var underWay atomic.Int64
 	counted := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		underWay.Add(1)
 		defer underWay.Add(-1)
 		handler.ServeHTTP(w, r)
 	})
-	web := &http.Server{Handler: counted, ReadHeaderTimeout: 10 * time.Second, ReadTimeout: 30 * time.Second,
-		WriteTimeout: 60 * time.Second, IdleTimeout: 90 * time.Second, MaxHeaderBytes: 16 << 10}
-	well := &http.Server{Handler: app.Health(), ReadHeaderTimeout: 5 * time.Second, WriteTimeout: 5 * time.Second,
-		IdleTimeout: 10 * time.Second, MaxHeaderBytes: 4 << 10}
+	web, well := newServers(counted, app.Health())
 
 	background, stopBackground := context.WithCancel(ctx)
 	defer stopBackground()
