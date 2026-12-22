@@ -24,8 +24,15 @@ var (
 	ErrBadID           = errors.New("accounts: bad account id")
 
 	// ErrUnreadable marks a record that exists but cannot be opened: another key, or a damaged file.
-	ErrUnreadable = errors.New("accounts: record cannot be opened")
+	ErrUnreadable error = unreadableError{}
 )
+
+type unreadableError struct{}
+
+func (unreadableError) Error() string { return "accounts: record cannot be opened" }
+
+// Cause is what a log line may say: without it the log names only the Go type.
+func (e unreadableError) Cause() string { return e.Error() }
 
 // ShortID is the part of an account id that logs and error texts may hold.
 func ShortID(id string) string { return id[:min(len(id), 6)] }

@@ -540,3 +540,18 @@ func TestNewRemovesOnlyOldLeftoversOfAnInterruptedWrite(t *testing.T) {
 		}
 	}
 }
+
+func TestAnUnreadableRecordsErrorGivesAFixedCause(t *testing.T) {
+	s, dir := newStore(t)
+	if err := os.MkdirAll(filepath.Join(dir, "accounts"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "accounts", "aa.json"), []byte("damaged"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	_, err := s.Get("aa")
+	var c interface{ Cause() string }
+	if !errors.As(err, &c) || c.Cause() != ErrUnreadable.Error() {
+		t.Fatalf("no fixed cause in %v", err)
+	}
+}
