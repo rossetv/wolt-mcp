@@ -544,7 +544,8 @@ func TestAnswersSayToCheckTheHistoryWhileOrderingIsHeld(t *testing.T) {
 	d := e.c.d
 	asked := 0
 	d.OrderingHeld = func(string) error { asked++; return held }
-	d.Ordering, d.Orders = true, &ordersFake{err: &order.Refusal{Reason: "ordering is turned off for this person", Setting: order.SettingOrdering}}
+	d.Ordering, d.Orders = true, &ordersFake{err: &order.Refusal{Reason: "ordering is turned off for this person",
+		Advice: "The person turns ordering on at the site.", OrApp: true, Setting: order.SettingOrdering}}
 
 	out, said, err := viewBaskets(t.Context(), e.c, viewIn{})
 	if err != nil {
@@ -556,12 +557,19 @@ func TestAnswersSayToCheckTheHistoryWhileOrderingIsHeld(t *testing.T) {
 			t.Errorf("view: %q", got)
 		}
 	}
-	_, _, err = prepareOrder(t.Context(), e.c, prepareIn{Store: "northside-market"})
-	if err == nil || !strings.Contains(problemText(err, site), want) {
-		t.Errorf("prepare: %v", err)
+	_, _, prepared := prepareOrder(t.Context(), e.c, prepareIn{Store: "northside-market"})
+	_, _, placed := placeOrder(t.Context(), e.c, placeIn{Code: "c", StoreID: northsideID, Total: Money{Amount: "10.00", Currency: "EUR"}})
+	for _, err := range []error{prepared, placed} {
+		if err == nil {
+			t.Fatal("not refused")
+		}
+		// Turning it on is refused until the hold ends, and the app would take a second payment.
+		if got := problemText(err, site); !strings.Contains(got, want) || strings.Contains(got, "at the site") || strings.Contains(got, "Wolt app") {
+			t.Errorf("refused: %q", got)
+		}
 	}
 	d.Accounts = &limitAccounts{limit: &wolt.Money{Amount: 1, Currency: "EUR"}}
-	if _, said, err = setOrderLimit(t.Context(), e.c, limitIn{Amount: "25"}); err != nil || !strings.Contains(said, want) {
+	if _, said, err = setOrderLimit(t.Context(), e.c, limitIn{Amount: "25"}); err != nil || !strings.Contains(said, want) || strings.Contains(said, "at the site") {
 		t.Errorf("limit: %q, %v", said, err)
 	}
 

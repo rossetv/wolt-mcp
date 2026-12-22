@@ -98,6 +98,17 @@ func orderRefusal(err error, site string) error {
 	return err
 }
 
+// callRefusal is orderRefusal for a caller. While ordering is held it cannot be turned on, and an order may have
+// gone through, so that is said in place of how to turn it on or pay in the app.
+func callRefusal(c *Call, err error) error {
+	if ref, ok := order.IsRefusal(err); ok && ref.Setting == order.SettingOrdering {
+		if held := heldWords(c); held != "" {
+			ref.Setting, ref.Advice, ref.OrApp = "", held, false
+		}
+	}
+	return orderRefusal(err, c.Deps().Site)
+}
+
 // lookFirst does not name order_history, which cannot answer either while the record is lost.
 const lookFirst = "may have gone through: check the order history in the Wolt app before ordering again."
 
@@ -138,15 +149,7 @@ func prepareOrder(ctx context.Context, c *Call, in prepareIn) (_ any, _ string, 
 	}
 	q, err := d.Orders.Prepare(ctx, c.ID, v)
 	if err != nil {
-		ref, off := order.IsRefusal(err)
-		off = off && ref.Setting == order.SettingOrdering
-		err = orderRefusal(err, d.Site)
-		if off {
-			if held := heldWords(c); held != "" {
-				err = refuse("%s %s", err, held)
-			}
-		}
-		return nil, "", err
+		return nil, "", callRefusal(c, err)
 	}
 	bill, err := renderBill(d.Language, q.Bill)
 	if err != nil {
@@ -217,8 +220,7 @@ func placeOrder(ctx context.Context, c *Call, in placeIn) (_ any, said string, _
 	}
 	res, err := c.Deps().Orders.Place(ctx, c.ID, in.Code, in.StoreID, wolt.Money{Amount: amount, Currency: cur})
 	if err != nil {
-		site := c.Deps().Site
-		return nil, "", lostRecord(orderRefusal(err, site), site,
+		return nil, "", lostRecord(callRefusal(c, err), c.Deps().Site,
 			"This call ordered nothing, but an earlier order, perhaps with this same code, "+lookFirst)
 	}
 	out := placeOut{Status: res.Status, OrderID: res.OrderID, Tracking: res.Tracking, Notes: res.Notes}
@@ -376,10 +378,11 @@ func setOrderLimit(ctx context.Context, c *Call, in limitIn) (any, string, error
 		if d.Site == "" {
 			turnOn = "this server is started with WOLT_MCP_ORDERING=on"
 		}
-		said = "The per-order limit is now " + shown.String() + ", but ordering is turned off for this person, so no order can be placed " +
-			"until " + turnOn + "."
+		said = "The per-order limit is now " + shown.String() + ", but ordering is turned off for this person, so no order can be placed "
 		if held := heldWords(c); held != "" {
-			said += " " + held
+			said += "now. " + held
+		} else {
+			said += "until " + turnOn + "."
 		}
 	}
 	return limitOut{Limit: shown}, said, nil
