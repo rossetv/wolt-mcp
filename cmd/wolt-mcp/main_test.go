@@ -270,7 +270,8 @@ func renewal(t *testing.T, pretend *devwolt.Server, after int) {
 	t.Helper()
 	for deadline := time.Now().Add(5 * time.Second); len(pretend.Calls()) <= after; time.Sleep(time.Millisecond) {
 		if time.Now().After(deadline) {
-			t.Fatal("no renewal was asked for")
+			t.Error("no renewal was asked for")
+			return
 		}
 	}
 }
@@ -301,7 +302,7 @@ func TestALocalCommandStoresARenewalUnderWayBeforeItEnds(t *testing.T) {
 		ctx, stop := context.WithCancel(t.Context())
 		defer stop()
 		asked := len(pretend.Calls())
-		go func() { renewal(t, pretend, asked); stop() }()
+		go func() { defer stop(); renewal(t, pretend, asked) }()
 		return app.Sessions.WithSession(ctx, accounts.LocalID, func(context.Context, string) error { return nil })
 	})
 	if !errors.Is(err, context.Canceled) {
@@ -342,7 +343,7 @@ func TestStoppingTheServerStoresARenewalUnderWay(t *testing.T) {
 	}
 	ctx, stop := context.WithCancel(t.Context())
 	defer stop()
-	go func() { renewal(t, pretend, asked); stop() }()
+	go func() { defer stop(); renewal(t, pretend, asked) }()
 	if err := serve(ctx, app, listeners[0], listeners[1]); err != nil {
 		t.Fatal(err)
 	}
