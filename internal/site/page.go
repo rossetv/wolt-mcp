@@ -9,6 +9,7 @@ import (
 	"strconv"
 	"strings"
 	"time"
+	"unicode"
 
 	"github.com/rossetv/wolt-mcp/internal/accounts"
 	"github.com/rossetv/wolt-mcp/internal/wolt"
@@ -59,6 +60,22 @@ func (s *Site) noticeFor(code string, rec accounts.Record) string {
 		return ""
 	}
 	return notices[code]
+}
+
+// fillRefused puts a refused limit back in the form. Only what would be refused again goes back, and nothing with
+// a control character, which a browser may drop, so a link from elsewhere cannot set up a limit.
+func fillRefused(v *view, amount, currency string) {
+	if _, ok := parseLimit(amount, currency); ok || strings.ContainsFunc(amount+currency, unicode.IsControl) {
+		return
+	}
+	v.CurrencyValue = currency
+	// An unknown currency says nothing about the amount, which is then read as one with two decimals.
+	if _, known := wolt.CurrencyExponent(strings.ToUpper(strings.TrimSpace(currency))); !known {
+		currency = "EUR"
+	}
+	if _, ok := parseLimit(amount, currency); !ok {
+		v.LimitValue = amount
+	}
 }
 
 // badLimit says what a limit has to look like in the currency that was typed.
@@ -139,10 +156,7 @@ func (s *Site) page(w http.ResponseWriter, r *http.Request) {
 	notice := s.noticeFor(code, rec)
 	if code == "bad_limit" && notice != "" {
 		notice = badLimit(q.Get("currency"))
-		// Only what would be refused again fills the fields, so a link from elsewhere cannot set up a limit.
-		if _, ok := parseLimit(q.Get("limit"), q.Get("currency")); !ok {
-			v.LimitValue, v.CurrencyValue = q.Get("limit"), q.Get("currency")
-		}
+		fillRefused(&v, q.Get("limit"), q.Get("currency"))
 	}
 	v.Notice = strings.TrimSpace(notice + " " + v.Notice)
 	v.CookieOpen = code == "bad_cookie" || q.Get("form") == "cookie"

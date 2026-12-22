@@ -111,6 +111,11 @@ func TestARefusedLimitNamesTheFormAndCurrencyAndKeepsWhatWasTyped(t *testing.T) 
 	has(t, g.after(t, "/limit", url.Values{"limit": {"9"}, "currency": {"EURO"}}), true, "three-letter", `value="EURO"`)
 	// A link from elsewhere cannot fill the form with an amount that one click would save.
 	has(t, g.visit(t, "/?notice=bad_limit&limit=9999&currency=EUR"), false, `value="9999"`)
+	has(t, g.visit(t, "/?notice=bad_limit&limit=9999&currency=EURO"), false, `value="9999"`)
+	// A browser drops line breaks from a text field, which would turn a refused value into an accepted one.
+	for _, q := range []string{"limit=99%0A99&currency=EUR", "limit=99%0D99&currency=EUR", "limit=9999&currency=EU%0AR"} {
+		has(t, g.visit(t, "/?notice=bad_limit&"+q), true, `value="" placeholder="25.00"`, `value="" placeholder="EUR"`)
+	}
 }
 
 func TestAFailedActionSaysWhatReallyFailedAndLogsItWithoutSecrets(t *testing.T) {
