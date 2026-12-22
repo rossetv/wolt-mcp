@@ -86,7 +86,9 @@ type idMutex struct {
 
 // New returns a Store keeping its files under dataDir and at most maxAccounts records.
 func New(v *vault.Vault, dataDir string, maxAccounts int) *Store {
-	return &Store{v: v, dir: filepath.Join(dataDir, "accounts"), max: maxAccounts, mus: map[string]*idMutex{}}
+	dir := filepath.Join(dataDir, "accounts")
+	vault.RemoveStaleTemps(dir)
+	return &Store{v: v, dir: dir, max: maxAccounts, mus: map[string]*idMutex{}}
 }
 
 func validID(id string) bool {

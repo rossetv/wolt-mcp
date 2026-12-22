@@ -493,3 +493,50 @@ func TestDeletingARecordRemovesItsLockFiles(t *testing.T) {
 		}
 	}
 }
+
+func TestNewRemovesOnlyOldLeftoversOfAnInterruptedWrite(t *testing.T) {
+	v, err := vault.New([]byte("0123456789abcdef0123456789abcdef"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	dir := t.TempDir()
+	records := filepath.Join(dir, "accounts")
+	if err := os.MkdirAll(filepath.Join(records, "sub"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	put := func(name string, old bool) string {
+		t.Helper()
+		p := filepath.Join(records, name)
+		if err := os.WriteFile(p, []byte("x"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		if old {
+			if err := os.Chtimes(p, noon, noon); err != nil {
+				t.Fatal(err)
+			}
+		}
+		return p
+	}
+	gone := put(".tmp-123456789", true)
+	kept := []string{
+		put(".tmp-42", false),
+		put("aa.json", true), put("aa.json.lock", true), put("aa.json.unreadable", true),
+		put(".tmp-12.json", true), put(".tmp-abc", true), put(".tmp-", true),
+		put(filepath.Join("sub", ".tmp-7"), true),
+	}
+	link := filepath.Join(records, ".tmp-99")
+	if err := os.Symlink("aa.json", link); err != nil {
+		t.Fatal(err)
+	}
+
+	New(v, dir, 50)
+
+	if _, err := os.Lstat(gone); !errors.Is(err, os.ErrNotExist) {
+		t.Errorf("old leftover is still there: %v", err)
+	}
+	for _, p := range append(kept, link) {
+		if _, err := os.Lstat(p); err != nil {
+			t.Errorf("%s was removed: %v", filepath.Base(p), err)
+		}
+	}
+}
