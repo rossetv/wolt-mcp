@@ -743,6 +743,10 @@ func (p *Placer) noLaterOrder(ctx context.Context, account string, a accounts.At
 				return err
 			}
 			if !t.PlacedAt.IsZero() && t.PlacedAt.Before(before) {
+				// Only an order the history itself puts at this store ends the search.
+				if o.StoreID == "" {
+					continue
+				}
 				return nil
 			}
 			if o.StoreID == "" && t.StoreID != "" {

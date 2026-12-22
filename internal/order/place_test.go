@@ -1603,6 +1603,21 @@ func TestAHistoryOrderWithoutItsStoreIsNotTakenForAnotherStores(t *testing.T) {
 	}
 }
 
+func TestAnOldHistoryOrderWithoutItsStoreDoesNotHideAnUndatedOneAtThisStore(t *testing.T) {
+	t.Parallel()
+	w := newWorld(t)
+	w.fake.SetPurchaseMode(devwolt.PurchaseCut)
+	if _, err := w.place(w.milkOrder(t)); err != nil {
+		t.Fatal(err)
+	}
+	undated := w.fake.AddOrder(northside, map[string]int{milk: 8}, devwolt.StatusReceived, noon.Add(-2*time.Hour))
+	old := w.fake.AddOrder(cornerID, map[string]int{beer: 1}, devwolt.StatusReceived, noon.Add(-time.Hour))
+	w.undated, w.storeless = map[string]bool{undated: true}, map[string]bool{old: true}
+	w.now = noon.Add(notOrderedAfter)
+	_, err := w.resolve(false)
+	refusedAs(t, err, VerbResolve, undated, "without a date")
+}
+
 func TestAChargeThatIsNotKnownIsNotGivenAsTheAgreedTotal(t *testing.T) {
 	for name, use := range map[string]func(*world, Quote) (Result, error){
 		"Wolt names no charge": func(w *world, q Quote) (Result, error) {
