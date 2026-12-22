@@ -245,6 +245,10 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	case "postcheckout":
 		s.postCheckoutConfig(w, r)
 	case "payment":
+		if r.Header.Get("Platform") == "" {
+			fail(w, http.StatusUnprocessableEntity, "platform_required")
+			return
+		}
 		writeJSON(w, 200, paymentMethods())
 	}
 }

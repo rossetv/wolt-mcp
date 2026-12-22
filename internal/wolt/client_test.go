@@ -31,15 +31,16 @@ func get(c *Client) error {
 }
 
 func TestDoSendsTokenAndDecodes(t *testing.T) {
-	var auth, lang string
+	var auth, lang, platform string
 	c := testClient(t, func(w http.ResponseWriter, r *http.Request) {
 		auth, lang = r.Header.Get("Authorization"), r.Header.Get("Accept-Language")
+		platform = r.Header.Get("Platform")
 		_, _ = w.Write([]byte(`{"A":7}`))
 	}, WithLanguage("fi"))
 	var out struct{ A int }
 	err := c.Do(context.Background(), Request{Method: "GET", Host: HostRestaurant, Path: "/v2/delivery/info", Token: "tok"}, &out)
-	if err != nil || out.A != 7 || auth != "Bearer tok" || lang != "fi" {
-		t.Fatalf("err=%v out=%v auth=%q lang=%q", err, out, auth, lang)
+	if err != nil || out.A != 7 || auth != "Bearer tok" || lang != "fi" || platform != "Web" {
+		t.Fatalf("err=%v out=%v auth=%q lang=%q platform=%q", err, out, auth, lang, platform)
 	}
 }
 

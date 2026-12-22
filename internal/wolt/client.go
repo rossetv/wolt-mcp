@@ -118,6 +118,8 @@ func (c *Client) Do(ctx context.Context, r Request, out any) error {
 		return errors.New("wolt: the request could not be made")
 	}
 	req.Header.Set("Accept", "application/json")
+	// Without it Wolt refuses to list the saved cards (422).
+	req.Header.Set("Platform", "Web")
 	req.Header.Set("Accept-Language", c.lang)
 	if r.Body != nil {
 		req.Header.Set("Content-Type", "application/json")
