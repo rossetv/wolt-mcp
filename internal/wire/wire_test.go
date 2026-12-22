@@ -1,14 +1,18 @@
 package wire
 
 import (
+	"bufio"
 	"encoding/json"
+	"fmt"
 	"io"
 	"log/slog"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -17,6 +21,7 @@ import (
 	"github.com/rossetv/wolt-mcp/internal/config"
 	"github.com/rossetv/wolt-mcp/internal/devaccess"
 	"github.com/rossetv/wolt-mcp/internal/devwolt"
+	"github.com/rossetv/wolt-mcp/internal/order"
 	"github.com/rossetv/wolt-mcp/internal/vault"
 	"github.com/rossetv/wolt-mcp/internal/wolt"
 )
@@ -56,7 +61,7 @@ func newOrderingApp(t *testing.T, ordering bool) (*App, *devwolt.Server) {
 	cfg := config.Config{Mode: config.Web, Site: "https://wolt.example.test", Team: team,
 		AudienceSite: audiences[access.Site], AudienceMCP: audiences[access.MCP], Language: "en", MaxAccounts: 5,
 		IdleAfter: time.Hour, PurgeAfter: 2 * time.Hour, DataDir: dir, KeyFile: key, Ordering: ordering, QuoteTTL: 5 * time.Minute}
-	var opts []wolt.Option
+	opts := []wolt.Option{wolt.WithLimiter(wolt.NewLimiter(1000, 1000, time.Now))}
 	for _, h := range []wolt.Host{wolt.HostRestaurant, wolt.HostConsumer, wolt.HostAuth, wolt.HostPayment} {
 		opts = append(opts, wolt.WithBaseURL(h, fake.URL))
 	}
@@ -152,6 +157,23 @@ func TestAMissingKeyFileStopsTheStart(t *testing.T) {
 	_, err := New(config.Config{Mode: config.Web, KeyFile: filepath.Join(t.TempDir(), "none")}, Options{})
 	if err == nil {
 		t.Fatal("expected an error")
+	}
+}
+
+func TestADataFolderThatCannotBeWrittenStopsTheStart(t *testing.T) {
+	if os.Geteuid() == 0 {
+		t.Skip("root may write anywhere")
+	}
+	key, data := filepath.Join(t.TempDir(), "key"), t.TempDir()
+	if err := vault.GenerateKeyFile(key); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chmod(data, 0o500); err != nil {
+		t.Fatal(err)
+	}
+	cfg := config.Config{Mode: config.Local, Language: "en", MaxAccounts: 5, DataDir: data, KeyFile: key}
+	if _, err := New(cfg, Options{}); err == nil || !strings.Contains(err.Error(), "WOLT_MCP_DATA_DIR") {
+		t.Fatalf("got %v, want an error that names the setting", err)
 	}
 }
 
@@ -259,5 +281,150 @@ func TestAPreparedOrderIsPlacedOnceEvenWhenAskedTwice(t *testing.T) {
 	}
 	if n := len(pretendWolt.Purchases()); n != 1 {
 		t.Fatalf("%d purchases were sent, want 1", n)
+	}
+}
+
+func TestABodyThatDoesNotArriveIsRefused(t *testing.T) {
+	app := newApp(t)
+	web, err := app.Web()
+	if err != nil {
+		t.Fatal(err)
+	}
+	srv := httptest.NewUnstartedServer(web)
+	srv.Config.ReadTimeout = time.Second
+	srv.Start()
+	t.Cleanup(srv.Close)
+	for _, c := range []struct {
+		path    string
+		part    access.Part
+		hangsUp bool
+		want    int
+	}{
+		{"/mcp", access.MCP, false, http.StatusRequestTimeout},
+		{"/limit", access.Site, false, http.StatusRequestTimeout},
+		{"/mcp", access.MCP, true, http.StatusBadRequest},
+	} {
+		p, err := pretend.Proof("ann@example.test", c.part)
+		if err != nil {
+			t.Fatal(err)
+		}
+		conn, err := net.Dial("tcp", srv.Listener.Addr().String())
+		if err != nil {
+			t.Fatal(err)
+		}
+		_, _ = fmt.Fprintf(conn, "POST %s HTTP/1.1\r\nHost: 127.0.0.1\r\n%s: %s\r\nContent-Length: 50\r\n\r\nlimit=", c.path, access.Header, p)
+		if c.hangsUp {
+			_ = conn.(*net.TCPConn).CloseWrite()
+		}
+		resp, err := http.ReadResponse(bufio.NewReader(conn), nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if resp.StatusCode != c.want {
+			t.Errorf("%s, client hangs up %v: got %d, want %d", c.path, c.hangsUp, resp.StatusCode, c.want)
+		}
+		_ = resp.Body.Close()
+		_ = conn.Close()
+	}
+}
+
+// neverSent is a body that says when it is first read, and then does not arrive until the test is over.
+type neverSent struct {
+	asked chan<- struct{}
+	over  <-chan struct{}
+}
+
+func (b neverSent) Read([]byte) (int, error) {
+	select {
+	case b.asked <- struct{}{}:
+	case <-b.over:
+	}
+	<-b.over
+	return 0, io.ErrUnexpectedEOF
+}
+
+func TestABusyMCPAnswersInJSONRPCWithTheCallsOwnID(t *testing.T) {
+	app := newApp(t)
+	web, err := app.Web()
+	if err != nil {
+		t.Fatal(err)
+	}
+	p, err := pretend.Proof("ann@example.test", access.MCP)
+	if err != nil {
+		t.Fatal(err)
+	}
+	asked, over := make(chan struct{}), make(chan struct{})
+	var waiting sync.WaitGroup
+	defer waiting.Wait()
+	defer close(over)
+	for range 20 {
+		req := httptest.NewRequestWithContext(t.Context(), "POST", "/mcp", neverSent{asked, over})
+		req.Header.Set(access.Header, p)
+		waiting.Go(func() { web.ServeHTTP(httptest.NewRecorder(), req) })
+		<-asked
+	}
+	long := strings.Repeat("x", 500)
+	for body, id := range map[string]string{
+		`{"jsonrpc":"2.0","id":7,"method":"tools/list"}`:                              `7`,
+		`{"jsonrpc":"2.0","id":"a-7","method":"tools/call","params":{"x":"PRIVATE"}}`: `"a-7"`,
+		`{"jsonrpc":"2.0","id":"` + long + `","method":"tools/list"}`:                 `null`,
+		`{"jsonrpc":"2.0","method":"notifications/initialized"}`:                      `null`, //nolint:misspell // protocol method name
+		`[{"jsonrpc":"2.0","id":7,"method":"tools/list"}]`:                            `null`,
+		`PRIVATE`: `null`,
+	} {
+		w := do(t, web, "POST", "/mcp", body, p)
+		var got struct {
+			ID    json.RawMessage
+			Error struct {
+				Code    int
+				Message string
+			}
+		}
+		if err := json.Unmarshal(w.Body.Bytes(), &got); err != nil {
+			t.Errorf("%.60s: got %q: %v", body, w.Body, err)
+			continue
+		}
+		if w.Code != http.StatusServiceUnavailable || w.Header().Get("Retry-After") == "" || string(got.ID) != id ||
+			got.Error.Code == 0 || !strings.Contains(got.Error.Message, "not started") || strings.Contains(w.Body.String(), "PRIVATE") {
+			t.Errorf("%.60s: got %d %v %s, want id %s", body, w.Code, w.Header(), w.Body, id)
+		}
+	}
+}
+
+// timedWriter keeps the last write deadline that was set.
+type timedWriter struct {
+	*httptest.ResponseRecorder
+	until time.Time
+}
+
+func (w *timedWriter) SetWriteDeadline(t time.Time) error {
+	w.until = t
+	return nil
+}
+
+func TestOnlyARequestThatWasLetInGetsTimeToWriteTheLongestCall(t *testing.T) {
+	app := newApp(t)
+	web, err := app.Web()
+	if err != nil {
+		t.Fatal(err)
+	}
+	p, err := pretend.Proof("ann@example.test", access.MCP)
+	if err != nil {
+		t.Fatal(err)
+	}
+	send := func(proof string) time.Time {
+		req := httptest.NewRequestWithContext(t.Context(), "POST", "/mcp", strings.NewReader(`{}`))
+		req.Header.Set(access.Header, proof)
+		w := &timedWriter{ResponseRecorder: httptest.NewRecorder()}
+		web.ServeHTTP(w, req)
+		return w.until
+	}
+	// An order may be priced for 30 seconds before it is sent.
+	longest := 30*time.Second + order.DefaultSendTimeout
+	if left := time.Until(send(p)); left <= longest || left > longest+time.Minute {
+		t.Errorf("a call that was let in has %v to write its answer, and the longest takes %v", left, longest)
+	}
+	if until := send("no proof"); !until.IsZero() {
+		t.Errorf("a refused request was given until %v", until)
 	}
 }

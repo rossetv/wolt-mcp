@@ -80,13 +80,21 @@ func run(ctx context.Context, args []string, in io.Reader, out io.Writer, log *s
 	case args[0] == "health" && len(args) == 1:
 		return health(ctx, healthURL(os.Getenv("WOLT_MCP_HEALTH_LISTEN")))
 	case args[0] == "stdio" && len(args) == 1:
-		return local(ctx, log, func(app *wire.App) error { return stdio(ctx, app) })
+		return stopped(ctx, local(ctx, log, func(app *wire.App) error { return stdio(ctx, app) }))
 	case args[0] == "link" && len(args) == 1:
-		return link(ctx, in, out, log)
+		return stopped(ctx, link(ctx, in, out, log))
 	case args[0] == "set" && len(args) >= 2:
 		return local(ctx, log, func(app *wire.App) error { return set(ctx, app, args[1:], out) })
 	}
 	return errors.New(usage)
+}
+
+// stopped makes the end that Ctrl-C or SIGTERM asked for a clean one.
+func stopped(ctx context.Context, err error) error {
+	if ctx.Err() != nil && errors.Is(err, context.Canceled) {
+		return nil
+	}
+	return err
 }
 
 func start(ctx context.Context, log *slog.Logger) error {
@@ -100,11 +108,11 @@ func start(ctx context.Context, log *slog.Logger) error {
 	}
 	siteLn, err := net.Listen("tcp", cfg.Listen)
 	if err != nil {
-		return err
+		return fmt.Errorf("WOLT_MCP_LISTEN cannot be used: %w", err)
 	}
 	healthLn, err := net.Listen("tcp", cfg.HealthListen)
 	if err != nil {
-		return errors.Join(err, siteLn.Close())
+		return errors.Join(fmt.Errorf("WOLT_MCP_HEALTH_LISTEN cannot be used: %w", err), siteLn.Close())
 	}
 	return serve(ctx, app, siteLn, healthLn)
 }
@@ -115,7 +123,8 @@ func serve(ctx context.Context, app *wire.App, siteLn, healthLn net.Listener) er
 	if err != nil {
 		return errors.Join(err, siteLn.Close(), healthLn.Close())
 	}
-	// Tool answers are whole JSON bodies, never streams, and a call is cut at 30 seconds, so these bounds are generous.
+	// Answers are whole bodies, never streams. WriteTimeout is for what is refused or served from memory: a request
+	// that is let in gets a longer time from mcp.Limit, since sending an order may take a minute after its pricing.
 	web := &http.Server{Handler: handler, ReadHeaderTimeout: 10 * time.Second, ReadTimeout: 30 * time.Second,
 		WriteTimeout: 60 * time.Second, IdleTimeout: 90 * time.Second, MaxHeaderBytes: 16 << 10}
 	well := &http.Server{Handler: app.Health(), ReadHeaderTimeout: 5 * time.Second, WriteTimeout: 5 * time.Second,
@@ -210,7 +219,10 @@ func local(ctx context.Context, log *slog.Logger, fn func(*wire.App) error) erro
 	}
 	app, err := wire.New(cfg, wire.Options{Log: log, Wolt: woltOptions})
 	if err != nil {
-		return fmt.Errorf("%w: run wolt-mcp link first", err)
+		if _, statErr := os.Stat(cfg.KeyFile); errors.Is(statErr, os.ErrNotExist) {
+			return fmt.Errorf("%w: run wolt-mcp link first", err)
+		}
+		return err
 	}
 	// Create would set an unreadable record aside and start an empty one, losing the orders it remembers.
 	if _, err := app.Store.Get(accounts.LocalID); errors.Is(err, accounts.ErrUnreadable) {
@@ -278,7 +290,16 @@ func link(ctx context.Context, in io.Reader, out io.Writer, log *slog.Logger) er
 			return err
 		}
 	}
-	text, err := io.ReadAll(io.LimitReader(in, maxInput))
+	if _, err := fmt.Fprintln(out, "Paste the sign-in link, or the value of the __wrtoken cookie, then press Enter and Ctrl-D."); err != nil {
+		return err
+	}
+	// Said only while nothing has been sent: after that, a stop cannot tell whether the account was linked.
+	unlinked := func() { _, _ = fmt.Fprintln(out, "Stopped. No account was linked.") }
+	text, err := readInput(ctx, in)
+	if ctx.Err() != nil {
+		unlinked()
+		return ctx.Err()
+	}
 	if err != nil {
 		return err
 	}
@@ -287,6 +308,10 @@ func link(ctx context.Context, in io.Reader, out io.Writer, log *slog.Logger) er
 		return errors.New("paste the sign-in link, or the value of the __wrtoken cookie, on standard input")
 	}
 	return local(ctx, log, func(app *wire.App) error {
+		if err := ctx.Err(); err != nil {
+			unlinked()
+			return err
+		}
 		do := app.Sessions.LinkWithCookie
 		if strings.HasPrefix(pasted, "https://") {
 			do = app.Sessions.LinkWithSignInLink
@@ -301,6 +326,23 @@ func link(ctx context.Context, in io.Reader, out io.Writer, log *slog.Logger) er
 		_, err := fmt.Fprintln(out, msg)
 		return err
 	})
+}
+
+// readInput reads what link is given, and gives up when ctx is done: a read under way cannot be interrupted.
+func readInput(ctx context.Context, in io.Reader) ([]byte, error) {
+	var text []byte
+	var err error
+	read := make(chan struct{})
+	go func() {
+		text, err = io.ReadAll(io.LimitReader(in, maxInput))
+		close(read)
+	}()
+	select {
+	case <-read:
+		return text, err
+	case <-ctx.Done():
+		return nil, ctx.Err()
+	}
 }
 
 // set changes the local account's choices; with no id, address and card list what can be chosen.

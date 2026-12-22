@@ -455,3 +455,104 @@ func TestAKeyFileInsideTheDataFolderIsRefusedAndNoKeyIsMade(t *testing.T) {
 		t.Fatal("a key was made inside the data folder")
 	}
 }
+
+// onWrite calls itself for every write.
+type onWrite func([]byte)
+
+func (f onWrite) Write(p []byte) (int, error) { f(p); return len(p), nil }
+
+func TestAStopEndsLinkCleanlyWhileItWaitsForInput(t *testing.T) {
+	localEnv(t)
+	in, never := io.Pipe()
+	t.Cleanup(func() { _ = never.Close() })
+	ctx, stop := context.WithCancel(t.Context())
+	defer stop()
+	var prompt strings.Builder
+	// The stop arrives once the person has been asked.
+	out := onWrite(func(p []byte) { prompt.Write(p); stop() })
+	ended := make(chan error, 1)
+	go func() { ended <- run(ctx, []string{"link"}, in, out, quiet) }()
+	select {
+	case err := <-ended:
+		if err != nil {
+			t.Fatalf("got %v", err)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("link did not prompt and stop")
+	}
+	if !strings.Contains(prompt.String(), "__wrtoken") {
+		t.Errorf("prompt %q does not say what to paste", prompt.String())
+	}
+	if !strings.Contains(prompt.String(), "No account was linked") {
+		t.Errorf("%q does not say that nothing was linked", prompt.String())
+	}
+}
+
+func TestAStopAfterThePasteAndBeforeWoltSaysNothingWasLinked(t *testing.T) {
+	_, pretend := localWolt(t)
+	ctx, stop := context.WithCancel(t.Context())
+	defer stop()
+	// The options are applied once the paste has been read and before anything is sent.
+	woltOptions = append(woltOptions, func(*wolt.Client) { stop() })
+	in := strings.NewReader("https://wolt.com/en/me/magic_login?token=" + devwolt.DevSignInToken + "\n")
+	var out bytes.Buffer
+	if err := run(ctx, []string{"link"}, in, &out, quiet); err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(out.String(), "No account was linked") || len(pretend.Calls()) != 0 {
+		t.Fatalf("said %q after %d calls", out.String(), len(pretend.Calls()))
+	}
+}
+
+func TestAStopOfStdioIsNotAnError(t *testing.T) {
+	localEnv(t)
+	linkLocal(t)
+	in, client, err := os.Pipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	was := os.Stdin
+	os.Stdin = in
+	defer func() { os.Stdin = was; _ = client.Close(); _ = in.Close() }()
+	ctx, stop := context.WithCancel(t.Context())
+	stop()
+	if err := run(ctx, []string{"stdio"}, nil, io.Discard, quiet); err != nil {
+		t.Fatalf("got %v", err)
+	}
+}
+
+func TestOnlyAMissingKeyFileSendsAPersonToLink(t *testing.T) {
+	localEnv(t)
+	if err := run(t.Context(), []string{"stdio"}, nil, io.Discard, quiet); err == nil || !strings.Contains(err.Error(), "link first") {
+		t.Fatalf("no key file: got %v", err)
+	}
+	if err := os.WriteFile(os.Getenv("WOLT_MCP_KEY_FILE"), []byte("not a key"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	err := run(t.Context(), []string{"stdio"}, nil, io.Discard, quiet)
+	if err == nil || strings.Contains(err.Error(), "link first") {
+		t.Fatalf("got %v", err)
+	}
+}
+
+func TestAListenAddressThatCannotBeUsedNamesItsSetting(t *testing.T) {
+	for _, setting := range []string{"WOLT_MCP_LISTEN", "WOLT_MCP_HEALTH_LISTEN"} {
+		t.Run(setting, func(t *testing.T) {
+			localEnv(t)
+			if err := vault.GenerateKeyFile(os.Getenv("WOLT_MCP_KEY_FILE")); err != nil {
+				t.Fatal(err)
+			}
+			t.Setenv("WOLT_MCP_SITE_URL", "https://wolt.example.test")
+			t.Setenv("WOLT_MCP_ACCESS_TEAM", "example.cloudflareaccess.com")
+			t.Setenv("WOLT_MCP_ACCESS_AUD_SITE", strings.Repeat("a", 64))
+			t.Setenv("WOLT_MCP_ACCESS_AUD_MCP", strings.Repeat("c", 64))
+			t.Setenv("WOLT_MCP_LISTEN", "127.0.0.1:0")
+			t.Setenv("WOLT_MCP_HEALTH_LISTEN", "127.0.0.1:0")
+			t.Setenv(setting, "127.0.0.1:no-such-port")
+			err := run(t.Context(), nil, nil, io.Discard, quiet)
+			if err == nil || !strings.HasPrefix(err.Error(), setting+" ") {
+				t.Fatalf("got %v", err)
+			}
+		})
+	}
+}
