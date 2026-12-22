@@ -1623,3 +1623,28 @@ func TestPricingAnOrderAsksForNothingTwice(t *testing.T) {
 		}
 	})
 }
+
+func TestUnclearNamesOnlyTheStoresWhereAnOrderMayStand(t *testing.T) {
+	t.Parallel()
+	open := func(store string, state accounts.AttemptState) accounts.Attempt {
+		return accounts.Attempt{Store: store, State: state, StartedAt: noon, Total: eur(1250)}
+	}
+	p := &Placer{Attempts: &memAccounts{rec: accounts.Record{Attempts: []accounts.Attempt{
+		open("sending", accounts.AttemptSending),
+		open("unknown", accounts.AttemptUnknown),
+		open("placed", accounts.AttemptPlaced),
+		open("failed", accounts.AttemptFailed),
+		open("not asked", accounts.AttemptUnknown),
+	}}}}
+	got, err := p.Unclear(context.Background(), "acct", "sending", "unknown", "placed", "failed", "never ordered")
+	if err != nil || len(got) != 2 {
+		t.Fatalf("got %q, %v", got, err)
+	}
+	for _, store := range []string{"sending", "unknown"} {
+		for _, w := range []string{"2026-01-05 12:00 UTC", "EUR 12.50", "may have gone through", "resolve_order"} {
+			if !strings.Contains(got[store], w) {
+				t.Errorf("%s: %q lacks %q", store, got[store], w)
+			}
+		}
+	}
+}

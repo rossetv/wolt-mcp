@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"log/slog"
 	"net/http"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -224,6 +225,32 @@ func (p *Placer) namePlaced(account, storeID string, ref *Refusal) {
 	ref.Advice = fmt.Sprintf("An order was placed here: %s, started %s for %s. See it with order_history, and do not order the same "+
 		"things again unless the person wants a second order; only then add items with update_basket and prepare again.",
 		named("order", checked(last.OrderID)), last.StartedAt.UTC().Format("2006-01-02 15:04 UTC"), moneyText(last.Total))
+}
+
+// Unclear gives, for each of the stores where an order may have gone through, the warning to show.
+// It only reads the record: it takes no store lock, so it does not wait for an order being sent.
+func (p *Placer) Unclear(_ context.Context, account string, storeIDs ...string) (map[string]string, error) {
+	rec, err := p.Attempts.Get(account)
+	if err != nil {
+		return nil, fmt.Errorf("order: reading the earlier orders: %w", err)
+	}
+	out := map[string]string{}
+	for _, a := range rec.Attempts {
+		if (a.State == accounts.AttemptSending || a.State == accounts.AttemptUnknown) && slices.Contains(storeIDs, a.Store) {
+			out[a.Store] = "A" + strings.TrimPrefix(mayHaveGone(a), "a") + ". " + findOut
+		}
+	}
+	return out, nil
+}
+
+// mayHaveGone says which earlier order's outcome is not known.
+func mayHaveGone(a accounts.Attempt) string {
+	id := ""
+	if checked(a.OrderID) != "" {
+		id = ": Wolt named it order " + a.OrderID
+	}
+	return fmt.Sprintf("an earlier order at this store, started %s for %s, may have gone through%s",
+		a.StartedAt.UTC().Format("2006-01-02 15:04 UTC"), moneyText(a.Total), id)
 }
 
 // Place orders what the code was prepared for, if the store and total are the ones shown and the
@@ -445,13 +472,7 @@ func basketLeft(verb string, a accounts.Attempt, err error) error {
 // nothing else. That order going ahead makes the attempt placed; rejected or cancelled makes it
 // failed. Anything else refuses. It gives the attempt when it made it placed and removed its basket.
 func (p *Placer) settleOpen(ctx context.Context, account string, a accounts.Attempt, verb string) (*accounts.Attempt, error) {
-	id := ""
-	if checked(a.OrderID) != "" {
-		id = ": Wolt named it order " + a.OrderID
-	}
-	blocked := &Refusal{Verb: verb, Advice: findOut, Reason: fmt.Sprintf(
-		"an earlier order at this store, started %s for %s, may have gone through%s",
-		a.StartedAt.UTC().Format("2006-01-02 15:04 UTC"), moneyText(a.Total), id)}
+	blocked := &Refusal{Verb: verb, Advice: findOut, Reason: mayHaveGone(a)}
 	if a.OrderID == "" {
 		return nil, blocked
 	}

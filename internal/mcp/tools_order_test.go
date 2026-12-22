@@ -32,6 +32,10 @@ func (o *ordersFake) Prepare(context.Context, string, shop.Venue) (order.Quote, 
 	return order.Quote{}, o.err
 }
 
+func (o *ordersFake) Unclear(context.Context, string, ...string) (map[string]string, error) {
+	return nil, o.err
+}
+
 func (o *ordersFake) Resolve(ctx context.Context, _, _ string, ordered bool, _ string) (order.Result, error) {
 	o.calls++
 	o.checked = order.PersonChecked(ctx)
