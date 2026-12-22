@@ -118,6 +118,12 @@ func TestARefusedLimitNamesTheFormAndCurrencyAndKeepsWhatWasTyped(t *testing.T) 
 	}
 }
 
+func TestARefusedCurrencyIsNotShownBesideTheSavedAmount(t *testing.T) {
+	t.Parallel()
+	g := linkedRig(t, true, fakeChoices{}, accounts.Settings{Limit: &wolt.Money{Amount: 10000, Currency: "EUR"}})
+	has(t, g.after(t, "/limit", url.Values{"limit": {"20"}, "currency": {"EURO"}}), true, `value="" placeholder="25.00"`, `value="EURO"`)
+}
+
 func TestAFailedActionSaysWhatReallyFailedAndLogsItWithoutSecrets(t *testing.T) {
 	t.Parallel()
 	const path = "/data/accounts/idalexexample.com.json"

@@ -73,7 +73,8 @@ func fillRefused(v *view, amount, currency string) {
 	if _, ok := parseLimit(amount, currency); ok || strings.ContainsFunc(amount+currency, unicode.IsControl) {
 		return
 	}
-	v.CurrencyValue = currency
+	// The saved amount must not stay beside a currency it was not saved in.
+	v.LimitValue, v.CurrencyValue = "", currency
 	// An unknown currency says nothing about the amount, which is then read as one with two decimals.
 	if _, known := wolt.CurrencyExponent(strings.ToUpper(strings.TrimSpace(currency))); !known {
 		currency = "EUR"
