@@ -178,6 +178,7 @@ func orderHistory(ctx context.Context, c *Call, in historyIn) (any, string, erro
 				switch {
 				case stopsOrders(err):
 					return err
+				case isNotFound(err): // an old order Wolt no longer follows lacks nothing
 				case err != nil:
 					v.note(noLiveStatus)
 				default:
@@ -246,7 +247,9 @@ func trackOrder(ctx context.Context, c *Call, in trackIn) (any, string, error) {
 				// What the list says of the order, so that it is not lost.
 				v := historyView(d.Language, o)
 				v.Items = nil
-				v.note(noLiveStatus)
+				if !isNotFound(err) { // an old order Wolt no longer follows lacks nothing
+					v.note(noLiveStatus)
+				}
 				out.Orders = append(out.Orders, v)
 			default:
 				out.Orders = append(out.Orders, trackView(d.Language, t))

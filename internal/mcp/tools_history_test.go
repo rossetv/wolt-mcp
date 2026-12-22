@@ -203,7 +203,7 @@ func hanging(_ http.ResponseWriter, r *http.Request) { <-r.Context().Done() }
 func TestOrderHistoryAndTrackingKeepTheRestWhenOneLiveStatusFails(t *testing.T) {
 	t.Parallel()
 	for name, live := range map[string]http.HandlerFunc{
-		"fails": answering(http.StatusBadGateway), "not found": answering(http.StatusNotFound), "runs out of time": hanging,
+		"fails": answering(http.StatusBadGateway), "runs out of time": hanging,
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
@@ -232,6 +232,28 @@ func TestOrderHistoryAndTrackingKeepTheRestWhenOneLiveStatusFails(t *testing.T) 
 				t.Fatalf("orders %+v said %q", tr, said)
 			}
 		})
+	}
+}
+
+func TestAnOrderWoltHasNoLiveStatusForIsNotCalledPartial(t *testing.T) {
+	t.Parallel()
+	e, bad, good := twoOnTheirWay(t, answering(http.StatusNotFound))
+	out, said, err := orderHistory(t.Context(), e.c, historyIn{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	os := out.(historyOut).Orders
+	if len(os) != 3 || os[0].OrderID != bad || os[0].Problem != "" || strings.Contains(said, "partial") {
+		t.Fatalf("orders %+v said %q", os, said)
+	}
+	out, said, err = trackOrder(t.Context(), e.c, trackIn{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	tr := out.(trackOut).Orders
+	if len(tr) != 2 || tr[0].OrderID != bad || tr[0].Problem != "" || tr[0].Untrusted.Name == "" ||
+		tr[1].OrderID != good || strings.Contains(said, "partial") {
+		t.Fatalf("orders %+v said %q", tr, said)
 	}
 }
 
