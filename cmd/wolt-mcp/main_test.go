@@ -313,7 +313,9 @@ func TestALocalCommandStoresARenewalUnderWayBeforeItEnds(t *testing.T) {
 	}
 }
 
-func TestStoppingTheServerStoresARenewalUnderWay(t *testing.T) {
+// webApp is the web server's parts over a fresh folder and a pretend Wolt.
+func webApp(t *testing.T) (*wire.App, *devwolt.Server) {
+	t.Helper()
 	dir, pretend := localWolt(t)
 	key := os.Getenv("WOLT_MCP_KEY_FILE")
 	if err := vault.GenerateKeyFile(key); err != nil {
@@ -325,6 +327,24 @@ func TestStoppingTheServerStoresARenewalUnderWay(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	return app, pretend
+}
+
+// loopback gives two listeners for serve, which closes them.
+func loopback(t *testing.T) (site, well net.Listener) {
+	t.Helper()
+	var listeners [2]net.Listener
+	for i := range listeners {
+		var err error
+		if listeners[i], err = (&net.ListenConfig{}).Listen(t.Context(), "tcp", "127.0.0.1:0"); err != nil {
+			t.Fatal(err)
+		}
+	}
+	return listeners[0], listeners[1]
+}
+
+func TestStoppingTheServerStoresARenewalUnderWay(t *testing.T) {
+	app, pretend := webApp(t)
 	const id = "0123456789abcdef"
 	if err := app.Store.Create(id, time.Now()); err != nil {
 		t.Fatal(err)
@@ -335,20 +355,50 @@ func TestStoppingTheServerStoresARenewalUnderWay(t *testing.T) {
 	old := stale(t, app.Store, id)
 	pretend.Delay(200 * time.Millisecond)
 	asked := len(pretend.Calls())
-	var listeners [2]net.Listener
-	for i := range listeners {
-		if listeners[i], err = (&net.ListenConfig{}).Listen(t.Context(), "tcp", "127.0.0.1:0"); err != nil {
-			t.Fatal(err)
-		}
-	}
+	siteLn, healthLn := loopback(t)
 	ctx, stop := context.WithCancel(t.Context())
 	defer stop()
 	go func() { defer stop(); renewal(t, pretend, asked) }()
-	if err := serve(ctx, app, listeners[0], listeners[1]); err != nil {
+	if err := serve(ctx, app, siteLn, healthLn); err != nil {
 		t.Fatal(err)
 	}
 	if r, err := app.Store.Get(id); err != nil || r.Session.Refresh == old {
 		t.Fatalf("the new session was not stored: %v", err)
+	}
+}
+
+func TestAStopDoesNotWaitPastItsDeadlineForTheSweep(t *testing.T) {
+	app, _ := webApp(t)
+	was := [2]time.Duration{requestWait, drainWait}
+	requestWait, drainWait = 100*time.Millisecond, 200*time.Millisecond
+	t.Cleanup(func() { requestWait, drainWait = was[0], was[1] })
+	// An account due to be purged, whose record is held: the first sweep cannot get past it.
+	const id = "0123456789abcdef"
+	if err := app.Store.Create(id, time.Now().Add(-24*time.Hour)); err != nil {
+		t.Fatal(err)
+	}
+	held, release := make(chan struct{}), make(chan struct{})
+	t.Cleanup(func() { close(release) })
+	go func() {
+		_ = app.Store.Update(id, func(*accounts.Record) error {
+			close(held)
+			<-release
+			return errors.New("leave it as it is")
+		})
+	}()
+	<-held
+	siteLn, healthLn := loopback(t)
+	ctx, stop := context.WithCancel(t.Context())
+	stop()
+	served := make(chan error, 1)
+	go func() { served <- serve(ctx, app, siteLn, healthLn) }()
+	select {
+	case err := <-served:
+		if err != nil {
+			t.Fatal(err)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("the server waited for the sweep past its deadline")
 	}
 }
 

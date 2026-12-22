@@ -38,7 +38,8 @@ import (
 
 // Both count from the stop, and docker stop kills after 10 seconds: requests under way get requestWait
 // to be answered and recorded, and sign-ins being renewed have until drainWait to be stored.
-const (
+// Variables so that a test need not wait that long.
+var (
 	requestWait = 8 * time.Second
 	drainWait   = 9500 * time.Millisecond
 )
@@ -146,8 +147,12 @@ func serve(ctx context.Context, app *wire.App, siteLn, healthLn net.Listener) er
 	if well.Shutdown(closing) != nil {
 		_ = well.Close()
 	}
-	<-kept
+	// The sweep may be stuck on a record: drain first, and give up on the sweep at the same deadline.
 	drain(draining, app)
+	select {
+	case <-kept:
+	case <-draining.Done():
+	}
 	app.Log.Info("stopped")
 	return err
 }
