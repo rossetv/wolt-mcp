@@ -370,3 +370,18 @@ func TestPurchaseKeepsTheOrderIdOfAnAnswerWithAnOddField(t *testing.T) {
 		})
 	}
 }
+
+func TestPurchaseKeepsTheOrderIdOfAnUnclearStatus(t *testing.T) {
+	for _, status := range []int{409, 423, 500, 503} {
+		c, _, _ := buyer(t, status, `{"results": {"id": {"$oid": "abcdef012345678901234567"}, "status": "received"}}`)
+		o := c.Purchase(context.Background(), "tok", goldenRequest(t))
+		want := Outcome{Kind: OutcomeUnknown, OrderID: "abcdef012345678901234567", Reason: "the outcome of the order is not known"}
+		if o != want {
+			t.Errorf("status %d: outcome = %+v", status, o)
+		}
+	}
+	c, _, _ := buyer(t, 409, `{"results": {"id": {"$oid": "../another"}}}`)
+	if o := c.Purchase(context.Background(), "tok", goldenRequest(t)); o.Kind != OutcomeUnknown || o.OrderID != "" {
+		t.Errorf("an id of another shape: outcome = %+v", o)
+	}
+}

@@ -329,6 +329,7 @@ func parsePurchase(raw json.RawMessage, err error, r PurchaseRequest) Outcome {
 		var se *StatusError
 		var re *RefusedError
 		var ue *unauthorizedError
+		var te *TransientError
 		switch {
 		case errors.As(err, &ue):
 			return unclear(ue.answer)
@@ -349,7 +350,11 @@ func parsePurchase(raw json.RawMessage, err error, r PurchaseRequest) Outcome {
 			return Outcome{Kind: OutcomeRefused, Reason: "the order call is not allowed"}
 		}
 		// A timeout, a cut connection, a 5xx, a cancelled call: the request may have been taken.
-		return Outcome{Kind: OutcomeUnknown, Reason: "the outcome of the order is not known"}
+		o := Outcome{Kind: OutcomeUnknown, Reason: "the outcome of the order is not known"}
+		if errors.As(err, &te) {
+			o.OrderID = te.orderID
+		}
+		return o
 	}
 	var a struct {
 		Results *struct {

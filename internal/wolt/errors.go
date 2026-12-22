@@ -21,8 +21,9 @@ var (
 
 // TransientError is a failure that may pass: a timeout, a 5xx, a 409, a 423, a status below 200, a 403 from the firewall, a page that is not JSON.
 type TransientError struct {
-	Reason string
-	cause  string
+	Reason  string
+	cause   string
+	orderID string // the order a refused answer names, or ""
 }
 
 func (e *TransientError) Error() string { return "wolt: temporary failure: " + e.Reason }

@@ -147,9 +147,12 @@ func (c *Client) Do(ctx context.Context, r Request, out any) error {
 		err := statusError(resp.StatusCode)
 		answer := readRefusal(raw)
 		var se *StatusError
+		var te *TransientError
 		switch {
 		case errors.As(err, &se):
 			se.answer = answer
+		case errors.As(err, &te):
+			te.orderID = answer.orderID
 		case answer.results && errors.Is(err, ErrUnauthorized):
 			return &unauthorizedError{answer}
 		}
