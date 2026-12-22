@@ -614,7 +614,8 @@ func (p *Placer) namedOrderGone(ctx context.Context, account string, a accounts.
 }
 
 // noLaterOrder refuses when the history shows an order at the attempt's store made after the
-// attempt started that is not known to be rejected or cancelled, or when that cannot be told. The
+// attempt started that is not known to be rejected or cancelled, or when that cannot be told: an
+// order that neither the history nor its details place at a store may be at this one. The
 // history is newest first, so it is read from the newest order at the store back to the first one
 // made before the attempt started. Only one page is read: one that was cut off must reach back that far,
 // as shown by the date of one of its oldest orders.
@@ -634,6 +635,8 @@ func (p *Placer) noLaterOrder(ctx context.Context, account string, a accounts.At
 	later, short := "", false
 	// untold is an order at the store that cannot be placed in time, and lacking says what Wolt keeps back.
 	untold, lacking := "", ""
+	// where says of the order named what the history and its details tell of its store.
+	where := ""
 	before := a.StartedAt.Add(-clockSkew)
 	err = p.session(ctx, account, func(ctx context.Context, tok string) error {
 		hist, more, err := p.Wolt.HistoryPage(ctx, tok, historyChecked)
@@ -641,8 +644,12 @@ func (p *Placer) noLaterOrder(ctx context.Context, account string, a accounts.At
 			return err
 		}
 		for _, o := range hist {
-			if o.StoreID != a.Store || others[o.ID] {
+			if (o.StoreID != a.Store && o.StoreID != "") || others[o.ID] {
 				continue
+			}
+			where = " at this store"
+			if o.StoreID == "" {
+				where = " (its store is not given)"
 			}
 			t, err := p.Wolt.OrderByID(ctx, tok, o.ID)
 			var status *wolt.StatusError
@@ -655,6 +662,12 @@ func (p *Placer) noLaterOrder(ctx context.Context, account string, a accounts.At
 			}
 			if !t.PlacedAt.IsZero() && t.PlacedAt.Before(before) {
 				return nil
+			}
+			if o.StoreID == "" && t.StoreID != "" {
+				if t.StoreID != a.Store {
+					continue
+				}
+				where = " at this store"
 			}
 			if t.StatusCode != "rejected" && t.StatusCode != "cancelled" {
 				if t.PlacedAt.IsZero() {
@@ -692,8 +705,8 @@ func (p *Placer) noLaterOrder(ctx context.Context, account string, a accounts.At
 	}
 	if untold != "" {
 		return &Refusal{Verb: VerbResolve, Reason: fmt.Sprintf(
-			"the order history lists %s at this store without %s, so it cannot be told whether it was made since the unclear order was started",
-			named("order", untold), lacking),
+			"the order history lists %s%s without %s, so it cannot be told whether it was made since the unclear order was started",
+			named("order", untold), where, lacking),
 			Advice: "Ask the person to look in the Wolt app. If the unclear order is there, or you cannot tell, call resolve_order with ordered: " +
 				"that never sends anything, and ordering here opens again once the basket at this store is gone. If they find no such order, " +
 				"do not record it as ordered: it cannot be recorded as not ordered here while that order is listed without " + lacking +
@@ -701,7 +714,7 @@ func (p *Placer) noLaterOrder(ctx context.Context, account string, a accounts.At
 	}
 	if later != "" {
 		return &Refusal{Verb: VerbResolve, Reason: fmt.Sprintf(
-			"the order history shows %s at this store placed after, or shortly before, the unclear order was started, so it may be that order", named("order", later)),
+			"the order history shows %s%s placed after, or shortly before, the unclear order was started, so it may be that order", named("order", later), where),
 			Advice: "Check it with track_order. It may be a different order: ask the person, or look for an order email from Wolt or a " +
 				"card transaction for about that total. If it is the unclear order, or you cannot tell, call resolve_order with ordered: " +
 				"recording ordered never sends anything, and it is the safe choice when unsure. If it is certainly another order and they find " +

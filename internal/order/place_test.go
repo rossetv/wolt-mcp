@@ -86,6 +86,9 @@ type world struct {
 	undated map[string]bool
 	// lookupErr is what the look-up of one order's details fails with.
 	lookupErr map[string]error
+	// storeless holds the orders the history lists without their store, nowhere those whose details
+	// lack it too.
+	storeless, nowhere map[string]bool
 }
 
 func (w *world) Purchase(ctx context.Context, tok string, r wolt.PurchaseRequest) wolt.Outcome {
@@ -112,10 +115,19 @@ func (w *world) OrderByID(ctx context.Context, tok, id string) (*wolt.Tracking, 
 	if err == nil && (w.undated[t.StoreID] || w.undated[id]) {
 		t.PlacedAt = time.Time{}
 	}
+	if err == nil && w.nowhere[id] {
+		t.StoreID = ""
+	}
 	return t, err
 }
 func (w *world) HistoryPage(ctx context.Context, tok string, limit int) ([]wolt.Order, bool, error) {
-	return w.c.HistoryPage(ctx, tok, limit)
+	hist, more, err := w.c.HistoryPage(ctx, tok, limit)
+	for i := range hist {
+		if w.storeless[hist[i].ID] {
+			hist[i].StoreID = ""
+		}
+	}
+	return hist, more, err
 }
 func (w *world) DeleteBaskets(ctx context.Context, tok string, ids []string) error {
 	if w.deleteRefused != nil {
@@ -1263,6 +1275,39 @@ func TestAHistoryOrderThatCannotBeDatedIsNoProof(t *testing.T) {
 			w.undated, w.now = map[string]bool{tc.store: !tc.gone}, noon.Add(notOrderedAfter)
 			_, err := w.resolve(false)
 			refusedAs(t, err, VerbResolve, tc.says)
+		})
+	}
+}
+
+func TestAHistoryOrderWithoutItsStoreIsNotTakenForAnotherStores(t *testing.T) {
+	t.Parallel()
+	for name, tc := range map[string]struct {
+		store   string
+		placed  time.Time
+		nowhere bool
+		refused bool
+	}{
+		"its details name this store":    {northside, noon.Add(time.Minute), false, true},
+		"its details name no store":      {cornerID, noon.Add(time.Minute), true, true},
+		"its details name another store": {cornerID, noon.Add(time.Minute), false, false},
+		"it was made long before":        {northside, noon.Add(-time.Hour), false, false},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			w := newWorld(t)
+			w.fake.SetPurchaseMode(devwolt.PurchaseCut)
+			if _, err := w.place(w.milkOrder(t)); err != nil {
+				t.Fatal(err)
+			}
+			id := w.fake.AddOrder(tc.store, map[string]int{milk: 8, beer: 1}, devwolt.StatusReceived, tc.placed)
+			w.storeless, w.nowhere = map[string]bool{id: true}, map[string]bool{id: tc.nowhere}
+			w.now = noon.Add(notOrderedAfter)
+			_, err := w.resolve(false)
+			if tc.refused {
+				refusedAs(t, err, VerbResolve, id, "may be that order")
+			} else if err != nil {
+				t.Fatal(err)
+			}
 		})
 	}
 }
