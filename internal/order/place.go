@@ -793,6 +793,7 @@ func (p *Placer) send(ctx context.Context, account, code string, q Quote, seen a
 		p.finish(account, key, accounts.AttemptPlaced, id, "")
 		return p.placed(dctx, account, q, accounts.Attempt{Key: key, BasketID: q.Bill.Basket.ID, OrderID: id}, out), nil
 	case wolt.OutcomeUnknown:
+		slog.Warn("order: an order was sent and its outcome is not known", "account", accounts.ShortID(account))
 		if a := p.finish(account, key, accounts.AttemptUnknown, id, out.Reason); a.State == accounts.AttemptPlaced {
 			return p.settledAsPlaced(a), nil
 		}

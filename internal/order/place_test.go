@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"log"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -1228,6 +1229,35 @@ func TestAnOrderWoltNamedWithAnUnsettledStatusStillBlocksTheStore(t *testing.T) 
 	refusedAs(t, err, VerbPrepare, id, "resolve_order")
 	if a := w.acc.attempts(); a[0].State != accounts.AttemptUnknown {
 		t.Fatalf("attempts = %+v", a)
+	}
+}
+
+// logLines gives what is logged while the test runs. The log is global: no test that calls it may be parallel.
+func logLines(t *testing.T) func(words string) int {
+	t.Helper()
+	var buf bytes.Buffer
+	log.SetOutput(&buf)
+	t.Cleanup(func() { log.SetOutput(os.Stderr) })
+	return func(words string) int { return strings.Count(buf.String(), words) }
+}
+
+func TestAnOrderOfUnknownOutcomeIsLoggedOncePerSend(t *testing.T) {
+	w := newWorld(t)
+	w.fake.SetPurchaseMode(devwolt.PurchaseCut)
+	const account = "account-of-a-person"
+	w.fill(t, northside, shop.Line{ItemID: milk, Quantity: 8})
+	q, err := w.p.Prepare(context.Background(), account, shop.Venue{ID: northside})
+	if err != nil {
+		t.Fatal(err)
+	}
+	logged := logLines(t)
+	for range 2 { // the second is answered from the record
+		if res, err := w.p.Place(context.Background(), account, q.Code, q.StoreID, q.Total); err != nil || res.Status != StatusUnknown {
+			t.Fatalf("result = %+v, %v", res, err)
+		}
+	}
+	if logged("WARN") != 1 || logged("account=accoun\n") != 1 || logged(account) != 0 {
+		t.Fatalf("%d warnings, %d with the short account", logged("WARN"), logged("account=accoun\n"))
 	}
 }
 
