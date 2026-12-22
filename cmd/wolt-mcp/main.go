@@ -36,11 +36,11 @@ import (
 	"github.com/rossetv/wolt-mcp/internal/wolt"
 )
 
-// On the way out requests under way get requestWait, then sign-ins being renewed get what is left of
-// shutdownWait to be stored, so a slow request cannot take their share. docker stop allows 10 seconds.
+// Both count from the stop, and docker stop kills after 10 seconds: requests under way get requestWait
+// to be answered and recorded, and sign-ins being renewed have until drainWait to be stored.
 const (
-	requestWait  = 5 * time.Second
-	shutdownWait = 8 * time.Second
+	requestWait = 8 * time.Second
+	drainWait   = 9500 * time.Millisecond
 )
 
 // maxInput bounds what link reads: a pasted link or cookie is far smaller.
@@ -137,10 +137,10 @@ func serve(ctx context.Context, app *wire.App, siteLn, healthLn net.Listener) er
 		err = fmt.Errorf("a server stopped: %w", err)
 	}
 	stopBackground()
-	whole, over := context.WithTimeout(context.Background(), shutdownWait)
-	defer over()
-	closing, done := context.WithTimeout(whole, requestWait)
+	closing, done := context.WithTimeout(context.Background(), requestWait)
 	defer done()
+	draining, over := context.WithTimeout(context.Background(), drainWait)
+	defer over()
 	if web.Shutdown(closing) != nil {
 		_ = web.Close()
 	}
@@ -148,7 +148,7 @@ func serve(ctx context.Context, app *wire.App, siteLn, healthLn net.Listener) er
 		_ = well.Close()
 	}
 	<-kept
-	drain(whole, app)
+	drain(draining, app)
 	app.Log.Info("stopped")
 	return err
 }
@@ -216,7 +216,7 @@ func local(ctx context.Context, log *slog.Logger, fn func(*wire.App) error) erro
 		return err
 	}
 	defer func() {
-		ctx, done := context.WithTimeout(context.WithoutCancel(ctx), shutdownWait)
+		ctx, done := context.WithTimeout(context.WithoutCancel(ctx), drainWait)
 		defer done()
 		drain(ctx, app)
 	}()
