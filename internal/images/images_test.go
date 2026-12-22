@@ -344,3 +344,30 @@ func TestReadFailureKeepsItsErrorAndNamesACause(t *testing.T) {
 		t.Fatalf("err = %v", err)
 	}
 }
+
+type deadlineSpy struct{ deadline *time.Time }
+
+func (s deadlineSpy) RoundTrip(r *http.Request) (*http.Response, error) {
+	*s.deadline, _ = r.Context().Deadline()
+	return nil, errString("unreachable")
+}
+
+func TestEveryDownloadHasATimeLimit(t *testing.T) {
+	var deadline time.Time
+	_, _ = New(Options{Transport: deadlineSpy{&deadline}}).Fetch(context.Background(), okURL)
+	if deadline.IsZero() || time.Until(deadline) > fetchTimeout {
+		t.Fatalf("deadline %v", deadline)
+	}
+}
+
+func TestPicturesAreAskedForAGapApart(t *testing.T) {
+	t.Parallel()
+	f := New(Options{Transport: roundTripFail{}})
+	start := time.Now()
+	for range 2 {
+		_, _ = f.Fetch(context.Background(), okURL)
+	}
+	if took := time.Since(start); took < 200*time.Millisecond {
+		t.Fatalf("two pictures in %v", took)
+	}
+}
