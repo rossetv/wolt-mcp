@@ -68,7 +68,7 @@ func updateBasket(ctx context.Context, c *Call, in UpdateIn) (any, string, error
 	d := c.Deps()
 	addr, ok, err := deliveryAddress(ctx, c)
 	if err != nil {
-		return nil, "", err
+		return nil, "", atStep("the delivery addresses", err)
 	}
 	if !ok {
 		return nil, "", refuse("There is no delivery address on the Wolt account yet. Add one in the Wolt app.")
@@ -97,7 +97,16 @@ func updateBasket(ctx context.Context, c *Call, in UpdateIn) (any, string, error
 	err = c.Session(ctx, func(ctx context.Context, tok string) error {
 		info, err := d.Wolt.VenueDynamic(ctx, tok, in.Store, addr.Lat, addr.Lon)
 		if err != nil {
-			return noSuchStore(err)
+			return noSuchStore(atStep("the store page", err))
+		}
+		// A basket cannot be written without one.
+		if info.Currency == "" {
+			said := "The currency of this store is not known, so the basket was not changed. Change it in the Wolt app."
+			// A retry can get here after the first attempt wrote.
+			if wrote {
+				said = "The currency of this store is not known. Change the basket in the Wolt app."
+			}
+			return errors.Join(refuse("%s", said), noCurrency{})
 		}
 		v := shop.Venue{ID: info.ID, Slug: in.Store, Currency: info.Currency}
 		basket, outs, err := d.Shop.Update(ctx, tok, c.ID, v, req)
@@ -117,14 +126,16 @@ func updateBasket(ctx context.Context, c *Call, in UpdateIn) (any, string, error
 			return nil
 		}
 		if err != nil {
-			return err
+			return atStep("the basket change", err)
 		}
 		if basket.Currency == "" {
 			basket.Currency = info.Currency
 		}
 		// Quote fails only for a refused token or a stopped call; the session refreshes and sets the same lines again.
-		bill, err = d.Shop.Quote(ctx, tok, basket, addr)
-		return err
+		if bill, err = d.Shop.Quote(ctx, tok, basket, addr); err != nil {
+			return atStep("the bill", err)
+		}
+		return nil
 	})
 	if err != nil {
 		if wrote {
@@ -137,19 +148,32 @@ func updateBasket(ctx context.Context, c *Call, in UpdateIn) (any, string, error
 			asked[sent[i]] = o
 		}
 	}
-	return updateAnswer(d.Language, in.Store, asked, bill, unread)
+	logUnpriced(d, bill)
+	return updateAnswer(ctx, c, in.Store, asked, bill, unread)
 }
+
+// noCurrency gives the log its cause for a store whose currency Wolt does not say.
+type noCurrency struct{}
+
+func (noCurrency) Error() string { return "mcp: the store gave no currency" }
+
+func (noCurrency) Cause() string { return "the store gave no currency" }
 
 // maybeSaved adds to a failure after the write that the change may already be in the basket.
 func maybeSaved(err error, site string) error {
+	return maybeDone(err, site, "The change may already be saved; look with view_baskets before changing anything again.")
+}
+
+// maybeDone adds to a failure that what was sent may have taken effect all the same.
+func maybeDone(err error, site, may string) error {
 	if errors.Is(err, context.DeadlineExceeded) {
 		err = errTimeout
 	}
-	return errors.Join(refuse("%s The change may already be saved; look with view_baskets before changing anything again.", problemText(err, site)), err)
+	return errors.Join(refuse("%s %s", problemText(err, site), may), err)
 }
 
-func updateAnswer(lang, store string, asked []shop.Outcome, b shop.Bill, unread bool) (any, string, error) {
-	view, err := renderBill(lang, b)
+func updateAnswer(ctx context.Context, c *Call, store string, asked []shop.Outcome, b shop.Bill, unread bool) (any, string, error) {
+	view, err := renderBill(c.Deps().Language, b)
 	if err != nil {
 		return nil, "", err
 	}
@@ -158,6 +182,9 @@ func updateAnswer(lang, store string, asked []shop.Outcome, b shop.Bill, unread 
 		view.Subtotal = Money{}
 		view.Message = "The change was sent, but the basket could not be read back. Look with view_baskets before changing it again."
 	}
+	marked := []basketView{view}
+	warning := markUnclear(ctx, c, marked)
+	view = marked[0]
 	out := updateOut{Store: store, Results: make([]lineResult, len(asked)), Basket: view}
 	said := "Basket at " + store + "."
 	for i, o := range asked {
@@ -170,5 +197,5 @@ func updateAnswer(lang, store string, asked []shop.Outcome, b shop.Bill, unread 
 	} else {
 		said += " " + view.Message
 	}
-	return out, said, nil
+	return out, said + warning, nil
 }

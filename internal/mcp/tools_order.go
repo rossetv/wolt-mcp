@@ -21,7 +21,7 @@ func registerOrder(r *registry) {
 			"Wolt requires, and a short-lived single-use code. It orders nothing yet. Give it the store field from find_stores. "+
 			"WARNING: the next step, place_order, creates a REAL order paid with REAL MONEY. Before calling place_order you MUST show the person "+
 			"the store and the total, mention the acknowledgements, and get their clear agreement to that store and total. "+
-			"If it refuses, tell the person why and that they finish the order in the Wolt app.",
+			"If it refuses, tell the person why and do what the answer says next.",
 		false, prepareOrder)
 	writeTool(r, "place_order",
 		"CREATES A REAL ORDER AND CHARGES REAL MONEY ON THE PERSON'S CARD. Use it only after prepare_order, and only after the person has "+
@@ -44,7 +44,8 @@ func registerOrder(r *registry) {
 			"Even with person_checked_app, not_ordered is also refused for the first 90 seconds, while the order may still be being sent "+
 			"(wait and try again); while Wolt still shows the order it named for it as neither rejected nor cancelled, or does not answer about it "+
 			"(until the 10 minutes are over it is also refused while Wolt cannot find that order; after them that does not refuse it); "+
-			"and when Wolt gives only the newest orders and they do not reach back to before this order was started, which proves nothing.",
+			"and when Wolt gives only the newest orders and they do not reach back to before this order was started, which proves nothing. "+
+			"not_ordered is also refused, whatever the person checked, while the history lists an order at that store without details or without a date.",
 		true, resolveOrder)
 	writeTool(r, "set_order_limit",
 		"Set the most the person allows for one order. This changes how much Claude can spend: only use it when the person says the amount "+
@@ -77,8 +78,19 @@ type prepareWolt struct {
 }
 
 // orderRefusal turns what the order package refuses with into a sentence for Claude; other errors pass.
-func orderRefusal(err error) error {
-	if _, ok := order.IsRefusal(err); ok ||
+func orderRefusal(err error, site string) error {
+	ref, ok := order.IsRefusal(err)
+	if ok {
+		switch {
+		case ref.Setting == order.SettingOrdering && site == "":
+			ref.Advice = "The person turns ordering on by starting this server with WOLT_MCP_ORDERING=on, or finishes this order in the Wolt app."
+		case ref.Setting == order.SettingAddress:
+			ref.Advice = "Ask the person to choose one " + chooseHow(site, "address") + ", then prepare the order again."
+		case ref.Setting == order.SettingCard:
+			ref.Advice = "Ask the person to choose one " + chooseHow(site, "card") + ", or to add one in the Wolt app, then prepare the order again."
+		}
+	}
+	if ok ||
 		errors.Is(err, order.ErrUnknown) || errors.Is(err, order.ErrExpired) ||
 		errors.Is(err, order.ErrMismatch) || errors.Is(err, order.ErrChanged) {
 		return refuse("%s", strings.TrimPrefix(err.Error(), "order: "))
@@ -109,7 +121,7 @@ func prepareOrder(ctx context.Context, c *Call, in prepareIn) (any, string, erro
 	}
 	q, err := d.Orders.Prepare(ctx, c.ID, v)
 	if err != nil {
-		return nil, "", orderRefusal(err)
+		return nil, "", orderRefusal(err, c.Deps().Site)
 	}
 	bill, err := renderBill(d.Language, q.Bill)
 	if err != nil {
@@ -180,7 +192,7 @@ func placeOrder(ctx context.Context, c *Call, in placeIn) (_ any, said string, _
 	}
 	res, err := c.Deps().Orders.Place(ctx, c.ID, in.Code, in.StoreID, wolt.Money{Amount: amount, Currency: cur})
 	if err != nil {
-		return nil, "", orderRefusal(err)
+		return nil, "", orderRefusal(err, c.Deps().Site)
 	}
 	out := placeOut{Status: res.Status, OrderID: res.OrderID, Tracking: res.Tracking, Notes: res.Notes}
 	if res.Earlier != "" {
@@ -245,7 +257,7 @@ type resolveIn struct {
 	Outcome  string `json:"outcome" jsonschema:"ordered or not_ordered"`
 	Evidence string `json:"evidence,omitempty" jsonschema:"a short note of what shows the outcome, such as an order email from Wolt, a card transaction or what the person saw in the Wolt app; required for not_ordered"`
 	// PersonChecked is for a person who looked in the Wolt app and found no such order.
-	PersonChecked bool `json:"person_checked_app,omitempty" jsonschema:"true only when the person looked in the Wolt app themselves; lets not_ordered be recorded before the 10 minutes are over. It is still refused in the first 90 seconds; while Wolt shows the order it named as neither rejected nor cancelled, does not answer about it, or cannot find it yet; and when the history shows a later order or does not reach back far enough"`
+	PersonChecked bool `json:"person_checked_app,omitempty" jsonschema:"true only when the person looked in the Wolt app themselves; lets not_ordered be recorded before the 10 minutes are over. It is still refused in the first 90 seconds; while Wolt shows the order it named as neither rejected nor cancelled, does not answer about it, or cannot find it yet; and when the history shows a later order, does not reach back far enough or lists an order at that store without details or a date"`
 }
 
 type resolveOut struct {
@@ -268,7 +280,7 @@ func resolveOrder(ctx context.Context, c *Call, in resolveIn) (any, string, erro
 	}
 	res, err := c.Deps().Orders.Resolve(ctx, c.ID, in.StoreID, ordered, in.Evidence)
 	if err != nil {
-		return nil, "", orderRefusal(err)
+		return nil, "", orderRefusal(err, c.Deps().Site)
 	}
 	// The notes are the order package's own words, never Wolt's or the caller's.
 	out := resolveOut{Outcome: in.Outcome, Tracking: res.Tracking, Notes: res.Notes}
@@ -319,8 +331,12 @@ func setOrderLimit(ctx context.Context, c *Call, in limitIn) (any, string, error
 	}
 	said := "The per-order limit is now " + shown.String() + ". Claude may place orders up to that amount once the person agrees to them."
 	if set, err := d.Accounts.Settings(ctx, c.ID); err == nil && !set.Ordering {
+		turnOn := "they turn it on at the site"
+		if d.Site == "" {
+			turnOn = "this server is started with WOLT_MCP_ORDERING=on"
+		}
 		said = "The per-order limit is now " + shown.String() + ", but ordering is turned off for this person, so no order can be placed " +
-			"until they turn it on at the site."
+			"until " + turnOn + "."
 	}
 	return limitOut{Limit: shown}, said, nil
 }

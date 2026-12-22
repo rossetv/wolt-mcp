@@ -54,7 +54,7 @@ func (c *Client) DeliveryInfo(ctx context.Context, tok string) ([]Address, error
 		if name == "" {
 			name = r.LabelType
 		}
-		addrs = append(addrs, Address{ID: r.ID, Name: name, Label: r.LabelType, Lon: p.Coordinates[0], Lat: p.Coordinates[1]})
+		addrs = append(addrs, Address{ID: r.ID, Name: cleanWords(name), Label: r.LabelType, Lon: p.Coordinates[0], Lat: p.Coordinates[1]})
 	}
 	return addrs, nil
 }

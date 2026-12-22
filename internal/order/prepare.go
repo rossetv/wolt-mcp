@@ -20,6 +20,9 @@ type Refusal struct {
 	// Verb says what was not done; VerbPrepare when empty.
 	Verb   string
 	Advice string
+	// Setting is the setting to change when that is what the refusal needs: where it is changed
+	// depends on how the server runs, which only the caller knows.
+	Setting string
 	// final is what no change the person can make undoes: a spent code is answered with all of it.
 	final bool
 }
@@ -31,7 +34,16 @@ const (
 	VerbResolve = "not recorded"
 )
 
+// The settings a Refusal can name.
+const (
+	SettingOrdering = "ordering"
+	SettingAddress  = "address"
+	SettingCard     = "card"
+)
+
 const noBasket = "there is no basket at this store"
+
+const changeBasket = "Take it out or replace it with update_basket, then prepare the order again."
 
 func (r *Refusal) Error() string {
 	verb, advice := r.Verb, r.Advice
@@ -90,7 +102,6 @@ type Wolt interface {
 	DeliveryInfo(ctx context.Context, tok string) ([]wolt.Address, error)
 	VenueDynamic(ctx context.Context, tok, slug string, lat, lon float64) (wolt.VenueInfo, error)
 	PaymentMethods(ctx context.Context, tok, venueID, country string) ([]wolt.Card, error)
-	ItemsByID(ctx context.Context, tok, slug, currency string, ids []string) ([]wolt.Item, error)
 }
 
 // Pricer prices a basket for an address; shop.Quote over the Wolt client does.
@@ -144,7 +155,7 @@ func (p *Preparer) build(ctx context.Context, tok, account string, v shop.Venue,
 	}
 	for _, l := range b.Items {
 		if !l.Available {
-			return Quote{}, refuse("%s is not available", named("item", l.ID))
+			return Quote{}, &Refusal{Reason: named("item", l.ID) + " is not available", Advice: changeBasket}
 		}
 		if l.Weighted != nil {
 			return Quote{}, byWeight(l.ID)
@@ -157,7 +168,8 @@ func (p *Preparer) build(ctx context.Context, tok, account string, v shop.Venue,
 	}
 	addr, ok := findAddress(addrs, set.AddressID)
 	if !ok {
-		return Quote{}, refuse("no delivery address is chosen, or it is no longer saved")
+		return Quote{}, &Refusal{Reason: "no delivery address is chosen, or it is no longer saved", Setting: SettingAddress,
+			Advice: "Ask the person to choose one in this server's settings, then prepare the order again."}
 	}
 	cards, err := p.Wolt.PaymentMethods(ctx, tok, b.VenueID, b.Country)
 	if err != nil {
@@ -165,7 +177,8 @@ func (p *Preparer) build(ctx context.Context, tok, account string, v shop.Venue,
 	}
 	card, ok := pickCard(cards, set.CardID)
 	if !ok {
-		return Quote{}, refuse("no usable saved card")
+		return Quote{}, &Refusal{Reason: "no usable saved card", Setting: SettingCard,
+			Advice: "Ask the person to choose one in this server's settings, or to add one in the Wolt app, then prepare the order again."}
 	}
 
 	info, err := p.Wolt.VenueDynamic(ctx, tok, b.Slug, addr.Lat, addr.Lon)
@@ -173,10 +186,10 @@ func (p *Preparer) build(ctx context.Context, tok, account string, v shop.Venue,
 		return Quote{}, &StepError{"the store page", err}
 	}
 	if !info.Open {
-		return Quote{}, refuse("the store is closed")
+		return Quote{}, &Refusal{Reason: "the store is closed", Advice: "Prepare the order again when the store is open."}
 	}
 
-	bill, err := p.Shop.Quote(ctx, tok, b, addr)
+	bill, err := p.Shop.Quote(shop.WithStorePage(ctx, info), tok, b, addr)
 	if err != nil {
 		return Quote{}, &StepError{"the bill", err}
 	}
@@ -184,12 +197,19 @@ func (p *Preparer) build(ctx context.Context, tok, account string, v shop.Venue,
 		if bill.Err != nil {
 			return Quote{}, &StepError{"the bill", bill.Err}
 		}
+		if bill.Basket.Currency == "" {
+			return Quote{}, refuse("the currency of this basket is unknown, as neither Wolt nor the store gave one")
+		}
+		if bill.Unlisted {
+			return Quote{}, &Refusal{Reason: "the store no longer sells an item in this basket", Advice: changeBasket}
+		}
 		return Quote{}, refuse("Wolt did not give a bill for this basket")
 	}
 	// The bill's basket has the store's currency where Wolt's baskets page gives none.
 	b = bill.Basket
 	if bill.MinKnown && bill.Short.Amount > 0 {
-		return Quote{}, refuse("the basket is below the store's minimum order")
+		return Quote{}, &Refusal{Reason: "the basket is below the store's minimum order",
+			Advice: "Add items with update_basket first, then prepare the order again."}
 	}
 	co := bill.Checkout
 	switch {
@@ -217,7 +237,7 @@ func (p *Preparer) build(ctx context.Context, tok, account string, v shop.Venue,
 			acks = append(acks, s)
 		}
 	}
-	lines, err := p.purchaseItems(ctx, tok, b, lang)
+	lines, err := purchaseItems(b, bill.Items, lang)
 	if err != nil {
 		return Quote{}, err
 	}
@@ -241,15 +261,7 @@ func (p *Preparer) build(ctx context.Context, tok, account string, v shop.Venue,
 
 // purchaseItems turns the basket's lines into the lines the order carries, each with the
 // restrictions Wolt gave for its item: they are how the acknowledgements are ticked.
-func (p *Preparer) purchaseItems(ctx context.Context, tok string, b wolt.Basket, lang string) ([]wolt.PurchaseItem, error) {
-	ids := make([]string, len(b.Items))
-	for i, l := range b.Items {
-		ids[i] = l.ID
-	}
-	items, err := p.Wolt.ItemsByID(ctx, tok, b.Slug, b.Currency, ids)
-	if err != nil {
-		return nil, &StepError{"the items", err}
-	}
+func purchaseItems(b wolt.Basket, items []wolt.Item, lang string) ([]wolt.PurchaseItem, error) {
 	byID := make(map[string]wolt.Item, len(items))
 	for _, it := range items {
 		byID[it.ID] = it
@@ -258,7 +270,7 @@ func (p *Preparer) purchaseItems(ctx context.Context, tok string, b wolt.Basket,
 	for _, l := range b.Items {
 		it, ok := byID[l.ID]
 		if !ok {
-			return nil, refuse("Wolt no longer lists %s", named("item", l.ID))
+			return nil, &Refusal{Reason: "Wolt no longer lists " + named("item", l.ID), Advice: changeBasket}
 		}
 		if it.ByWeight {
 			return nil, byWeight(l.ID)
@@ -355,20 +367,26 @@ func restrictionWords(name []wolt.LocalName, raw json.RawMessage) string {
 // mayOrder refuses a person who has ordering off or no spending limit.
 func mayOrder(set accounts.Settings) error {
 	if !set.Ordering {
-		return &Refusal{Reason: "ordering is turned off for this person",
+		return &Refusal{Reason: "ordering is turned off for this person", Setting: SettingOrdering,
 			Advice: "The person turns ordering on at this server's site, or finishes this order in the Wolt app."}
 	}
 	if set.Limit == nil || set.Limit.Amount <= 0 {
-		return refuse("no spending limit is set")
+		return &Refusal{Reason: "no spending limit is set", Advice: "Ask the person how much they allow for one order and set that with " +
+			"set_order_limit, never an amount you picked, then prepare the order again."}
 	}
 	return nil
 }
 
 func withinLimit(total, limit wolt.Money) error {
 	if total.Currency != limit.Currency {
-		return &Refusal{Reason: "the spending limit is in " + limit.Currency + " but this order is in " + total.Currency,
-			Advice: "If the person wants a limit in " + total.Currency + ", set_order_limit sets one: only use it when the person says the amount " +
-				"and currency themselves, so ask them and never pick an amount. Otherwise finish this order in the Wolt app."}
+		ref := &Refusal{Reason: "the spending limit is in " + limit.Currency + " but this order is in " + total.Currency}
+		// set_order_limit refuses a currency whose decimals are unknown.
+		if _, ok := wolt.CurrencyExponent(total.Currency); ok {
+			ref.Advice = "If the person wants a limit in " + total.Currency + ", set_order_limit sets one, which replaces the present one: " +
+				"only use it when the person says the amount and currency themselves, so ask them and never pick an amount. " +
+				"Otherwise finish this order in the Wolt app."
+		}
+		return ref
 	}
 	if total.Amount > limit.Amount {
 		return &Refusal{Reason: "the total " + moneyText(total) + " is above the spending limit of " + moneyText(limit),

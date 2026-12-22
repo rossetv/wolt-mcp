@@ -19,10 +19,12 @@ const (
 
 func registerHistory(r *registry) {
 	readTool(r, "order_history",
-		"List the person's recent Wolt orders, newest first: store, date (local time), status, items with quantities (grams for items sold by weight) and total. "+
+		"List the person's recent Wolt orders, newest first: store, date, status, items with quantities (grams for items sold by weight) and total. "+
 			"For an order on its way it adds the live status, expected arrival and a tracking link. "+
 			"The item ids can go to update_basket to order the same things again: pass grams, not quantity, for a line that shows grams. "+
 			"An order's store field is what search_items and update_basket take as store. "+
+			"placed is in local time with no zone named. placed_utc, which matches the UTC times in order messages, "+
+			"is given for orders on their way; track_order with its id gives it for other orders Wolt still follows. "+
 			"A problem field says what is missing from an order.", orderHistory)
 	readTool(r, "track_order",
 		"Check an order's live status in Wolt's words, its expected arrival, the delivery code the courier asks for, "+
@@ -44,9 +46,10 @@ type orderItemView struct {
 type orderView struct {
 	OrderID      string          `json:"order_id"`
 	StoreID      string          `json:"store_id"`
-	Store        string          `json:"store,omitempty"`  // what search_items and update_basket take as store
-	Placed       *Untrusted      `json:"placed,omitempty"` // date and time, in the store's local time
-	Status       Untrusted       `json:"status"`           // in Wolt's words
+	Store        string          `json:"store,omitempty"`      // what search_items and update_basket take as store
+	Placed       *Untrusted      `json:"placed,omitempty"`     // date and time, local, from Wolt's list
+	PlacedUTC    string          `json:"placed_utc,omitempty"` // only Wolt's order details give an exact time
+	Status       Untrusted       `json:"status"`               // in Wolt's words
 	OnItsWay     bool            `json:"on_its_way"`
 	ArrivesInMin *Untrusted      `json:"expected_arrival_minutes,omitempty"`
 	DeliveryCode *Untrusted      `json:"delivery_code,omitempty"`
@@ -72,6 +75,9 @@ func (v *orderView) live(lang string, t *wolt.Tracking, withCode bool) {
 		v.DeliveryCode = &Untrusted{Text: shortened(t.DeliveryCode)}
 	}
 	v.Link = wolt.OrderLink(lang, t.OrderID)
+	if !t.PlacedAt.IsZero() {
+		v.PlacedUTC = t.PlacedAt.UTC().Format("2006-01-02 15:04 UTC")
+	}
 }
 
 // note records something missing from the order.
@@ -123,7 +129,7 @@ func placedText(s string) string {
 	if err != nil {
 		return s
 	}
-	return t.Format("2 Jan 2006, 15:04")
+	return t.Format("2 Jan 2006, 15:04") + " local time, no zone given"
 }
 
 func historyView(lang string, o wolt.Order) orderView {
@@ -202,7 +208,9 @@ func orderHistory(ctx context.Context, c *Call, in historyIn) (any, string, erro
 	if len(out.Orders) == 0 {
 		return out, "There are no orders yet.", nil
 	}
-	return out, fmt.Sprintf("%d order(s), newest first. To order the same again, pass the item ids and quantities (grams for items sold by weight) to update_basket.", len(out.Orders)) + countNote(out.Orders), nil
+	return out, fmt.Sprintf("%d order(s), newest first. To order the same again, pass the item ids and quantities (grams for items sold by weight) to update_basket. "+
+		"The placed times are local, with no zone named; order messages use UTC. placed_utc gives that "+
+		"for orders on their way; for other orders Wolt still follows, track_order with its id gives it.", len(out.Orders)) + countNote(out.Orders), nil
 }
 
 type trackIn struct {

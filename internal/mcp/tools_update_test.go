@@ -7,6 +7,7 @@ import (
 	"errors"
 	"net/http"
 	"net/http/httptest"
+	"strconv"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -398,5 +399,103 @@ func TestABasketInAnUnknownCurrencyIsShownWithoutAmounts(t *testing.T) {
 	}
 	if len(b.Lines) != 1 || b.Priced || !strings.Contains(b.Message, "currency") || strings.Contains(string(data), `"amount"`) {
 		t.Errorf("basket = %s", data)
+	}
+}
+
+func TestUpdateAtAStoreThatGivesNoCurrencySaysSo(t *testing.T) {
+	t.Parallel()
+	fake := inCurrency("")
+	var writes atomic.Int32
+	c := updEnvVia(t, &updAccounts{}, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method == http.MethodPost && r.URL.Path == "/order-xp/v1/baskets" {
+			writes.Add(1)
+		}
+		fake.ServeHTTP(w, r)
+	}))
+	_, _, err := updateBasket(t.Context(), c, UpdateIn{Store: "northside-market", Lines: []UpdateLine{{ItemID: updMilk, Quantity: qty(1)}}})
+	if err == nil {
+		t.Fatalf("no error after %d write(s)", writes.Load())
+	}
+	said := problemText(err, site)
+	if !strings.Contains(said, "currency") || !strings.Contains(said, "not changed") || writes.Load() != 0 ||
+		causeClass(err) != "the store gave no currency" {
+		t.Errorf("said %q, cause %q, %d write(s)", said, causeClass(err), writes.Load())
+	}
+}
+
+func TestUpdateDoesNotSayUnchangedOnceSomethingWasWritten(t *testing.T) {
+	t.Parallel()
+	fake := devwolt.New(devwolt.Options{})
+	var written, refused atomic.Bool
+	c := updEnvVia(t, &updAccounts{retry: true}, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch {
+		// The token is refused after the write, and the retry finds the store naming no currency.
+		case written.Load() && strings.HasSuffix(r.URL.Path, "/pages/baskets") && refused.CompareAndSwap(false, true):
+			w.WriteHeader(http.StatusUnauthorized)
+		case refused.Load() && strings.HasSuffix(r.URL.Path, "/dynamic/"):
+			rec := httptest.NewRecorder()
+			fake.ServeHTTP(rec, r)
+			_, _ = w.Write(bytes.ReplaceAll(rec.Body.Bytes(), []byte(`"currency":"EUR"`), []byte(`"currency":""`)))
+		default:
+			if r.Method == http.MethodPost && r.URL.Path == "/order-xp/v1/baskets" {
+				written.Store(true)
+			}
+			fake.ServeHTTP(w, r)
+		}
+	}))
+	_, _, err := updateBasket(t.Context(), c, UpdateIn{Store: updStore, Lines: []UpdateLine{{ItemID: updMilk, Quantity: qty(1)}}})
+	if got := problemText(err, site); err == nil || !strings.Contains(got, "currency") || strings.Contains(got, "not changed") ||
+		!strings.Contains(got, "may already be saved") {
+		t.Errorf("said %q", got)
+	}
+}
+
+func TestAWoltRequestThatFailsIsNamedInTheAnswerAndTheLog(t *testing.T) {
+	t.Parallel()
+	view := func(c *Call) error { _, _, err := viewBaskets(t.Context(), c, viewIn{}); return err }
+	clearAll := func(c *Call) error { _, _, err := clearBaskets(t.Context(), c, clearIn{All: true}); return err }
+	update := func(c *Call) error {
+		_, _, err := updateBasket(t.Context(), c, UpdateIn{Store: updStore, Lines: []UpdateLine{{ItemID: updMilk, Quantity: qty(1)}}})
+		return err
+	}
+	for name, tc := range map[string]struct {
+		method, path string
+		nth          int32
+		status       int
+		run          func(*Call) error
+		step         string
+		refused      bool
+		written      string // what says a sent write may have taken
+	}{
+		"view, the baskets fail":   {http.MethodGet, "/pages/baskets", 1, 503, view, "the baskets", false, ""},
+		"clear, the baskets fail":  {http.MethodGet, "/pages/baskets", 1, 429, clearAll, "the baskets", false, ""},
+		"update, the items fail":   {http.MethodPost, "/assortment/items", 1, 503, update, "the basket change", false, ""},
+		"update, write is refused": {http.MethodPost, "/v1/baskets", 1, 400, update, "the basket change", true, ""},
+		"update, write is unclear": {http.MethodPost, "/v1/baskets", 1, 503, update, "the basket change", false, "may already be saved"},
+		"clear, delete is refused": {http.MethodPost, "/bulk/delete", 1, 400, clearAll, "the basket removal", true, ""},
+		"clear, delete is unclear": {http.MethodPost, "/bulk/delete", 1, 503, clearAll, "the basket removal", false, "may already be removed"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			c := updEnvVia(t, &updAccounts{}, failing(tc.method, tc.path, tc.nth, tc.status))
+			if tc.path == "/bulk/delete" {
+				runUpdate(t, c, UpdateLine{ItemID: updMilk, Quantity: qty(1)})
+			}
+			err := tc.run(c)
+			if err == nil {
+				t.Fatal("no error")
+			}
+			said := problemText(err, site)
+			if !strings.Contains(said, tc.step) || strings.Contains(said, "refused") != tc.refused ||
+				!strings.Contains(causeClass(err), tc.step+": ") || !strings.Contains(causeClass(err), strconv.Itoa(tc.status)) {
+				t.Errorf("said %q, cause %q", said, causeClass(err))
+			}
+			if strings.Contains(said, "order_history") || !tc.refused && !strings.Contains(said, "Try again in a minute.") {
+				t.Errorf("said %q", said)
+			}
+			if may := strings.Contains(said, "may already"); may != (tc.written != "") || !strings.Contains(said, tc.written) {
+				t.Errorf("said %q", said)
+			}
+		})
 	}
 }

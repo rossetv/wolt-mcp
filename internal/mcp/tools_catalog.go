@@ -139,7 +139,7 @@ func address(ctx context.Context, c *Call) (wolt.Address, error) {
 	if len(ch.Addresses) > 0 {
 		return ch.Addresses[0], nil
 	}
-	return wolt.Address{}, refuse("No delivery address is saved on the Wolt account. Ask the person to add one in Wolt and choose it at %s.", c.d.Site)
+	return wolt.Address{}, refuse("No delivery address is saved on the Wolt account. Ask the person to add one in Wolt and choose it %s.", chooseHow(c.d.Site, "address"))
 }
 
 func findStores(ctx context.Context, c *Call, in findStoresIn) (any, string, error) {
@@ -229,11 +229,13 @@ func closingTime(s string) string {
 	return t.Format(time.RFC3339)
 }
 
+const noStoreNamed = "No store with that name; use one from find_stores."
+
 // noSuchStore turns Wolt's 404 for a store into a sentence that says what to do.
 func noSuchStore(err error) error {
 	var st *wolt.StatusError
 	if errors.As(err, &st) && st.Status == http.StatusNotFound {
-		return refuse("No store with that name; use one from find_stores.")
+		return refuse(noStoreNamed)
 	}
 	return err
 }

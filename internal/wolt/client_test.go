@@ -3,6 +3,7 @@ package wolt
 import (
 	"context"
 	"errors"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
@@ -192,5 +193,38 @@ func TestStatusErrorReadsAValidationErrorsDetailButNotWhatWasSent(t *testing.T) 
 		if !errors.As(err, &se) || se.Words() != want {
 			t.Errorf("%s: words = %q", body, se.Words())
 		}
+	}
+}
+
+type endlessBody struct{ read, size int }
+
+func (b *endlessBody) Read(p []byte) (int, error) {
+	n := min(len(p), b.size-b.read)
+	b.read += n
+	if n == 0 {
+		return 0, io.EOF
+	}
+	return n, nil
+}
+
+func (b *endlessBody) RoundTrip(*http.Request) (*http.Response, error) {
+	return &http.Response{StatusCode: http.StatusOK, Body: io.NopCloser(b)}, nil
+}
+
+func TestDoStopsReadingJustPastTheAnswerLimit(t *testing.T) {
+	body := &endlessBody{size: 2 * answerLimit}
+	c := testClient(t, nil)
+	c.http.Transport = body
+	if err := get(c); err == nil || body.read > answerLimit+1 {
+		t.Fatalf("err=%v read=%d", err, body.read)
+	}
+}
+
+func TestDoRefusesAnAnswerOverTheLimitThatStartsAsOne(t *testing.T) {
+	c := testClient(t, func(w http.ResponseWriter, _ *http.Request) {
+		_, _ = w.Write([]byte(`{"A":7}` + strings.Repeat(" ", answerLimit)))
+	})
+	if err := get(c); !isTransient(err) {
+		t.Fatalf("err=%v", err)
 	}
 }

@@ -146,7 +146,7 @@ func TestOrderHistoryShowsGramsForAWeighedLineAndAnUnambiguousDate(t *testing.T)
 		t.Fatal(err)
 	}
 	d := out.(historyOut).Orders[1]
-	if d.Placed == nil || d.Placed.Text != "1 Dec 2026, 12:00" {
+	if d.Placed == nil || d.Placed.Text != "1 Dec 2026, 12:00 local time, no zone given" {
 		t.Fatalf("placed = %+v", d.Placed)
 	}
 	if !strings.Contains(said, "grams") {
@@ -156,7 +156,7 @@ func TestOrderHistoryShowsGramsForAWeighedLineAndAnUnambiguousDate(t *testing.T)
 
 func TestPlacedTextKeepsAnUnreadableDateAsItIs(t *testing.T) {
 	t.Parallel()
-	if got := placedText("14/03/2027, 19:05"); got != "14 Mar 2027, 19:05" {
+	if got := placedText("14/03/2027, 19:05"); got != "14 Mar 2027, 19:05 local time, no zone given" {
 		t.Fatalf("got %q", got)
 	}
 	if got := placedText("Today"); got != "Today" {
@@ -359,5 +359,43 @@ func TestOrderHistoryNamesTheStoreTheOtherToolsTake(t *testing.T) {
 	b, _ := json.Marshal(historyView("en", wolt.Order{ID: "x"}))
 	if strings.Contains(string(b), `"store":`) {
 		t.Fatalf("an order without a slug gave %s", b)
+	}
+}
+
+func TestAnOrderOnItsWayIsTimedInUTCAsOrderMessagesAre(t *testing.T) {
+	t.Parallel()
+	e, _, _ := historyEnv(t)
+	out, said, err := orderHistory(t.Context(), e.c, historyIn{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if o := out.(historyOut).Orders[0]; o.PlacedUTC != "2026-12-01 13:00 UTC" || !strings.Contains(said, "placed_utc") {
+		t.Errorf("history: %q, said %q", o.PlacedUTC, said)
+	}
+	out, _, err = trackOrder(t.Context(), e.c, trackIn{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if o := out.(trackOut).Orders[0]; o.PlacedUTC != "2026-12-01 13:00 UTC" {
+		t.Errorf("tracking: %q", o.PlacedUTC)
+	}
+}
+
+func TestAFinishedOrdersUTCTimeComesFromTrackOrderByID(t *testing.T) {
+	t.Parallel()
+	e, _, delivered := historyEnv(t)
+	out, said, err := orderHistory(t.Context(), e.c, historyIn{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if o := out.(historyOut).Orders[1]; o.PlacedUTC != "" || !strings.Contains(said, "track_order with its id") {
+		t.Errorf("history: %q, said %q", o.PlacedUTC, said)
+	}
+	out, _, err = trackOrder(t.Context(), e.c, trackIn{OrderID: delivered})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if o := out.(trackOut).Orders[0]; o.PlacedUTC != "2026-12-01 12:00 UTC" {
+		t.Errorf("tracking: %q", o.PlacedUTC)
 	}
 }

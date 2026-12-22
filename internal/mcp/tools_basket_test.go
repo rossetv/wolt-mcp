@@ -1,9 +1,13 @@
 package mcp
 
 import (
+	"bytes"
 	"context"
+	"errors"
+	"log/slog"
 	"net/http"
 	"net/http/httptest"
+	"slices"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -160,10 +164,6 @@ func TestViewBasketsForOneStoreLeavesTheOthersOut(t *testing.T) {
 	}
 	if bs := out.(viewOut).Baskets; len(bs) != 1 || bs[0].StoreID != cornerID {
 		t.Fatalf("baskets = %+v", bs)
-	}
-	out, said, _ := viewBaskets(t.Context(), e.c, viewIn{Store: "nowhere"})
-	if len(out.(viewOut).Baskets) != 0 || !strings.Contains(said, "no open basket") {
-		t.Errorf("said %q", said)
 	}
 }
 
@@ -434,9 +434,216 @@ func TestViewBasketsLeavesAStoreThatHangsUnpricedAndPricesTheRest(t *testing.T) 
 	old := quoteTime
 	quoteTime = 200 * time.Millisecond
 	t.Cleanup(func() { quoteTime = old })
+	for name, begin := range map[string]func(http.ResponseWriter){
+		"before the answer": func(http.ResponseWriter) {},
+		"partway through it": func(w http.ResponseWriter) {
+			_, _ = w.Write([]byte(`{"venue":`))
+			w.(http.Flusher).Flush()
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			e := newBasketEnvVia(t, false, func(next http.Handler) http.Handler {
+				return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+					if strings.Contains(r.URL.Path, "/northside-market/dynamic") {
+						begin(w)
+						select {
+						case <-r.Context().Done():
+						case <-time.After(2 * time.Second):
+						}
+						return
+					}
+					next.ServeHTTP(w, r)
+				})
+			})
+			e.put(t, northsideID, milkID, "Whole milk 1 l", 1, 149)
+			e.put(t, cornerID, beerID, "Lager", 1, 189)
+			ctx, cancel := context.WithTimeout(t.Context(), time.Second)
+			defer cancel()
+			out, _, err := viewBaskets(ctx, e.c, viewIn{})
+			if err != nil {
+				t.Fatal(err)
+			}
+			bs := out.(viewOut).Baskets
+			if len(bs) != 2 || bs[0].Priced || !strings.Contains(bs[0].Message, "prices of this basket could not be read") || !bs[1].Priced {
+				t.Errorf("baskets = %+v", bs)
+			}
+		})
+	}
+}
+
+// refusing answers requests whose path holds part with that status and Wolt's words.
+func refusing(part string, status int) func(http.Handler) http.Handler {
+	return func(next http.Handler) http.Handler {
+		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			if strings.Contains(r.URL.Path, part) {
+				w.WriteHeader(status)
+				_, _ = w.Write([]byte(`{"message":"Closed for stocktaking"}`))
+				return
+			}
+			next.ServeHTTP(w, r)
+		})
+	}
+}
+
+func TestViewBasketsNamesTheRefusedRequestBehindAnUnpricedBasket(t *testing.T) {
+	t.Parallel()
+	for name, tc := range map[string]struct {
+		part, step, lacks string
+	}{
+		"the store page": {"/northside-market/dynamic", "the store page", "prices"},
+		"the bill":       {"/checkout", "the bill", "fees"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			e := newBasketEnvVia(t, false, refusing(tc.part, http.StatusBadRequest))
+			var logged bytes.Buffer
+			e.c.d.Log = slog.New(slog.NewTextHandler(&logged, nil))
+			e.put(t, northsideID, milkID, "Whole milk 1 l", 1, 149)
+			out, _, err := viewBaskets(t.Context(), e.c, viewIn{})
+			if err != nil {
+				t.Fatal(err)
+			}
+			b := out.(viewOut).Baskets[0]
+			if !strings.Contains(b.Message, tc.step) || !strings.Contains(b.Message, "400") || !strings.Contains(b.Message, tc.lacks) ||
+				strings.Contains(b.Message, "stocktaking") || b.Untrusted.Text != "Closed for stocktaking" {
+				t.Errorf("basket = %+v", b)
+			}
+			if got := logged.String(); !strings.Contains(got, tc.step+": status 400") || strings.Contains(got, "stocktaking") {
+				t.Errorf("logged %s", got)
+			}
+		})
+	}
+}
+
+func TestARefusedBasketRequestIsNamedWithWoltsReason(t *testing.T) {
+	t.Parallel()
+	view := func(c *Call) error { _, _, err := viewBaskets(t.Context(), c, viewIn{}); return err }
+	for name, tc := range map[string]struct {
+		part, step string
+		run        func(*Call) error
+	}{
+		"view, the baskets":   {"/pages/baskets", "the baskets", view},
+		"view, the addresses": {"", "the delivery addresses", view},
+		"clear, the baskets": {"/pages/baskets", "the baskets", func(c *Call) error {
+			_, _, err := clearBaskets(t.Context(), c, clearIn{All: true})
+			return err
+		}},
+		"update, the store page": {"/dynamic", "the store page", func(c *Call) error {
+			_, _, err := updateBasket(t.Context(), c, UpdateIn{Store: "northside-market", Lines: []UpdateLine{{ItemID: milkID, Quantity: qty(1)}}})
+			return err
+		}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			var hook func(http.Handler) http.Handler
+			if tc.part != "" {
+				hook = refusing(tc.part, http.StatusBadRequest)
+			}
+			e := newBasketEnvVia(t, false, hook)
+			if tc.part == "" {
+				e.c.d.Accounts.(*basketAccounts).err = refusedByWolt(t, http.StatusBadRequest, "Closed for stocktaking")
+			}
+			err := tc.run(e.c)
+			if err == nil {
+				t.Fatal("no error")
+			}
+			said := problemText(err, site)
+			if !strings.Contains(said, tc.step) || !strings.Contains(said, "400") || strings.Contains(said, "stocktaking") ||
+				woltReason(err) != "Closed for stocktaking" || causeClass(err) != tc.step+": status 400" {
+				t.Errorf("said %q, reason %q, cause %q", said, woltReason(err), causeClass(err))
+			}
+		})
+	}
+}
+
+func TestAStoreWoltDoesNotKnowIsNotCalledAnEmptyBasket(t *testing.T) {
+	t.Parallel()
+	e := newBasketEnv(t, false)
+	for _, store := range []string{"nowhere", "No Such Store"} {
+		if _, _, err := viewBaskets(t.Context(), e.c, viewIn{Store: store}); err == nil || !strings.Contains(err.Error(), "No store with that name") {
+			t.Errorf("view %q: %v", store, err)
+		}
+	}
+	for _, store := range []string{"Corner-Grocer", cornerID} {
+		if _, said, err := viewBaskets(t.Context(), e.c, viewIn{Store: store}); err != nil || !strings.Contains(said, "no open basket") {
+			t.Errorf("view %q: %q, %v", store, said, err)
+		}
+	}
+	out, said, err := clearBaskets(t.Context(), e.c, clearIn{Stores: []string{"nowhere"}})
+	if o, ok := out.(clearOut); err != nil || !ok || len(o.NoBasket) != 1 || len(o.Unknown) != 1 || !strings.Contains(said, "No store with that name") {
+		t.Errorf("clear: %+v %q, %v", out, said, err)
+	}
+	out, _, err = clearBaskets(t.Context(), e.c, clearIn{Stores: []string{"corner-grocer", "nowhere"}})
+	if o, ok := out.(clearOut); err != nil || !ok || len(o.NoBasket) != 2 || len(o.Unknown) != 1 {
+		t.Errorf("clear two: %+v, %v", out, err)
+	}
+}
+
+// unclearAt has an unclear order at one store, or cannot read the record.
+type unclearAt struct {
+	ordersFake
+	store string
+}
+
+func (o *unclearAt) Unclear(context.Context, string, ...string) (map[string]string, error) {
+	return map[string]string{o.store: "An earlier order at this store may have gone through."}, o.err
+}
+
+func TestABasketAtAStoreWithAnUnclearOrderCarriesAWarning(t *testing.T) {
+	t.Parallel()
+	for name, tc := range map[string]struct {
+		ordering bool
+		err      error
+		want     string // on the northside basket, and in what is said
+		corner   string
+	}{
+		"unclear":           {ordering: true, want: "may have gone through"},
+		"unreadable record": {ordering: true, err: errors.New("disk"), want: "could not be checked", corner: "could not be checked"},
+		"ordering off":      {},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			e := newBasketEnv(t, false)
+			e.c.d.Ordering, e.c.d.Orders = tc.ordering, &unclearAt{ordersFake: ordersFake{err: tc.err}, store: northsideID}
+			e.c.d.Shop = realShop{e.w}
+			e.put(t, northsideID, milkID, "Whole milk 1 l", 1, 149)
+			e.put(t, cornerID, beerID, "Lager", 1, 189)
+			check := func(tool, got, said string) {
+				t.Helper()
+				if tc.want == "" && (got != "" || strings.Contains(said, "earlier order")) ||
+					tc.want != "" && (!strings.Contains(got, tc.want) || !strings.Contains(said, tc.want)) ||
+					tc.err != nil && strings.Contains(got+said, "may have gone through") {
+					t.Errorf("%s: warning %q, said %q", tool, got, said)
+				}
+			}
+			out, said, err := viewBaskets(t.Context(), e.c, viewIn{})
+			if err != nil {
+				t.Fatal(err)
+			}
+			for _, b := range out.(viewOut).Baskets {
+				if b.StoreID == northsideID {
+					check("view", b.Warning, said)
+				} else if (tc.corner == "") != (b.Warning == "") {
+					t.Errorf("other store: warning %q", b.Warning)
+				}
+			}
+			out, said, err = updateBasket(t.Context(), e.c, UpdateIn{Store: "northside-market", Lines: []UpdateLine{{ItemID: milkID, Quantity: qty(2)}}})
+			if err != nil {
+				t.Fatal(err)
+			}
+			check("update", out.(updateOut).Basket.Warning, said)
+		})
+	}
+}
+
+// Not parallel: it shortens the time a basket is given.
+func TestViewBasketsStopsPricingBeforeTheCallsTimeRunsOut(t *testing.T) {
+	old := quoteTime
+	quoteTime = 400 * time.Millisecond
+	t.Cleanup(func() { quoteTime = old })
 	e := newBasketEnvVia(t, false, func(next http.Handler) http.Handler {
 		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-			if strings.Contains(r.URL.Path, "/northside-market/dynamic") {
+			if strings.HasSuffix(r.URL.Path, "/dynamic/") {
 				select {
 				case <-r.Context().Done():
 				case <-time.After(2 * time.Second):
@@ -448,14 +655,62 @@ func TestViewBasketsLeavesAStoreThatHangsUnpricedAndPricesTheRest(t *testing.T) 
 	})
 	e.put(t, northsideID, milkID, "Whole milk 1 l", 1, 149)
 	e.put(t, cornerID, beerID, "Lager", 1, 189)
-	ctx, cancel := context.WithTimeout(t.Context(), time.Second)
+	ctx, cancel := context.WithTimeout(t.Context(), 2*quoteTime)
 	defer cancel()
-	out, _, err := viewBaskets(ctx, e.c, viewIn{})
+	out, said, err := viewBaskets(ctx, e.c, viewIn{})
 	if err != nil {
 		t.Fatal(err)
 	}
 	bs := out.(viewOut).Baskets
-	if len(bs) != 2 || bs[0].Priced || !strings.Contains(bs[0].Message, "did not give the fees") || !bs[1].Priced {
-		t.Errorf("baskets = %+v", bs)
+	if len(bs) != 2 || !strings.Contains(bs[1].Message, "running out of time") || !strings.Contains(said, "running out of time") {
+		t.Errorf("baskets = %+v, said %q", bs, said)
+	}
+}
+
+// orderedFrom has a basket an order was already placed from, and answers only for the ids asked.
+type orderedFrom struct {
+	ordersFake
+	basketID, warning string
+}
+
+func (o *orderedFrom) Unclear(_ context.Context, _ string, ids ...string) (map[string]string, error) {
+	if !slices.Contains(ids, o.basketID) {
+		return nil, nil
+	}
+	return map[string]string{o.basketID: o.warning}, nil
+}
+
+func TestABasketAlreadyOrderedCarriesItsOwnWarning(t *testing.T) {
+	t.Parallel()
+	const warning = "This basket was already ordered: do not pay for it again."
+	e := newBasketEnv(t, false)
+	e.c.d.Shop = realShop{e.w}
+	e.put(t, northsideID, milkID, "Whole milk 1 l", 1, 149)
+	e.put(t, cornerID, beerID, "Lager", 1, 189)
+	o := &orderedFrom{warning: warning}
+	for _, b := range e.open(t) {
+		if b.VenueID == northsideID {
+			o.basketID = b.ID
+		}
+	}
+	e.c.d.Ordering, e.c.d.Orders = true, o
+	out, said, err := viewBaskets(t.Context(), e.c, viewIn{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, b := range out.(viewOut).Baskets {
+		if want := map[bool]string{true: warning}[b.StoreID == northsideID]; b.Warning != want {
+			t.Errorf("%s: warning %q", b.Slug, b.Warning)
+		}
+	}
+	if !strings.Contains(said, warning) {
+		t.Errorf("view said %q", said)
+	}
+	out, said, err = updateBasket(t.Context(), e.c, UpdateIn{Store: "northside-market", Lines: []UpdateLine{{ItemID: milkID, Quantity: qty(2)}}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := out.(updateOut).Basket.Warning; got != warning || !strings.Contains(said, warning) {
+		t.Errorf("update: warning %q, said %q", got, said)
 	}
 }

@@ -107,7 +107,7 @@ func (c *Client) Baskets(ctx context.Context, tok string) ([]Basket, error) {
 	}
 	res := make([]Basket, 0, len(out.Baskets))
 	for _, w := range out.Baskets {
-		b := Basket{ID: w.ID, VenueID: w.Venue.ID, Slug: w.Venue.Slug, Name: w.Venue.Name, Language: w.Venue.Language,
+		b := Basket{ID: w.ID, VenueID: w.Venue.ID, Slug: w.Venue.Slug, Name: cleanWords(w.Venue.Name), Language: w.Venue.Language,
 			Country: w.Venue.Country, CitySlug: w.Venue.CitySlug, Currency: w.Venue.Currency,
 			Total: w.Total, Updated: w.Updated}
 		for _, i := range w.Items {

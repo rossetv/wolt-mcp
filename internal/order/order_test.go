@@ -24,7 +24,7 @@ type fake struct {
 	cards   []wolt.Card
 	info    wolt.VenueInfo
 	bill    shop.Bill
-	// item shapes what ItemsByID gives for each id.
+	// item shapes what the bill says of each of its items.
 	item func(*wolt.Item)
 }
 
@@ -42,7 +42,7 @@ func (f *fake) VenueDynamic(context.Context, string, string, float64, float64) (
 func (f *fake) PaymentMethods(context.Context, string, string, string) ([]wolt.Card, error) {
 	return f.cards, nil
 }
-func (f *fake) ItemsByID(_ context.Context, _, _, _ string, ids []string) ([]wolt.Item, error) {
+func (f *fake) items(ids []string) []wolt.Item {
 	var out []wolt.Item
 	for _, id := range ids {
 		it := wolt.Item{ID: id, Name: id, Price: eur(900)}
@@ -51,10 +51,15 @@ func (f *fake) ItemsByID(_ context.Context, _, _, _ string, ids []string) ([]wol
 		}
 		out = append(out, it)
 	}
-	return out, nil
+	return out
 }
 func (f *fake) Quote(_ context.Context, _ string, b wolt.Basket, _ wolt.Address) (shop.Bill, error) {
 	f.bill.Basket = b
+	ids := make([]string, len(b.Items))
+	for i, l := range b.Items {
+		ids[i] = l.ID
+	}
+	f.bill.Items = f.items(ids)
 	return f.bill, nil
 }
 
@@ -112,6 +117,7 @@ func TestPrepareRefuses(t *testing.T) {
 		"cash":              func(f *fake) { f.bill.Checkout.Parts = []wolt.Part{{Type: "cash", Amount: eur(1000)}} },
 		"wolt asks more":    func(f *fake) { f.bill.Checkout.ContinueDisabled = true },
 		"not priced":        func(f *fake) { f.bill.Priced = false },
+		"no longer sold":    func(f *fake) { f.bill.Priced, f.bill.Unlisted = false, true },
 		"below minimum":     func(f *fake) { f.bill.MinKnown, f.bill.Short = true, eur(50) },
 		"no basket":         func(f *fake) { f.baskets = nil },
 		"basket without id": func(f *fake) { f.baskets[0].ID = "" },
@@ -133,8 +139,17 @@ func TestPrepareRefuses(t *testing.T) {
 			_, err := p.Prepare(context.Background(), "acc", venue)
 			r, ok := IsRefusal(err)
 			next := "Wolt app"
-			if name == "no basket" || name == "empty basket" {
+			switch name {
+			case "no basket", "empty basket", "below minimum", "line gone", "no longer sold":
 				next = "update_basket"
+			case "no limit":
+				next = "set_order_limit"
+			case "no address chosen among several", "chosen address gone":
+				next = "choose one"
+			case "no card":
+				next = "choose one"
+			case "store closed":
+				next = "when the store is open"
 			}
 			if !ok || !strings.Contains(r.Error(), next) {
 				t.Fatalf("want a refusal saying %q, got %v", next, err)
@@ -147,6 +162,16 @@ func TestPrepareRefuses(t *testing.T) {
 			}
 		})
 	}
+}
+
+func TestABasketWithNoCurrencyIsRefusedSayingSo(t *testing.T) {
+	t.Parallel()
+	f := happy()
+	f.baskets[0].Currency = ""
+	f.bill = shop.Bill{}
+	p, _ := prep(f)
+	_, err := p.Prepare(context.Background(), "acc", venue)
+	refusedAs(t, err, VerbPrepare, "currency of this basket is unknown", "Wolt app")
 }
 
 func TestTheOnlySavedAddressIsUsedWhenNoneIsChosen(t *testing.T) {
@@ -528,5 +553,12 @@ func TestALimitInAnotherCurrencyPointsToSettingOneThatThePersonChooses(t *testin
 	f.set.Limit = &wolt.Money{Amount: 5000, Currency: "KZT"}
 	p, _ := prep(f)
 	_, err := p.Prepare(context.Background(), "acc", venue)
-	refusedAs(t, err, VerbPrepare, "limit is in KZT", "this order is in EUR", "set_order_limit", "limit in EUR", "person says the amount")
+	refusedAs(t, err, VerbPrepare, "limit is in KZT", "this order is in EUR", "set_order_limit", "limit in EUR", "replaces the present one", "person says the amount")
+
+	// set_order_limit refuses a currency it does not know, so it is not offered for one.
+	f.bill.Checkout.Total, f.bill.Checkout.Payable = wolt.Money{Amount: 1, Currency: "XTS"}, wolt.Money{Amount: 1, Currency: "XTS"}
+	_, err = p.Prepare(context.Background(), "acc", venue)
+	if r, ok := IsRefusal(err); !ok || strings.Contains(r.Error(), "set_order_limit") || !strings.Contains(r.Error(), "Wolt app") {
+		t.Fatalf("unknown currency: %v", err)
+	}
 }

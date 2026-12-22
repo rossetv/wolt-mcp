@@ -197,6 +197,19 @@ func TestQuoteWithoutABillKeepsTheBasket(t *testing.T) {
 	}
 }
 
+func TestQuoteIgnoresAHandedOnStorePageOfAnotherStore(t *testing.T) {
+	e := newEnv(t)
+	ctx := context.Background()
+	if _, _, err := Update(ctx, e.c, e.tok, "a", venue, []Line{{ItemID: milkID, Quantity: 2}}); err != nil {
+		t.Fatal(err)
+	}
+	other := wolt.VenueInfo{ID: "415423f56be2c870389b5259", Currency: "EUR", OrderMinimum: wolt.Money{Amount: 99999, Currency: "EUR"}}
+	bill, err := Quote(WithStorePage(ctx, other), e.c, e.tok, e.basket(t), home)
+	if err != nil || bill.Minimum.Amount != 1000 {
+		t.Fatalf("%v %+v", err, bill)
+	}
+}
+
 // inKazakhstan is the stand-in with its stores in Kazakhstan; it keeps the last checkout request.
 func inKazakhstan(asked *string) func(http.Handler) http.Handler {
 	return func(next http.Handler) http.Handler {

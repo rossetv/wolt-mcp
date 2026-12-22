@@ -32,6 +32,10 @@ func (o *ordersFake) Prepare(context.Context, string, shop.Venue) (order.Quote, 
 	return order.Quote{}, o.err
 }
 
+func (o *ordersFake) Unclear(context.Context, string, ...string) (map[string]string, error) {
+	return nil, o.err
+}
+
 func (o *ordersFake) Resolve(ctx context.Context, _, _ string, ordered bool, _ string) (order.Result, error) {
 	o.calls++
 	o.checked = order.PersonChecked(ctx)
@@ -82,7 +86,8 @@ func TestTheOrderToolsWarnAboutRealMoney(t *testing.T) {
 		}
 		switch tool.Name {
 		case "prepare_order":
-			if !strings.Contains(tool.Description, "REAL MONEY") || !strings.Contains(tool.Description, "agreement") {
+			if !strings.Contains(tool.Description, "REAL MONEY") || !strings.Contains(tool.Description, "agreement") ||
+				!strings.Contains(tool.Description, "do what the answer says next") || strings.Contains(tool.Description, "Wolt app") {
 				t.Errorf("prepare_order: %s", tool.Description)
 			}
 		case "place_order":
@@ -492,7 +497,7 @@ func TestAnEarlierOrderSettledByACallIsInItsAnswer(t *testing.T) {
 		}
 	}
 	failed := &order.SettledError{Note: note, Err: &order.StepError{Step: "the bill", Err: &wolt.TransientError{Reason: "timeout"}}}
-	if got := problemText(orderRefusal(failed), site); !strings.HasPrefix(got, note) || !strings.Contains(got, "the bill") {
+	if got := problemText(orderRefusal(failed, site), site); !strings.HasPrefix(got, note) || !strings.Contains(got, "the bill") {
 		t.Errorf("failed: said %q", got)
 	}
 }
