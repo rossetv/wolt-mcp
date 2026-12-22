@@ -48,6 +48,8 @@ type Accounts interface {
 	Get(id string) (accounts.Record, error)
 	// OrderingHeld fails with an *accounts.HeldError while ordering cannot be turned on for the account.
 	OrderingHeld(id string) error
+	// CheckHistory is true while a record that cannot be read may hold an order of the account.
+	CheckHistory(id string) bool
 }
 
 // Identifier turns an email into the short account id.

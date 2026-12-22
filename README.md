@@ -42,7 +42,8 @@ which decides who may use it. There is no user list in wolt-mcp.
    cp deploy/.env.example deploy/.env   # then edit deploy/.env
    ```
 
-   Keep the key out of backups of the data and don't lose it: without it, everyone links again.
+   Keep the key out of backups of the data and don't lose it: without it, everyone links again,
+   and nobody can turn ordering on until a day after the last save of the old records.
 3. Start it, and point your tunnel or proxy at `127.0.0.1:8080`:
 
    ```sh
@@ -82,7 +83,8 @@ Environment variables in `deploy/.env`. A missing or wrong one is named in the l
 | `WOLT_MCP_KEY_FILE` | `/run/secrets/wolt_mcp_key` | The key; must be outside the data folder |
 | `WOLT_MCP_LISTEN` / `HEALTH_LISTEN` | `:8080` / `127.0.0.1:8081` | Site and `/mcp`; health check |
 
-A record the key cannot open is set aside as `<id>.json.unreadable`; a start removes it once it was last saved, and replaced by a record the key opens, over 120 days ago.
+A damaged record is set aside as `<id>.json.unreadable` when its owner next opens the site; a start removes it once it was last saved, and replaced by a record the key opens, over 120 days ago.
+Records made with another key stay as `<id>.json`. If that key is gone for good, delete them, but only a day after their last save: until then they keep ordering off, because an order in them may have gone through.
 
 ## Contributing
 
