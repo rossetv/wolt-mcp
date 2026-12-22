@@ -77,8 +77,12 @@ type prepareWolt struct {
 }
 
 // orderRefusal turns what the order package refuses with into a sentence for Claude; other errors pass.
-func orderRefusal(err error) error {
-	if _, ok := order.IsRefusal(err); ok ||
+func orderRefusal(err error, site string) error {
+	ref, ok := order.IsRefusal(err)
+	if ok && site == "" && ref.Setting == order.SettingOrdering {
+		ref.Advice = "The person turns ordering on by starting this server with WOLT_MCP_ORDERING=on, or finishes this order in the Wolt app."
+	}
+	if ok ||
 		errors.Is(err, order.ErrUnknown) || errors.Is(err, order.ErrExpired) ||
 		errors.Is(err, order.ErrMismatch) || errors.Is(err, order.ErrChanged) {
 		return refuse("%s", strings.TrimPrefix(err.Error(), "order: "))
@@ -109,7 +113,7 @@ func prepareOrder(ctx context.Context, c *Call, in prepareIn) (any, string, erro
 	}
 	q, err := d.Orders.Prepare(ctx, c.ID, v)
 	if err != nil {
-		return nil, "", orderRefusal(err)
+		return nil, "", orderRefusal(err, c.Deps().Site)
 	}
 	bill, err := renderBill(d.Language, q.Bill)
 	if err != nil {
@@ -180,7 +184,7 @@ func placeOrder(ctx context.Context, c *Call, in placeIn) (_ any, said string, _
 	}
 	res, err := c.Deps().Orders.Place(ctx, c.ID, in.Code, in.StoreID, wolt.Money{Amount: amount, Currency: cur})
 	if err != nil {
-		return nil, "", orderRefusal(err)
+		return nil, "", orderRefusal(err, c.Deps().Site)
 	}
 	out := placeOut{Status: res.Status, OrderID: res.OrderID, Tracking: res.Tracking, Notes: res.Notes}
 	if res.Earlier != "" {
@@ -268,7 +272,7 @@ func resolveOrder(ctx context.Context, c *Call, in resolveIn) (any, string, erro
 	}
 	res, err := c.Deps().Orders.Resolve(ctx, c.ID, in.StoreID, ordered, in.Evidence)
 	if err != nil {
-		return nil, "", orderRefusal(err)
+		return nil, "", orderRefusal(err, c.Deps().Site)
 	}
 	// The notes are the order package's own words, never Wolt's or the caller's.
 	out := resolveOut{Outcome: in.Outcome, Tracking: res.Tracking, Notes: res.Notes}
@@ -319,8 +323,12 @@ func setOrderLimit(ctx context.Context, c *Call, in limitIn) (any, string, error
 	}
 	said := "The per-order limit is now " + shown.String() + ". Claude may place orders up to that amount once the person agrees to them."
 	if set, err := d.Accounts.Settings(ctx, c.ID); err == nil && !set.Ordering {
+		turnOn := "they turn it on at the site"
+		if d.Site == "" {
+			turnOn = "this server is started with WOLT_MCP_ORDERING=on"
+		}
 		said = "The per-order limit is now " + shown.String() + ", but ordering is turned off for this person, so no order can be placed " +
-			"until they turn it on at the site."
+			"until " + turnOn + "."
 	}
 	return limitOut{Limit: shown}, said, nil
 }

@@ -94,9 +94,9 @@ func problemText(err error, site string) string {
 	case errors.Is(err, accounts.ErrNotLinked), errors.Is(err, accounts.ErrNotFound):
 		return linkAnswer(site)
 	case errors.Is(err, accounts.ErrExpired):
-		return "The Wolt sign-in has expired. Link your Wolt account again at " + site + ", then try again."
+		return "The Wolt sign-in has expired. Link your Wolt account again " + linkHow(site) + ", then try again."
 	case errors.Is(err, accounts.ErrTooManyAccounts), errors.Is(err, wolt.ErrSignedOut):
-		return "The Wolt account is not linked, or its sign-in expired. Link your Wolt account at " + site + ", then try again."
+		return "The Wolt account is not linked, or its sign-in expired. Link your Wolt account " + linkHow(site) + ", then try again."
 	case errors.As(err, &tr), errors.Is(err, wolt.ErrUnauthorized):
 		if stepped {
 			return "Wolt did not answer properly when asked for " + at.Step + ". " + onlyThisCall + " in a minute."
@@ -133,5 +133,13 @@ func woltReason(err error) string {
 }
 
 func linkAnswer(site string) string {
-	return "Link your Wolt account at " + site + " first, then try again."
+	return "Link your Wolt account " + linkHow(site) + " first, then try again."
+}
+
+// linkHow says where the person links their account; a server with no site is linked from its own command line.
+func linkHow(site string) string {
+	if site == "" {
+		return "with the command wolt-mcp link on the computer this server runs on"
+	}
+	return "at " + site
 }

@@ -5,6 +5,7 @@ import (
 	"testing"
 
 	"github.com/rossetv/wolt-mcp/internal/accounts"
+	"github.com/rossetv/wolt-mcp/internal/order"
 	"github.com/rossetv/wolt-mcp/internal/wolt"
 )
 
@@ -60,5 +61,24 @@ func TestSignedOutAnswersSayWhetherTheLinkIsMissingOrExpired(t *testing.T) {
 		if got := problemText(err, site); !strings.Contains(got, want) || !strings.Contains(got, site) {
 			t.Errorf("%v: %q", err, got)
 		}
+	}
+}
+
+func TestLocalModeAnswersPointToCommandsAndNotToASite(t *testing.T) {
+	t.Parallel()
+	for _, err := range []error{accounts.ErrNotLinked, accounts.ErrExpired, wolt.ErrSignedOut} {
+		if got := problemText(err, ""); !strings.Contains(got, "wolt-mcp link") || strings.Contains(got, " at ") {
+			t.Errorf("%v: %q", err, got)
+		}
+	}
+	ref := orderRefusal(&order.Refusal{Reason: "ordering is turned off for this person", Setting: order.SettingOrdering}, "")
+	if got := problemText(ref, ""); !strings.Contains(got, "WOLT_MCP_ORDERING=on") || strings.Contains(got, "site") {
+		t.Errorf("ordering off: %q", got)
+	}
+	d := newDeps(t, &limitAccounts{limit: &wolt.Money{Amount: 1, Currency: "EUR"}})
+	d.Site = ""
+	if _, said, err := setOrderLimit(t.Context(), &Call{ID: "a", d: d}, limitIn{Amount: "25"}); err != nil ||
+		!strings.Contains(said, "WOLT_MCP_ORDERING=on") || strings.Contains(said, "site") {
+		t.Errorf("limit: %q, %v", said, err)
 	}
 }

@@ -492,7 +492,7 @@ func TestAnEarlierOrderSettledByACallIsInItsAnswer(t *testing.T) {
 		}
 	}
 	failed := &order.SettledError{Note: note, Err: &order.StepError{Step: "the bill", Err: &wolt.TransientError{Reason: "timeout"}}}
-	if got := problemText(orderRefusal(failed), site); !strings.HasPrefix(got, note) || !strings.Contains(got, "the bill") {
+	if got := problemText(orderRefusal(failed, site), site); !strings.HasPrefix(got, note) || !strings.Contains(got, "the bill") {
 		t.Errorf("failed: said %q", got)
 	}
 }

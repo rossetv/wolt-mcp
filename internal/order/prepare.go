@@ -20,6 +20,9 @@ type Refusal struct {
 	// Verb says what was not done; VerbPrepare when empty.
 	Verb   string
 	Advice string
+	// Setting is the setting to change when that is what the refusal needs: where it is changed
+	// depends on how the server runs, which only the caller knows.
+	Setting string
 	// final is what no change the person can make undoes: a spent code is answered with all of it.
 	final bool
 }
@@ -30,6 +33,9 @@ const (
 	VerbPlace   = "not placed"
 	VerbResolve = "not recorded"
 )
+
+// SettingOrdering is the person's switch for ordering.
+const SettingOrdering = "ordering"
 
 const noBasket = "there is no basket at this store"
 
@@ -358,7 +364,7 @@ func restrictionWords(name []wolt.LocalName, raw json.RawMessage) string {
 // mayOrder refuses a person who has ordering off or no spending limit.
 func mayOrder(set accounts.Settings) error {
 	if !set.Ordering {
-		return &Refusal{Reason: "ordering is turned off for this person",
+		return &Refusal{Reason: "ordering is turned off for this person", Setting: SettingOrdering,
 			Advice: "The person turns ordering on at this server's site, or finishes this order in the Wolt app."}
 	}
 	if set.Limit == nil || set.Limit.Amount <= 0 {
