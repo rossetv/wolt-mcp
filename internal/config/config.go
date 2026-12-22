@@ -4,7 +4,6 @@ package config
 
 import (
 	"encoding/base64"
-	"encoding/hex"
 	"errors"
 	"fmt"
 	"net/url"
@@ -27,6 +26,7 @@ const (
 )
 
 var (
+	hexRun       = regexp.MustCompile(`[0-9a-fA-F]{32}`)
 	teamForm     = regexp.MustCompile(`^([a-z0-9-]+\.)+cloudflareaccess\.com$`)
 	audienceForm = regexp.MustCompile(`^[0-9a-f]{64}$`)
 	languageForm = regexp.MustCompile(`^[a-z]{2,3}$`)
@@ -133,7 +133,7 @@ func load(getenv func(string) string, userConfigDir func() (string, error), mode
 	c.DataDir = str("DATA_DIR", dataDir)
 	c.KeyFile = str("KEY_FILE", keyFile)
 	// A key given where its file's path belongs would be shown, and used to name files, as a path.
-	if v := get("KEY_FILE"); isKey(v) {
+	if v := get("KEY_FILE"); looksLikeKey(v) {
 		if _, err := os.Stat(v); err != nil {
 			bad("WOLT_MCP_KEY_FILE is wrong: it must be the path of a file holding the key, not the key itself")
 		}
@@ -160,15 +160,16 @@ func load(getenv func(string) string, userConfigDir func() (string, error), mode
 	return c, nil
 }
 
-// isKey reports whether value reads as a master key, by the same rules as vault.LoadKeyFile.
-func isKey(value string) bool {
-	text := strings.TrimSpace(value)
-	if key, err := hex.DecodeString(text); err == nil {
-		return len(key) == 32
+// looksLikeKey reports whether value is a master key or nearly one: a long run of hex digits, or
+// base64 of about a key's size inside quotes, spaces or a trailing comma.
+func looksLikeKey(value string) bool {
+	if hexRun.MatchString(value) {
+		return true
 	}
-	for _, enc := range []*base64.Encoding{base64.StdEncoding, base64.RawStdEncoding, base64.URLEncoding, base64.RawURLEncoding} {
-		if key, err := enc.DecodeString(text); err == nil {
-			return len(key) == 32
+	text := strings.TrimRight(strings.Trim(value, "\"' \t\r\n,"), "=")
+	for _, enc := range []*base64.Encoding{base64.RawStdEncoding, base64.RawURLEncoding} {
+		if key, err := enc.DecodeString(text); err == nil && len(key) >= 31 && len(key) <= 33 {
+			return true
 		}
 	}
 	return false

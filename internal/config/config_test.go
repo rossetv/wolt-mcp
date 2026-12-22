@@ -189,6 +189,12 @@ func TestAKeyPutWhereItsFilesPathBelongsIsRefusedUnprinted(t *testing.T) {
 		"base64 URL":       base64.URLEncoding.EncodeToString(key),
 		"base64 URL bare":  base64.RawURLEncoding.EncodeToString(key),
 		"space around hex": " " + hex.EncodeToString(key) + "\n",
+		"quoted hex":       `"` + hex.EncodeToString(key) + `"`,
+		"prefixed hex":     "key=0x" + hex.EncodeToString(key),
+		"short hex":        hex.EncodeToString(key)[1:],
+		"split hex":        hex.EncodeToString(key)[:40] + "\n" + hex.EncodeToString(key)[40:],
+		"quoted base64":    `'` + base64.StdEncoding.EncodeToString(key) + `',`,
+		"short base64":     base64.StdEncoding.EncodeToString(key)[1:],
 	} {
 		for mode, label := range map[Mode]string{Web: "web", Local: "local"} {
 			t.Run(name+" "+label, func(t *testing.T) {
@@ -202,6 +208,16 @@ func TestAKeyPutWhereItsFilesPathBelongsIsRefusedUnprinted(t *testing.T) {
 					t.Fatal("the error holds part of the value")
 				}
 			})
+		}
+	}
+}
+
+func TestAnOrdinaryPathToAMissingKeyFileIsNotTakenForAKey(t *testing.T) {
+	for _, path := range []string{"/run/secrets/wolt_mcp_key", "/home/someone/.config/wolt-mcp-key/key", "secrets/key"} {
+		env := webEnv()
+		env["WOLT_MCP_KEY_FILE"] = path
+		if _, err := run(t, Web, env); err != nil {
+			t.Errorf("%s: %v", path, err)
 		}
 	}
 }
