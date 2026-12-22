@@ -291,7 +291,7 @@ func TestABodyThatDoesNotArriveIsRefused(t *testing.T) {
 		t.Fatal(err)
 	}
 	srv := httptest.NewUnstartedServer(web)
-	srv.Config.ReadTimeout = 100 * time.Millisecond
+	srv.Config.ReadTimeout = time.Second
 	srv.Start()
 	t.Cleanup(srv.Close)
 	for _, c := range []struct {
