@@ -544,7 +544,9 @@ func TestResolvingAsOrderedRecordsTheOrderAndRemovesTheBasket(t *testing.T) {
 	}
 	w.answer = nil
 	res, err := w.resolve(true)
-	if err != nil || res.Status != StatusPlaced || res.Charged != q.Total {
+	// The record keeps no charge, so the agreed total is given as that and as nothing else.
+	if err != nil || res.Status != StatusPlaced || res.Charged != (wolt.Money{}) || res.Agreed != q.Total ||
+		!strings.Contains(strings.Join(res.Notes, " "), "agreed total was "+moneyText(q.Total)) {
 		t.Fatalf("result = %+v, %v", res, err)
 	}
 	if a := w.acc.attempts(); a[0].State != accounts.AttemptPlaced || a[0].BasketPending {
@@ -1154,6 +1156,32 @@ func TestAHistoryOrderWithNoPaymentTimeIsNoProof(t *testing.T) {
 			w.undated, w.now = map[string]bool{tc.store: true}, noon.Add(notOrderedAfter)
 			_, err := w.resolve(false)
 			refusedAs(t, err, VerbResolve, tc.says)
+		})
+	}
+}
+
+func TestAChargeThatIsNotKnownIsNotGivenAsTheAgreedTotal(t *testing.T) {
+	for name, use := range map[string]func(*world, Quote) (Result, error){
+		"Wolt names no charge": func(w *world, q Quote) (Result, error) {
+			w.answer = &wolt.Outcome{Kind: wolt.OutcomeSuccess}
+			return w.place(q)
+		},
+		"the code is used again after a restart": func(w *world, q Quote) (Result, error) {
+			if _, err := w.place(q); err != nil {
+				return Result{}, err
+			}
+			w.restart()
+			return w.place(q)
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			w := newWorld(t)
+			q := w.milkOrder(t)
+			res, err := use(w, q)
+			if err != nil || res.Status != StatusPlaced || res.Charged != (wolt.Money{}) || res.Agreed != q.Total ||
+				!strings.Contains(strings.Join(res.Notes, " "), "agreed total was "+moneyText(q.Total)) {
+				t.Fatalf("result = %+v, %v", res, err)
+			}
 		})
 	}
 }

@@ -221,6 +221,25 @@ func TestPlaceOrderStillAnswersPlacedWhenTheChargeCannotBeShown(t *testing.T) {
 	}
 }
 
+func TestPlaceOrderGivesTheAgreedTotalAsNoChargeWhenTheChargeIsNotKnown(t *testing.T) {
+	t.Parallel()
+	d := newDeps(t, &accountsFake{})
+	d.Orders = &ordersFake{res: order.Result{Status: order.StatusPlaced, Agreed: wolt.Money{Amount: 1250, Currency: "EUR"}, Reused: true}}
+	// The total of a code used again is not checked against the order, so it is not what is answered.
+	out, said, err := placeOrder(t.Context(), &Call{ID: "a", d: d}, placeIn{Code: "C", StoreID: "s", Total: Money{Amount: "99.00", Currency: "EUR"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(said, "agreed total EUR 12.50") || !strings.Contains(said, "may have charged another amount") ||
+		strings.Contains(said, "charged EUR") || strings.Contains(said, "99.00") {
+		t.Errorf("said: %s", said)
+	}
+	po := out.(placeOut)
+	if po.Charged != nil || po.AgreedTotal == nil || po.AgreedTotal.Amount != "12.50" {
+		t.Errorf("out: %+v", po)
+	}
+}
+
 func TestPlaceOrderLeavesAnOrderIDThatIsNotWoltsOutOfWhatIsSaid(t *testing.T) {
 	t.Parallel()
 	d := newDeps(t, &accountsFake{})
