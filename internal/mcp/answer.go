@@ -97,7 +97,7 @@ func problemText(err error, site string) string {
 		return linkAnswer(site)
 	case errors.Is(err, accounts.ErrUnreadable):
 		if site == "" {
-			return "The saved Wolt account cannot be read. The server's log says what to do."
+			return "The saved Wolt account cannot be read. Restart the server; its log then says what to do."
 		}
 		return "The saved Wolt account cannot be read. Open " + site + ", which starts a new one and keeps the old one aside, " +
 			"then link the Wolt account there again."

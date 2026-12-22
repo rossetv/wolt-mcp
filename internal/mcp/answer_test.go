@@ -100,7 +100,7 @@ func TestARecordThatCannotBeReadSaysWhatToDo(t *testing.T) {
 	t.Parallel()
 	bad := fmt.Errorf("%w: record 1a2b3c: cipher: message authentication failed", accounts.ErrUnreadable)
 	for _, err := range []error{bad, atStep("the delivery addresses", bad), &order.StepError{Step: "the delivery addresses", Err: bad}} {
-		for where, want := range map[string]string{site: "Open " + site, "": "server's log"} {
+		for where, want := range map[string]string{site: "Open " + site, "": "Restart the server"} {
 			got := problemText(err, where)
 			if !strings.Contains(got, "cannot be read") || !strings.Contains(got, want) ||
 				strings.Contains(got, "1a2b3c") || strings.Contains(got, "cipher") {
