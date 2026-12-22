@@ -24,8 +24,9 @@ const (
 	callsInLine = 20
 	// requestsAtOnce is how many requests the whole server handles at once, whoever sent them.
 	requestsAtOnce = 16
-	// seatWait is how long after it arrives a request may still start.
-	seatWait = 10 * time.Second
+	// seatWait is how long after it arrives a request may still start. It is long enough for a burst of slow calls,
+	// such as pictures, and its refusal still goes out within the web server's own time limit for writing.
+	seatWait = 25 * time.Second
 	// answerWithin is how long a request that has started has to be answered. The longest call prices an order for
 	// callTimeout and then sends it; the rest is for one that waits behind another order at the same store.
 	answerWithin = callTimeout + order.DefaultSendTimeout + 30*time.Second
