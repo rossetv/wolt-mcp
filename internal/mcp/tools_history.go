@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"strings"
 	"time"
 
 	"github.com/rossetv/wolt-mcp/internal/wolt"
@@ -20,11 +21,13 @@ func registerHistory(r *registry) {
 	readTool(r, "order_history",
 		"List the person's recent Wolt orders, newest first: store, date (local time), status, items with quantities (grams for items sold by weight) and total. "+
 			"For an order on its way it adds the live status, expected arrival and a tracking link. "+
-			"The item ids can go to update_basket to order the same things again: pass grams, not quantity, for a line that shows grams.", orderHistory)
+			"The item ids can go to update_basket to order the same things again: pass grams, not quantity, for a line that shows grams. "+
+			"An order's store field is what search_items and update_basket take as store. "+
+			"A problem field says what is missing from an order.", orderHistory)
 	readTool(r, "track_order",
 		"Check an order's live status in Wolt's words, its expected arrival, the delivery code the courier asks for, "+
 			"the store, the total and a link that opens it in the Wolt app. Give an order id, or leave it out "+
-			"for every order still on its way.", trackOrder)
+			"for every order still on its way. A problem field says what is missing from an order.", trackOrder)
 }
 
 type historyIn struct {
@@ -41,6 +44,7 @@ type orderItemView struct {
 type orderView struct {
 	OrderID      string          `json:"order_id"`
 	StoreID      string          `json:"store_id"`
+	Store        string          `json:"store,omitempty"`  // what search_items and update_basket take as store
 	Placed       *Untrusted      `json:"placed,omitempty"` // date and time, in the store's local time
 	Status       Untrusted       `json:"status"`           // in Wolt's words
 	OnItsWay     bool            `json:"on_its_way"`
@@ -49,7 +53,8 @@ type orderView struct {
 	Total        *Money          `json:"total,omitempty"`
 	Items        []orderItemView `json:"items,omitempty"`
 	Link         string          `json:"tracking_link,omitempty"`
-	Untrusted    Untrusted       `json:"untrusted"` // the store's name
+	Untrusted    Untrusted       `json:"untrusted"`         // the store's name
+	Problem      string          `json:"problem,omitempty"` // what is missing from this order
 }
 
 func isOnItsWay(t *wolt.Tracking) bool {
@@ -69,12 +74,43 @@ func (v *orderView) live(lang string, t *wolt.Tracking, withCode bool) {
 	v.Link = wolt.OrderLink(lang, t.OrderID)
 }
 
-func totalOf(minor int64, currency string) (*Money, error) {
+// note records something missing from the order.
+func (v *orderView) note(problem string) {
+	v.Problem = strings.TrimSpace(v.Problem + " " + problem)
+}
+
+func (v *orderView) setTotal(minor int64, currency string) {
 	if currency == "" {
-		return nil, nil
+		return
 	}
 	m, err := money(wolt.Money{Amount: minor, Currency: currency})
-	return &m, err
+	if err != nil {
+		v.note("The total is not shown: its currency cannot be shown safely here, so see the Wolt app for it.")
+		return
+	}
+	v.Total = &m
+}
+
+// stopsOrders reports a failed live status that must fail the whole call, so that the session can
+// refresh its token and try again. Any other failure costs only that order its live status.
+func stopsOrders(err error) bool {
+	return errors.Is(err, wolt.ErrUnauthorized) || errors.Is(err, wolt.ErrSignedOut)
+}
+
+const noLiveStatus = "The live status could not be read; try track_order again later."
+
+// countNote tells how many of the orders are not whole.
+func countNote(orders []orderView) string {
+	n := 0
+	for _, v := range orders {
+		if v.Problem != "" {
+			n++
+		}
+	}
+	if n == 0 {
+		return ""
+	}
+	return fmt.Sprintf(" This answer is partial: %d order(s) lack something, see their problem field.", n)
 }
 
 // placedText writes the list's day-first "14/03/2027, 19:05" as "14 Mar 2027, 19:05", which no
@@ -87,16 +123,16 @@ func placedText(s string) string {
 	return t.Format("2 Jan 2006, 15:04")
 }
 
-func historyView(lang string, o wolt.Order) (orderView, error) {
+func historyView(lang string, o wolt.Order) orderView {
 	v := orderView{OrderID: o.ID, StoreID: o.StoreID, Status: Untrusted{Text: shortened(o.Status)},
 		OnItsWay: o.Active, Untrusted: Untrusted{Name: shortened(o.StoreName)}}
+	if wolt.CheckSlug(o.StoreSlug) == nil {
+		v.Store = o.StoreSlug
+	}
 	if o.Placed != "" {
 		v.Placed = &Untrusted{Text: shortened(placedText(o.Placed))}
 	}
-	var err error
-	if v.Total, err = totalOf(o.TotalMinor, o.Currency); err != nil {
-		return orderView{}, err
-	}
+	v.setTotal(o.TotalMinor, o.Currency)
 	for _, i := range o.Items {
 		iv := orderItemView{ID: i.ID, Quantity: i.Count, Grams: i.Grams, Untrusted: Untrusted{Name: shortened(i.Name)}}
 		if i.Grams > 0 {
@@ -107,7 +143,7 @@ func historyView(lang string, o wolt.Order) (orderView, error) {
 	if o.Active {
 		v.Link = wolt.OrderLink(lang, o.ID)
 	}
-	return v, nil
+	return v
 }
 
 func isNotFound(err error) bool {
@@ -135,17 +171,16 @@ func orderHistory(ctx context.Context, c *Call, in historyIn) (any, string, erro
 		}
 		live := 0
 		for _, o := range all {
-			v, err := historyView(d.Language, o)
-			if err != nil {
-				return err
-			}
+			v := historyView(d.Language, o)
 			if o.Active && live < maxLive {
 				live++
 				t, err := d.Wolt.TrackOrder(ctx, tok, o.ID, all)
-				if err != nil && !isNotFound(err) {
+				switch {
+				case stopsOrders(err):
 					return err
-				}
-				if err == nil {
+				case err != nil:
+					v.note(noLiveStatus)
+				default:
 					v.live(d.Language, t, false)
 				}
 			}
@@ -159,7 +194,7 @@ func orderHistory(ctx context.Context, c *Call, in historyIn) (any, string, erro
 	if len(out.Orders) == 0 {
 		return out, "There are no orders yet.", nil
 	}
-	return out, fmt.Sprintf("%d order(s), newest first. To order the same again, pass the item ids and quantities (grams for items sold by weight) to update_basket.", len(out.Orders)), nil
+	return out, fmt.Sprintf("%d order(s), newest first. To order the same again, pass the item ids and quantities (grams for items sold by weight) to update_basket.", len(out.Orders)) + countNote(out.Orders), nil
 }
 
 type trackIn struct {
@@ -170,14 +205,11 @@ type trackOut struct {
 	Orders []orderView `json:"orders"`
 }
 
-func trackView(lang string, t *wolt.Tracking) (orderView, error) {
+func trackView(lang string, t *wolt.Tracking) orderView {
 	v := orderView{OrderID: t.OrderID, StoreID: t.StoreID, Untrusted: Untrusted{Name: shortened(t.StoreName)}}
 	v.live(lang, t, true)
-	var err error
-	if v.Total, err = totalOf(t.TotalMinor, t.Currency); err != nil {
-		return orderView{}, err
-	}
-	return v, nil
+	v.setTotal(t.TotalMinor, t.Currency)
+	return v
 }
 
 func trackOrder(ctx context.Context, c *Call, in trackIn) (any, string, error) {
@@ -185,23 +217,8 @@ func trackOrder(ctx context.Context, c *Call, in trackIn) (any, string, error) {
 	out := trackOut{Orders: []orderView{}}
 	err := c.Session(ctx, func(ctx context.Context, tok string) error {
 		out.Orders = out.Orders[:0]
-		ids := []string{in.OrderID}
-		var all []wolt.Order
-		if in.OrderID == "" {
-			var err error
-			all, err = d.Wolt.OrderHistory(ctx, tok, 50)
-			if err != nil {
-				return err
-			}
-			ids = ids[:0]
-			for _, o := range all {
-				if o.Active && len(ids) < maxLive {
-					ids = append(ids, o.ID)
-				}
-			}
-		}
-		for _, id := range ids {
-			t, err := d.Wolt.TrackOrder(ctx, tok, id, all)
+		if in.OrderID != "" {
+			t, err := d.Wolt.TrackOrder(ctx, tok, in.OrderID, nil)
 			switch {
 			case errors.Is(err, wolt.ErrInvalidID):
 				return refuse("That is not an order id; order_history lists them.")
@@ -210,11 +227,30 @@ func trackOrder(ctx context.Context, c *Call, in trackIn) (any, string, error) {
 			case err != nil:
 				return err
 			}
-			v, err := trackView(d.Language, t)
-			if err != nil {
-				return err
+			out.Orders = append(out.Orders, trackView(d.Language, t))
+			return nil
+		}
+		all, err := d.Wolt.OrderHistory(ctx, tok, 50)
+		if err != nil {
+			return err
+		}
+		for _, o := range all {
+			if !o.Active || len(out.Orders) == maxLive {
+				continue
 			}
-			out.Orders = append(out.Orders, v)
+			t, err := d.Wolt.TrackOrder(ctx, tok, o.ID, all)
+			switch {
+			case stopsOrders(err):
+				return err
+			case err != nil:
+				// What the list says of the order, so that it is not lost.
+				v := historyView(d.Language, o)
+				v.Items = nil
+				v.note(noLiveStatus)
+				out.Orders = append(out.Orders, v)
+			default:
+				out.Orders = append(out.Orders, trackView(d.Language, t))
+			}
 		}
 		return nil
 	})
@@ -224,5 +260,5 @@ func trackOrder(ctx context.Context, c *Call, in trackIn) (any, string, error) {
 	if len(out.Orders) == 0 {
 		return out, "No orders are on their way.", nil
 	}
-	return out, fmt.Sprintf("%d order(s). The status is in Wolt's words; give the delivery code to the courier if one is shown.", len(out.Orders)), nil
+	return out, fmt.Sprintf("%d order(s). The status is in Wolt's words; give the delivery code to the courier if one is shown.", len(out.Orders)) + countNote(out.Orders), nil
 }
