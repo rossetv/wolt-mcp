@@ -95,7 +95,7 @@ func TestTrackOrderWithoutAnIDFollowsOnlyOrdersOnTheirWay(t *testing.T) {
 	}
 	os := out.(trackOut).Orders
 	if len(os) != 1 || os[0].OrderID != onItsWay || os[0].Status.Text != "Being prepared" ||
-		os[0].DeliveryCode == nil || os[0].DeliveryCode.Text != "482" || os[0].Link == "" {
+		os[0].DeliveryCode == nil || os[0].DeliveryCode.Text != "482" || os[0].Link == "" || os[0].Store != "northside-market" {
 		t.Fatalf("orders = %+v", os)
 	}
 }

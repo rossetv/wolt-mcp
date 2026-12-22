@@ -252,7 +252,9 @@ func trackOrder(ctx context.Context, c *Call, in trackIn) (any, string, error) {
 				}
 				out.Orders = append(out.Orders, v)
 			default:
-				out.Orders = append(out.Orders, trackView(d.Language, t))
+				v := trackView(d.Language, t)
+				v.Store = historyView(d.Language, o).Store // only the list names it
+				out.Orders = append(out.Orders, v)
 			}
 		}
 		return nil
