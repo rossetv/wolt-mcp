@@ -175,3 +175,20 @@ func TestErrorsNameTheirCauseInFixedWords(t *testing.T) {
 		}
 	}
 }
+
+func TestStatusErrorReadsAValidationErrorsDetailButNotWhatWasSent(t *testing.T) {
+	for body, want := range map[string]string{
+		`{"detail":[{"loc":["body","country"],"msg":"Input should be 'FIN'","input":"secret"},{"loc":["body","items",0],"msg":"Field required"}]}`: "country: Input should be 'FIN'; items.0: Field required",
+		`{"details":"platform is not an allowed value"}`: "platform is not an allowed value",
+		`{"detail":[{"input":"secret"}]}`:                "",
+	} {
+		err := get(testClient(t, func(w http.ResponseWriter, _ *http.Request) {
+			w.WriteHeader(422)
+			_, _ = w.Write([]byte(body))
+		}))
+		var se *StatusError
+		if !errors.As(err, &se) || se.Words() != want {
+			t.Errorf("%s: words = %q", body, se.Words())
+		}
+	}
+}
