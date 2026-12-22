@@ -195,6 +195,8 @@ func TestPurchaseOutcomes(t *testing.T) {
 		"a 401":                         {401, ``, OutcomeRefused},
 		"a 5xx":                         {503, ``, OutcomeUnknown},
 		"a gateway block":               {403, ``, OutcomeUnknown},
+		"a locked resource":             {423, ``, OutcomeUnknown},
+		"a status below 200":            {101, ``, OutcomeUnknown},
 		"a page that is not JSON":       {200, `<html>`, OutcomeUnknown},
 	} {
 		t.Run(name, func(t *testing.T) {
