@@ -99,6 +99,11 @@ func updateBasket(ctx context.Context, c *Call, in UpdateIn) (any, string, error
 		if err != nil {
 			return refusedAt("the store page", noSuchStore(err))
 		}
+		// A basket cannot be written without one.
+		if info.Currency == "" {
+			return errors.Join(refuse("The currency of this store is not known, so the basket was not changed. Change it in the Wolt app."),
+				noCurrency{})
+		}
 		v := shop.Venue{ID: info.ID, Slug: in.Store, Currency: info.Currency}
 		basket, outs, err := d.Shop.Update(ctx, tok, c.ID, v, req)
 		// A retry meets the lines the first attempt already wrote, so it would call an added line updated.
@@ -140,6 +145,13 @@ func updateBasket(ctx context.Context, c *Call, in UpdateIn) (any, string, error
 	logUnpriced(d, bill)
 	return updateAnswer(d.Language, in.Store, asked, bill, unread)
 }
+
+// noCurrency gives the log its cause for a store whose currency Wolt does not say.
+type noCurrency struct{}
+
+func (noCurrency) Error() string { return "mcp: the store gave no currency" }
+
+func (noCurrency) Cause() string { return "the store gave no currency" }
 
 // maybeSaved adds to a failure after the write that the change may already be in the basket.
 func maybeSaved(err error, site string) error {

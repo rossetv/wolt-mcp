@@ -400,3 +400,24 @@ func TestABasketInAnUnknownCurrencyIsShownWithoutAmounts(t *testing.T) {
 		t.Errorf("basket = %s", data)
 	}
 }
+
+func TestUpdateAtAStoreThatGivesNoCurrencySaysSo(t *testing.T) {
+	t.Parallel()
+	fake := inCurrency("")
+	var writes atomic.Int32
+	c := updEnvVia(t, &updAccounts{}, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method == http.MethodPost && r.URL.Path == "/order-xp/v1/baskets" {
+			writes.Add(1)
+		}
+		fake.ServeHTTP(w, r)
+	}))
+	_, _, err := updateBasket(t.Context(), c, UpdateIn{Store: "northside-market", Lines: []UpdateLine{{ItemID: updMilk, Quantity: qty(1)}}})
+	if err == nil {
+		t.Fatalf("no error after %d write(s)", writes.Load())
+	}
+	said := problemText(err, site)
+	if !strings.Contains(said, "currency") || !strings.Contains(said, "not changed") || writes.Load() != 0 ||
+		causeClass(err) != "the store gave no currency" {
+		t.Errorf("said %q, cause %q, %d write(s)", said, causeClass(err), writes.Load())
+	}
+}
