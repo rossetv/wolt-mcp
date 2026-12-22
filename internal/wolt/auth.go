@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"net/http"
 	"net/url"
@@ -47,9 +48,9 @@ func (c *Client) ExchangeSignInToken(ctx context.Context, token string) (Tokens,
 		"token":      {token},
 		"audience":   {"wolt-com"},
 	})
-	// A session that cannot be refreshed is no link.
+	// A session that cannot be refreshed is no link, and the emailed token is spent: trying again cannot work.
 	if err == nil && t.Refresh == "" {
-		return Tokens{}, errBadToken
+		return Tokens{}, fmt.Errorf("%w: %w", ErrSignedOut, errBadToken)
 	}
 	return t, err
 }
