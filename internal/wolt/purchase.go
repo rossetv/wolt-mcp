@@ -253,7 +253,7 @@ func (c *Client) Purchase(ctx context.Context, tok string, r PurchaseRequest) Ou
 		return refused("Wolt's consent check could not be made, so nothing was ordered")
 	}
 	if len(consents) > 0 {
-		return Outcome{Kind: OutcomeNeedsApp, Reason: "Wolt asks for a consent this client cannot give: " + strings.Join(consents, "; ")}
+		return Outcome{Kind: OutcomeNeedsApp, Reason: "Wolt asks for a consent this client cannot give: " + cleanWords(strings.Join(consents, "; "))}
 	}
 	var raw json.RawMessage
 	err = c.Do(ctx, Request{Method: http.MethodPost, Host: HostRestaurant, Path: "/v2/purchases", Body: b, Token: tok}, &raw)
@@ -306,14 +306,16 @@ func wordsOf(raw json.RawMessage) string {
 	if json.Unmarshal(raw, &m) != nil {
 		var s string
 		if json.Unmarshal(raw, &s) == nil {
-			return s
+			return cleanWords(s)
 		}
 		return ""
 	}
 	for _, k := range []string{"message", "title", "description", "reason", "text", "name", "error"} {
 		var s string
-		if json.Unmarshal(m[k], &s) == nil && s != "" {
-			return s
+		if json.Unmarshal(m[k], &s) == nil {
+			if s = cleanWords(s); s != "" {
+				return s
+			}
 		}
 	}
 	return ""
@@ -371,7 +373,7 @@ func parsePurchase(raw json.RawMessage, err error, r PurchaseRequest) Outcome {
 	if res.Currency == r.Currency && res.Amount > 0 {
 		charged.Amount = res.Amount
 	}
-	return Outcome{Kind: OutcomeSuccess, OrderID: res.ID.OID, Charged: charged, ETA: res.PreEstimate}
+	return Outcome{Kind: OutcomeSuccess, OrderID: res.ID.OID, Charged: charged, ETA: cleanWords(res.PreEstimate)}
 }
 
 // holdsResults reports whether a refused answer has results, or was cut at the limit and so might.
