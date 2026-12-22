@@ -42,11 +42,16 @@ func (c *Client) Refresh(ctx context.Context, refreshToken string) (Tokens, erro
 
 // ExchangeSignInToken trades the token of an emailed sign-in link for new tokens.
 func (c *Client) ExchangeSignInToken(ctx context.Context, token string) (Tokens, error) {
-	return c.tokenCall(ctx, url.Values{
+	t, err := c.tokenCall(ctx, url.Values{
 		"grant_type": {"email_login"},
 		"token":      {token},
 		"audience":   {"wolt-com"},
 	})
+	// A session that cannot be refreshed is no link.
+	if err == nil && t.Refresh == "" {
+		return Tokens{}, errBadToken
+	}
+	return t, err
 }
 
 // refusals are the error codes that mean the token itself is no good.
