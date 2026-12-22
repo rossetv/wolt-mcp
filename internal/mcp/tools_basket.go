@@ -326,9 +326,9 @@ type clearedView struct {
 
 type clearOut struct {
 	Cleared  []clearedView `json:"cleared"`
-	NoBasket []string      `json:"no_basket_at,omitempty"` // named stores that had no open basket
+	NoBasket []string      `json:"no_basket_at,omitempty"`   // named stores that had no open basket
 	Unknown  []string      `json:"unknown_stores,omitempty"` // named stores that Wolt does not know
-	Left     []Untrusted   `json:"left,omitempty"`         // names of stores whose basket appeared while clearing and was not cleared
+	Left     []Untrusted   `json:"left,omitempty"`           // names of stores whose basket appeared while clearing and was not cleared
 }
 
 func clearBaskets(ctx context.Context, c *Call, in clearIn) (any, string, error) {
