@@ -7,6 +7,7 @@ import (
 	"errors"
 	"net/http/httptest"
 	"os"
+	"runtime"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -79,6 +80,8 @@ type world struct {
 	deleteFails bool
 	// lookupFails makes every look-up of an order's details fail.
 	lookupFails bool
+	// undated is a store whose orders' details give no payment time.
+	undated string
 }
 
 func (w *world) Purchase(ctx context.Context, tok string, r wolt.PurchaseRequest) wolt.Outcome {
@@ -98,7 +101,11 @@ func (w *world) OrderByID(ctx context.Context, tok, id string) (*wolt.Tracking, 
 	if w.lookupFails {
 		return nil, &wolt.TransientError{Reason: "status 503"}
 	}
-	return w.c.OrderByID(ctx, tok, id)
+	t, err := w.c.OrderByID(ctx, tok, id)
+	if err == nil && t.StoreID == w.undated {
+		t.PlacedAt = time.Time{}
+	}
+	return t, err
 }
 func (w *world) HistoryPage(ctx context.Context, tok string, limit int) ([]wolt.Order, bool, error) {
 	return w.c.HistoryPage(ctx, tok, limit)
@@ -1082,6 +1089,149 @@ func TestAChargeAboveTheAgreedTotalIsSaidWithBothAmounts(t *testing.T) {
 			again, err := w.place(q)
 			if err != nil || !strings.Contains(strings.Join(again.Notes, " "), "agreed total") {
 				t.Fatalf("again = %+v, %v", again, err)
+			}
+		})
+	}
+}
+
+func TestAnOrderWoltNamedWithAnUnsettledStatusStillBlocksTheStore(t *testing.T) {
+	w := newWorld(t)
+	w.fake.SetPurchaseMode(devwolt.PurchaseCut)
+	id := w.fake.AddOrder(northside, map[string]int{milk: 8}, "payment_pending", noon)
+	w.answer = &wolt.Outcome{Kind: wolt.OutcomeUnknown, OrderID: id}
+	if _, err := w.place(w.milkOrder(t)); err != nil {
+		t.Fatal(err)
+	}
+	_, err := w.p.Prepare(context.Background(), "acct", shop.Venue{ID: northside})
+	refusedAs(t, err, VerbPrepare, id, "resolve_order")
+	if a := w.acc.attempts(); a[0].State != accounts.AttemptUnknown {
+		t.Fatalf("attempts = %+v", a)
+	}
+}
+
+func TestAnOrderThatCannotBeRecordedIsNotSent(t *testing.T) {
+	w := newWorld(t)
+	q := w.milkOrder(t)
+	store := &flakyStore{memAccounts: w.acc}
+	store.arm()
+	w.p.Attempts = store
+	res, err := w.place(q)
+	if err != nil || res.Status != StatusNeedsApp {
+		t.Fatalf("result = %+v, %v", res, err)
+	}
+	if n := len(w.fake.Purchases()); n != 0 {
+		t.Fatalf("%d purchases", n)
+	}
+}
+
+func TestAHistoryOrderWithNoPaymentTimeIsNoProof(t *testing.T) {
+	for name, tc := range map[string]struct {
+		store string // whose orders have no payment time
+		says  string
+	}{
+		"an order at the store":           {northside, "may be that order"},
+		"the oldest order of a full page": {cornerID, "does not go back"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			w := newWorld(t)
+			w.fake.SetPurchaseMode(devwolt.PurchaseCut)
+			if _, err := w.place(w.milkOrder(t)); err != nil {
+				t.Fatal(err)
+			}
+			if tc.store == northside {
+				w.fake.AddOrder(northside, map[string]int{milk: 8}, devwolt.StatusReceived, noon.Add(-time.Hour))
+			} else {
+				for range historyChecked {
+					w.fake.AddOrder(cornerID, map[string]int{beer: 1}, devwolt.StatusReceived, noon.Add(-time.Hour))
+				}
+			}
+			w.undated, w.now = tc.store, noon.Add(notOrderedAfter)
+			_, err := w.resolve(false)
+			refusedAs(t, err, VerbResolve, tc.says)
+		})
+	}
+}
+
+// lockWaiter reports whether a goroutine that is inside caller is waiting for a store's lock.
+func lockWaiter(caller string) bool {
+	buf := make([]byte, 1<<16)
+	for _, g := range strings.Split(string(buf[:runtime.Stack(buf, true)]), "\n\n") {
+		if strings.Contains(g, "shop.Lock(") && strings.Contains(g, caller) && strings.Contains(g, "sync.(*Mutex).Lock") {
+			return true
+		}
+	}
+	return false
+}
+
+// waitsForTheLock runs call and fails unless it stops at the store's lock instead of returning.
+func waitsForTheLock(t *testing.T, caller string, call func()) (done <-chan struct{}) {
+	t.Helper()
+	ch := make(chan struct{})
+	go func() {
+		defer close(ch)
+		call()
+	}()
+	// A goroutine waiting for a mutex shows only in the stacks, so they are polled: how long that
+	// takes changes no outcome.
+	for !lockWaiter(caller) {
+		select {
+		case <-ch:
+			t.Fatalf("%s did not wait for the order being sent", caller)
+		default:
+			time.Sleep(time.Millisecond)
+		}
+	}
+	return ch
+}
+
+func TestPreparingAndResolvingWaitForAnOrderBeingSent(t *testing.T) {
+	for name, call := range map[string]func(*world){
+		"(*Placer).Prepare": func(w *world) { _, _ = w.p.Prepare(context.Background(), "acct", shop.Venue{ID: northside}) },
+		"(*Placer).Resolve": func(w *world) { _, _ = w.resolve(true) },
+		"(*Placer).Place":   func(w *world) { _, _ = w.p.Place(context.Background(), "acct", "x", northside, wolt.Money{}) },
+	} {
+		t.Run(name, func(t *testing.T) {
+			w := newWorld(t)
+			q := w.milkOrder(t)
+			sending, release, sent := make(chan struct{}), make(chan struct{}), make(chan struct{})
+			w.beforeSend = func() { close(sending); <-release }
+			over := sync.OnceFunc(func() { close(release); <-sent })
+			go func() {
+				defer close(sent)
+				_, _ = w.place(q)
+			}()
+			<-sending
+			defer over() // the send holds the store's lock, which the other cases need
+			done := waitsForTheLock(t, name, func() { call(w) })
+			over()
+			<-done
+		})
+	}
+}
+
+func TestSettlingAnOrderDropsTheOtherCodesForTheStore(t *testing.T) {
+	for name, ordered := range map[string]bool{"as ordered": true, "as not ordered": false} {
+		t.Run(name, func(t *testing.T) {
+			w := newWorld(t)
+			w.fake.SetPurchaseMode(devwolt.PurchaseCut)
+			q := w.milkOrder(t)
+			older := w.prepare(t, northside)
+			if _, err := w.place(q); err != nil {
+				t.Fatal(err)
+			}
+			w.fake.SetPurchaseMode(devwolt.PurchaseOK)
+			w.now = noon.Add(notOrderedAfter)
+			if _, err := w.resolve(ordered); err != nil {
+				t.Fatal(err)
+			}
+			if ordered { // the same things in a new basket, which is what the older code showed
+				w.fill(t, northside, shop.Line{ItemID: milk, Quantity: 8})
+			}
+			if _, err := w.place(older); !errors.Is(err, ErrUnknown) {
+				t.Fatalf("err = %v", err)
+			}
+			if n := len(w.fake.Purchases()); n != 1 {
+				t.Fatalf("%d purchases", n)
 			}
 		})
 	}

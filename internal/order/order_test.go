@@ -463,3 +463,16 @@ func TestAnAddressRenamedOrMovedUnderTheSameIDNeedsANewQuote(t *testing.T) {
 		})
 	}
 }
+
+func TestAUsedCodeIsUnknownToAnotherAccount(t *testing.T) {
+	qs := &Quotes{Now: func() time.Time { return noon }}
+	q, _ := qs.Add(newQuote("acc"))
+	taken, err := qs.Take("acc", q.Code, "v1", eur(1000), "fp")
+	if err != nil {
+		t.Fatal(err)
+	}
+	taken.Record(Result{Status: StatusPlaced})
+	if prior, used, err := qs.Prior("other", q.Code, "v1"); used || prior != nil || err != nil {
+		t.Fatalf("prior: %v %v %v", prior, used, err)
+	}
+}
