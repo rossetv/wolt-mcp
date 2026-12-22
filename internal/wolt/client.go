@@ -171,7 +171,8 @@ func (e *StatusError) Words() string { return e.answer.words }
 func readRefusal(raw []byte) refusedAnswer {
 	var m map[string]json.RawMessage
 	_ = json.Unmarshal(raw, &m)
-	_, results := m["results"]
+	r, ok := m["results"]
+	results := ok && string(r) != "null"
 	// An answer past the limit was not read whole, so it might hold results.
 	a := refusedAnswer{results: results || len(raw) > answerLimit, orderID: namedOrder(raw)}
 	for _, k := range []string{"msg", "message", "title", "description", "reason", "error"} {

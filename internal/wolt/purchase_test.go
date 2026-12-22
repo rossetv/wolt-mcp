@@ -326,6 +326,15 @@ func TestPurchaseLongRefusalIsStillARefusalWithItsWords(t *testing.T) {
 	}
 }
 
+func TestPurchaseRefusalCountsOnlyNullResultsAsNone(t *testing.T) {
+	for results, kind := range map[string]OutcomeKind{`null`: OutcomeNeedsApp, `{}`: OutcomeUnknown, `[]`: OutcomeUnknown, `""`: OutcomeUnknown, `false`: OutcomeUnknown} {
+		c, _, _ := buyer(t, 402, `{"results": `+results+`}`)
+		if o := c.Purchase(context.Background(), "tok", goldenRequest(t)); o.Kind != kind {
+			t.Errorf("results %s: outcome = %+v", results, o)
+		}
+	}
+}
+
 func TestPurchaseKeepsTheOrderIdOfAnAnswerWithAnOddField(t *testing.T) {
 	for name, amount := range map[string]string{"a fraction": `31.9`, "a string": `"3190"`} {
 		t.Run(name, func(t *testing.T) {
