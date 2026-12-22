@@ -187,8 +187,10 @@ func process(body []byte) (Image, error) {
 	if err != nil {
 		return Image{}, err
 	}
-	src, _, err := image.Decode(bytes.NewReader(body))
-	if err != nil {
+	decoded, _, err := image.Decode(bytes.NewReader(body))
+	// Every picture the three decoders return is an RGBA64Image.
+	src, ok := decoded.(image.RGBA64Image)
+	if err != nil || !ok {
 		return Image{}, errors.New("images: picture could not be decoded")
 	}
 	w, h := cfg.Width, cfg.Height
@@ -204,7 +206,7 @@ func process(body []byte) (Image, error) {
 	dst := image.NewRGBA(image.Rect(0, 0, w, h))
 	// White background so transparent PNG/WebP pixels do not turn black in JPEG.
 	draw.Draw(dst, dst.Bounds(), image.White, image.Point{}, draw.Src)
-	draw.CatmullRom.Scale(dst, dst.Bounds(), src, src.Bounds(), draw.Over, nil)
+	scaleOver(dst, src)
 	var out bytes.Buffer
 	if err := jpeg.Encode(&out, dst, &jpeg.Options{Quality: jpegQuality}); err != nil {
 		return Image{}, errors.New("images: encoding failed")
