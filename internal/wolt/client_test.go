@@ -181,6 +181,8 @@ func TestStatusErrorReadsAValidationErrorsDetailButNotWhatWasSent(t *testing.T) 
 		`{"detail":[{"loc":["body","country"],"msg":"Input should be 'FIN'","input":"secret"},{"loc":["body","items",0],"msg":"Field required"}]}`: "country: Input should be 'FIN'; items.0: Field required",
 		`{"details":"platform is not an allowed value"}`: "platform is not an allowed value",
 		`{"detail":[{"input":"secret"}]}`:                "",
+		`{"type":"about:blank","title":"Validation error","status":422,"detail":"Validation error: 1 validation error for RegattaEligibilityOptions\nplatform\n  none is not an allowed value (type=type_error.none.not_allowed)"}`: "Validation error: 1 validation error for RegattaEligibilityOptions platform   none is not an allowed value (type=type_error.none.not_allowed)",
+		`{"title":"Validation error","detail":"platform is missing"}`: "Validation error: platform is missing",
 	} {
 		err := get(testClient(t, func(w http.ResponseWriter, _ *http.Request) {
 			w.WriteHeader(422)

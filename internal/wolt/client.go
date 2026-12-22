@@ -187,14 +187,21 @@ func readRefusal(raw []byte) refusedAnswer {
 		var s string
 		if json.Unmarshal(m[k], &s) == nil {
 			if a.words = cleanWords(s); a.words != "" {
-				return a
+				break
 			}
 		}
 	}
+	// A validation error's title says little; its detail says what was wrong.
 	for _, k := range []string{"detail", "details"} {
-		if a.words = cleanWords(detailWords(m[k])); a.words != "" {
-			break
+		d := cleanWords(detailWords(m[k]))
+		if d == "" {
+			continue
 		}
+		if a.words != "" && !strings.HasPrefix(d, a.words) {
+			d = cleanWords(a.words + ": " + d)
+		}
+		a.words = d
+		break
 	}
 	return a
 }
