@@ -278,7 +278,11 @@ func TestASavedAccountTheKeyCannotOpenIsRefusedAndLeftAlone(t *testing.T) {
 			for _, args := range [][]string{{"link"}, {"stdio"}, {"set", "limit", "20", "EUR"}} {
 				in := strings.NewReader("https://wolt.com/en/me/magic_login?token=" + devwolt.DevSignInToken + "\n")
 				err := run(t.Context(), args, in, io.Discard, quiet)
-				if err == nil || !strings.Contains(err.Error(), "put the right key back") {
+				want := "does not match"
+				if name == "no key" {
+					want = "is missing"
+				}
+				if err == nil || !strings.Contains(err.Error(), want) || !strings.Contains(err.Error(), "check the Wolt app") {
 					t.Errorf("%v: got %v", args, err)
 				}
 			}

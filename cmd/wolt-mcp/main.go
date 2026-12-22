@@ -214,7 +214,7 @@ func local(ctx context.Context, log *slog.Logger, fn func(*wire.App) error) erro
 	}
 	// Create would set an unreadable record aside and start an empty one, losing the orders it remembers.
 	if _, err := app.Store.Get(accounts.LocalID); errors.Is(err, accounts.ErrUnreadable) {
-		return cannotOpen(cfg)
+		return cannotOpen(cfg, "the key file does not match the saved account, or the account file is damaged: put the right key back")
 	}
 	// Only the stdio server's own setting turns local ordering on or off, so a link must not.
 	app.Sessions.KeepOrdering()
@@ -234,9 +234,10 @@ func recordFile(cfg config.Config) string {
 	return filepath.Join(cfg.DataDir, "accounts", accounts.LocalID+".json")
 }
 
-func cannotOpen(cfg config.Config) error {
-	return fmt.Errorf("the key file does not match the saved account, or the account file is damaged: "+
-		"put the right key back, or move %s away to start again", recordFile(cfg))
+// cannotOpen says why the saved account is unusable and what starting again costs.
+func cannotOpen(cfg config.Config, why string) error {
+	return fmt.Errorf("%s. Moving %s away starts again, but also forgets any order whose outcome is unclear, "+
+		"so you could pay twice: check the Wolt app first", why, recordFile(cfg))
 }
 
 // keyLost refuses a missing key file while an account saved with it is still there.
@@ -250,7 +251,7 @@ func keyLost(cfg config.Config) error {
 	case err != nil:
 		return err
 	}
-	return cannotOpen(cfg)
+	return cannotOpen(cfg, "the key file "+cfg.KeyFile+" is missing and there is a saved account: put the key file back")
 }
 
 // stdio serves the tools. Local mode has no site, so the server's own setting is the person's opt-in,
