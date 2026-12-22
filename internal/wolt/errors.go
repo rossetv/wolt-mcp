@@ -42,6 +42,13 @@ func (e *StatusError) Error() string {
 	return fmt.Sprintf("wolt: the request was refused with status %d", e.Status)
 }
 
+// unauthorizedError is a 401 whose answer may stand for an order.
+type unauthorizedError struct{ answer refusedAnswer }
+
+func (e *unauthorizedError) Error() string { return ErrUnauthorized.Error() }
+
+func (e *unauthorizedError) Unwrap() error { return ErrUnauthorized }
+
 // RefusedError means the allowlist stopped a request before it left.
 type RefusedError struct{ Method, Host, Path string }
 

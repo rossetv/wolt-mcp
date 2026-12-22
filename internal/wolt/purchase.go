@@ -327,7 +327,10 @@ func parsePurchase(raw json.RawMessage, err error, r PurchaseRequest) Outcome {
 	if err != nil {
 		var se *StatusError
 		var re *RefusedError
+		var ue *unauthorizedError
 		switch {
+		case errors.As(err, &ue):
+			return Outcome{Kind: OutcomeUnknown, OrderID: ue.answer.orderID, Reason: "the outcome of the order is not known"}
 		case errors.Is(err, ErrUnauthorized):
 			return Outcome{Kind: OutcomeRefused, Reason: "Wolt did not accept the sign-in, so nothing was ordered"}
 		case errors.As(err, &se):

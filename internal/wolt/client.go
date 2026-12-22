@@ -141,9 +141,13 @@ func (c *Client) Do(ctx context.Context, r Request, out any) error {
 	}
 	if resp.StatusCode/100 != 2 {
 		err := statusError(resp.StatusCode)
+		answer := readRefusal(raw)
 		var se *StatusError
-		if errors.As(err, &se) {
-			se.answer = readRefusal(raw)
+		switch {
+		case errors.As(err, &se):
+			se.answer = answer
+		case answer.results && errors.Is(err, ErrUnauthorized):
+			return &unauthorizedError{answer}
 		}
 		return err
 	}

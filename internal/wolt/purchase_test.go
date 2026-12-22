@@ -335,6 +335,15 @@ func TestPurchaseRefusalCountsOnlyNullResultsAsNone(t *testing.T) {
 	}
 }
 
+func TestPurchaseUnauthorisedAnswerThatNamesAnOrderIsUnknown(t *testing.T) {
+	const id = "abcdef012345678901234567"
+	c, _, _ := buyer(t, 401, `{"results": {"id": {"$oid": "`+id+`"}}}`)
+	o := c.Purchase(context.Background(), "tok", goldenRequest(t))
+	if o.Kind != OutcomeUnknown || o.OrderID != id {
+		t.Fatalf("outcome = %+v", o)
+	}
+}
+
 func TestPurchaseKeepsTheOrderIdOfAnAnswerWithAnOddField(t *testing.T) {
 	for name, amount := range map[string]string{"a fraction": `31.9`, "a string": `"3190"`} {
 		t.Run(name, func(t *testing.T) {
