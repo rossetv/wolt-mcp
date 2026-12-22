@@ -357,7 +357,7 @@ func parsePurchase(raw json.RawMessage, err error, r PurchaseRequest) Outcome {
 		} `json:"results"`
 	}
 	if json.Unmarshal(raw, &a) != nil {
-		return Outcome{Kind: OutcomeUnknown, Reason: "Wolt's answer could not be read"}
+		return Outcome{Kind: OutcomeUnknown, OrderID: namedOrder(raw), Reason: "Wolt's answer could not be read"}
 	}
 	res := a.Results
 	if res == nil || CheckID(res.ID.OID) != nil {

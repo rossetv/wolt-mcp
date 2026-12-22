@@ -311,3 +311,15 @@ func TestPurchaseRefusalThatMayNameAnOrderIsUnknown(t *testing.T) {
 		})
 	}
 }
+
+func TestPurchaseKeepsTheOrderIdOfAnAnswerWithAnOddField(t *testing.T) {
+	for name, amount := range map[string]string{"a fraction": `31.9`, "a string": `"3190"`} {
+		t.Run(name, func(t *testing.T) {
+			c, _, _ := buyer(t, 200, `{"results": {"id": {"$oid": "abcdef012345678901234567"}, "status": "received", "amount": `+amount+`}}`)
+			o := c.Purchase(context.Background(), "tok", goldenRequest(t))
+			if o.Kind != OutcomeUnknown || o.OrderID != "abcdef012345678901234567" {
+				t.Fatalf("outcome = %+v", o)
+			}
+		})
+	}
+}
