@@ -2471,6 +2471,11 @@ func TestUnclearWithOrderingOffNamesNoOrderingTool(t *testing.T) {
 			}
 		}
 	}
+	for _, s := range []string{"stays until ordering is turned on", "go by what they found"} {
+		if !strings.Contains(got["unclear"], s) {
+			t.Errorf("%q does not say %q", got["unclear"], s)
+		}
+	}
 	for _, id := range []string{"unclear", "left"} {
 		if !strings.Contains(got[id], "Wolt app") {
 			t.Errorf("%s: %q does not name the Wolt app", id, got[id])

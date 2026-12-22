@@ -191,7 +191,8 @@ const (
 	// findOut is what to do about an order whose outcome is not known.
 	findOut = howToFindOut + "Tell the person what you found, then call resolve_order with it. " + unsettled
 	// findOutOff is the same on a server without the ordering tools.
-	findOutOff = howToFindOut + "Tell the person what you found. " + unsettled
+	findOutOff = "This warning stays until ordering is turned on for this server and the outcome is recorded; once the person has looked " +
+		"in the Wolt app, go by what they found there. " + howToFindOut + "Tell the person what you found. " + unsettled
 
 	howToFindOut = "Find out whether it went through before ordering here again: check order_history first, and any other tools " +
 		"you have, such as an order confirmation or receipt email from Wolt, or a card transaction for about that total around " +
