@@ -11,7 +11,8 @@ make check
 
 printf "%s\n" "$refs" | while read -r _ local_sha _ remote_sha; do
 	[ "$local_sha" = "$zero" ] && continue
-	if [ "$remote_sha" = "$zero" ]; then
+	# The remote's commit may be missing here, as when forcing over a branch never fetched.
+	if [ "$remote_sha" = "$zero" ] || ! git cat-file -e "$remote_sha^{commit}" 2>/dev/null; then
 		range="$local_sha --not --remotes=$remote"
 	else
 		range="$remote_sha..$local_sha"
