@@ -292,7 +292,13 @@ func link(ctx context.Context, in io.Reader, out io.Writer, log *slog.Logger) er
 	if _, err := fmt.Fprintln(out, "Paste the sign-in link, or the value of the __wrtoken cookie, then press Enter and Ctrl-D."); err != nil {
 		return err
 	}
+	// Said only while nothing has been sent: after that, a stop cannot tell whether the account was linked.
+	unlinked := func() { _, _ = fmt.Fprintln(out, "Stopped. No account was linked.") }
 	text, err := readInput(ctx, in)
+	if ctx.Err() != nil {
+		unlinked()
+		return ctx.Err()
+	}
 	if err != nil {
 		return err
 	}
@@ -301,6 +307,10 @@ func link(ctx context.Context, in io.Reader, out io.Writer, log *slog.Logger) er
 		return errors.New("paste the sign-in link, or the value of the __wrtoken cookie, on standard input")
 	}
 	return local(ctx, log, func(app *wire.App) error {
+		if err := ctx.Err(); err != nil {
+			unlinked()
+			return err
+		}
 		do := app.Sessions.LinkWithCookie
 		if strings.HasPrefix(pasted, "https://") {
 			do = app.Sessions.LinkWithSignInLink

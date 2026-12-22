@@ -483,6 +483,25 @@ func TestAStopEndsLinkCleanlyWhileItWaitsForInput(t *testing.T) {
 	if !strings.Contains(prompt.String(), "__wrtoken") {
 		t.Errorf("prompt %q does not say what to paste", prompt.String())
 	}
+	if !strings.Contains(prompt.String(), "No account was linked") {
+		t.Errorf("%q does not say that nothing was linked", prompt.String())
+	}
+}
+
+func TestAStopAfterThePasteAndBeforeWoltSaysNothingWasLinked(t *testing.T) {
+	_, pretend := localWolt(t)
+	ctx, stop := context.WithCancel(t.Context())
+	defer stop()
+	// The options are applied once the paste has been read and before anything is sent.
+	woltOptions = append(woltOptions, func(*wolt.Client) { stop() })
+	in := strings.NewReader("https://wolt.com/en/me/magic_login?token=" + devwolt.DevSignInToken + "\n")
+	var out bytes.Buffer
+	if err := run(ctx, []string{"link"}, in, &out, quiet); err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(out.String(), "No account was linked") || len(pretend.Calls()) != 0 {
+		t.Fatalf("said %q after %d calls", out.String(), len(pretend.Calls()))
+	}
 }
 
 func TestAStopOfStdioIsNotAnError(t *testing.T) {
@@ -504,6 +523,9 @@ func TestAStopOfStdioIsNotAnError(t *testing.T) {
 
 func TestOnlyAMissingKeyFileSendsAPersonToLink(t *testing.T) {
 	localEnv(t)
+	if err := run(t.Context(), []string{"stdio"}, nil, io.Discard, quiet); err == nil || !strings.Contains(err.Error(), "link first") {
+		t.Fatalf("no key file: got %v", err)
+	}
 	if err := os.WriteFile(os.Getenv("WOLT_MCP_KEY_FILE"), []byte("not a key"), 0o600); err != nil {
 		t.Fatal(err)
 	}
