@@ -97,7 +97,7 @@ func unaccepted(r rune) bool {
 	return r == utf8.RuneError || r != ' ' && unicode.IsSpace(r) || l != r && unicode.ToUpper(l) != r
 }
 
-// refusal keeps the library's error for errors.Is, but not its text, which quotes the unverified proof.
+// refusal keeps the library's error for errors.Is, while its own text is fixed words.
 type refusal struct {
 	reason string
 	cause  error
