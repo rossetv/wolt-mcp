@@ -63,6 +63,19 @@ func (f *fake) Quote(_ context.Context, _ string, b wolt.Basket, _ wolt.Address)
 	return f.bill, nil
 }
 
+// byWeight makes an item one that the store sells by weight, chosen as input says.
+func byWeight(input string) func(*wolt.Item) {
+	return func(it *wolt.Item) {
+		perKg := eur(1800)
+		it.ByWeight, it.WeightInput, it.GramsPerStep, it.PricePerKg = true, input, 100, &perKg
+	}
+}
+
+// weigh makes the basket's line one of an item sold by weight.
+func (f *fake) weigh(input string, w wolt.WeightedInfo) {
+	f.item, f.baskets[0].Items[0].Weighted = byWeight(input), &w
+}
+
 var venue = shop.Venue{ID: "v1", Slug: "shop", Currency: "EUR"}
 
 // happy is a world where an order can be prepared, with a 10.00 total and a 10.00 limit.
@@ -126,10 +139,14 @@ func TestPrepareRefuses(t *testing.T) {
 			f.set.AddressID = ""
 			f.addrs = append(f.addrs, wolt.Address{ID: "a2", Name: "Work"})
 		},
-		"chosen address gone":     func(f *fake) { f.set.AddressID = "a9" },
-		"item sold by weight":     func(f *fake) { f.baskets[0].Items[0].Weighted = &wolt.WeightedInfo{Count: 1, PurchasedGrams: 500} },
-		"item now sold by weight": func(f *fake) { f.item = func(it *wolt.Item) { it.ByWeight = true } },
-		"no card":                 func(f *fake) { f.cards[0].Enabled = false },
+		"chosen address gone":       func(f *fake) { f.set.AddressID = "a9" },
+		"no longer sold by weight":  func(f *fake) { f.baskets[0].Items[0].Weighted = &wolt.WeightedInfo{Count: 1, PurchasedGrams: 500} },
+		"now sold by weight":        func(f *fake) { f.item = byWeight(wolt.ByGrams) },
+		"weighed by the piece":      func(f *fake) { f.weigh("number_of_items", wolt.WeightedInfo{Count: 1, PurchasedGrams: 500}) },
+		"weighed in an unknown way": func(f *fake) { f.weigh("", wolt.WeightedInfo{Count: 1, PurchasedGrams: 500}) },
+		"no weight given":           func(f *fake) { f.weigh(wolt.ByGrams, wolt.WeightedInfo{Count: 1}) },
+		"weighed more than once":    func(f *fake) { f.weigh(wolt.ByGrams, wolt.WeightedInfo{Count: 2, PurchasedGrams: 500}) },
+		"no card":                   func(f *fake) { f.cards[0].Enabled = false },
 	}
 	for name, mutate := range cases {
 		t.Run(name, func(t *testing.T) {
@@ -140,7 +157,7 @@ func TestPrepareRefuses(t *testing.T) {
 			r, ok := IsRefusal(err)
 			next := "Wolt app"
 			switch name {
-			case "no basket", "empty basket", "below minimum", "line gone", "no longer sold":
+			case "no basket", "empty basket", "below minimum", "line gone", "no longer sold", "no longer sold by weight", "now sold by weight":
 				next = "update_basket"
 			case "no limit":
 				next = "set_order_limit"
@@ -184,15 +201,15 @@ func TestTheOnlySavedAddressIsUsedWhenNoneIsChosen(t *testing.T) {
 	}
 }
 
-func TestAWeightedBasketIsRefusedNamingTheLineByItsCheckedID(t *testing.T) {
+func TestAWeightThatCannotBeOrderedIsRefusedNamingTheLineByItsCheckedID(t *testing.T) {
 	f := happy()
 	f.baskets[0].Items[0].ID = "8d3adf81d8bd50a1bfaf646f"
 	f.baskets[0].Items[0].Name = "Bananas"
-	f.baskets[0].Items[0].Weighted = &wolt.WeightedInfo{Count: 1, PurchasedGrams: 500}
+	f.weigh("number_of_items", wolt.WeightedInfo{Count: 3, PurchasedGrams: 500})
 	p, _ := prep(f)
 	_, err := p.Prepare(context.Background(), "acc", venue)
 	r, ok := IsRefusal(err)
-	if !ok || !strings.Contains(r.Error(), "sold by weight") || strings.Contains(r.Error(), "Bananas") || !strings.Contains(r.Error(), "8d3adf81d8bd50a1bfaf646f") || !strings.Contains(r.Error(), "Wolt app") {
+	if !ok || !strings.Contains(r.Error(), "priced by weight") || strings.Contains(r.Error(), "Bananas") || !strings.Contains(r.Error(), "8d3adf81d8bd50a1bfaf646f") || !strings.Contains(r.Error(), "Wolt app") {
 		t.Fatalf("err = %v", err)
 	}
 }

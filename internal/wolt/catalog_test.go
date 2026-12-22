@@ -105,7 +105,7 @@ func TestSearchItemsParsesItems(t *testing.T) {
 	}
 	a := got[0]
 	if a.ID != "975728d07beab410c9a8a69b" || a.Price.Amount != 329 || a.OriginalPrice == nil || a.OriginalPrice.Amount != 369 ||
-		!a.ByWeight || a.GramsPerStep != 100 || a.PricePerKg == nil || a.PricePerKg.Amount != 329 ||
+		!a.ByWeight || a.WeightInput != ByGrams || a.GramsPerStep != 100 || a.PricePerKg == nil || a.PricePerKg.Amount != 329 ||
 		a.UnitPrice != "3.29 EUR per kilogram" || a.Price.Currency != "EUR" ||
 		a.OriginalPrice.Currency != "EUR" || a.PricePerKg.Currency != "EUR" || !a.InStock || a.NeedsOptions || a.Restricted || a.ImageURL == "" ||
 		len(a.CategoryIDs) != 1 || a.CategoryIDs[0] != "c8e0a7e12618797ede44eb40" {

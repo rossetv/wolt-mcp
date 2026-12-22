@@ -115,6 +115,11 @@ func (s *Server) confirm(w http.ResponseWriter, body []byte) {
 	for _, it := range in.Items {
 		for _, si := range st.items {
 			if si.id == it.ID {
+				var sent weight
+				if si.perKg > 0 && (it.Count != 1 || json.Unmarshal(it.Weighted, &sent) != nil || !sent.of(&si)) {
+					fail(w, http.StatusBadRequest, "bad_weight")
+					return
+				}
 				amount := it.Amount
 				lines = append(lines, line{ID: it.ID, Name: si.name, Count: it.Count, Price: &amount, Weighted: it.Weighted})
 			}

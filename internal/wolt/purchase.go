@@ -40,6 +40,7 @@ type PurchaseItem struct {
 	Options                 []json.RawMessage `json:"options"`
 	Checksum                string            `json:"checksum"`
 	OriginalPrice           int64             `json:"original_price,omitempty"`
+	Weighted                *WeighedLine      `json:"weighted_item_info,omitempty"`
 
 	// Only the consent check sends these two.
 	Category             string `json:"-"`

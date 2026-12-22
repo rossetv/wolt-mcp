@@ -169,6 +169,34 @@ func TestQuoteGivesWoltsRowsAndTheGapToTheMinimumOrder(t *testing.T) {
 	}
 }
 
+func TestQuoteOfAWeighedLineHasWhatWoltHoldsForIt(t *testing.T) {
+	e := newEnv(t)
+	ctx := context.Background()
+	if _, _, err := Update(ctx, e.c, e.tok, "a", venue, []Line{{ItemID: appleID, Grams: 700}}); err != nil {
+		t.Fatal(err)
+	}
+	bill, err := Quote(ctx, e.c, e.tok, e.basket(t), home)
+	if err != nil || !bill.Priced {
+		t.Fatalf("%v %+v", err, bill)
+	}
+	for _, r := range bill.Checkout.Rows {
+		if r.Label == "Reserved for weight-based items" && r.Amount.Amount == 46 {
+			return
+		}
+	}
+	t.Fatalf("no hold in %+v", bill.Checkout.Rows)
+}
+
+func TestABillIsAskedWithThePriceAndWeightPerPieceOfAnItemPricedByWeight(t *testing.T) {
+	it := wolt.Item{ID: appleID, Price: wolt.Money{Amount: 60}, ByWeight: true, WeightInput: "number_of_items", GramsPerStep: 180,
+		PricePerKg: &wolt.Money{Amount: 329}}
+	got := checkoutItem(wolt.BasketItem{ID: appleID, Count: 1, Price: 178, Weighted: &wolt.WeightedInfo{Count: 3, PurchasedGrams: 540}}, it)
+	want := wolt.WeighedLine{Count: 3, PurchasedGrams: 540, InputType: "number_of_items", PricePerKg: 329, GramsPerStep: 180}
+	if got.Weighted == nil || *got.Weighted != want || got.BasePrice != 329 || got.Count != 1 || got.EndAmount != 178 {
+		t.Fatalf("%+v, weight %+v", got, got.Weighted)
+	}
+}
+
 func TestQuoteMetMinimumHasNoGap(t *testing.T) {
 	e := newEnv(t)
 	ctx := context.Background()

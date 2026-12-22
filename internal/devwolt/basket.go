@@ -128,16 +128,51 @@ func (s *Server) deleteBaskets(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, 200, map[string]any{})
 }
 
+// weight is what a bill request and an order say of a line sold by weight.
+type weight struct {
+	Count     int    `json:"count"`
+	Grams     int    `json:"purchased_weight_in_grams"`
+	InputType string `json:"weighted_item_input_type"`
+	PerKg     int64  `json:"price_per_kg"`
+	GramsStep int    `json:"grams_per_step"`
+}
+
+// of reports whether w is a whole weight of the item.
+func (w weight) of(it *item) bool {
+	return it != nil && it.perKg > 0 && w.Grams > 0 &&
+		w == weight{Count: 1, Grams: w.Grams, InputType: "grams", PerKg: it.perKg, GramsStep: it.gramsStep}
+}
+
+// hold is what Wolt reserves on the card, on top of the price, in case more is delivered: a fifth of it.
+func (w weight) hold() int64 { return (w.PerKg*int64(w.Grams) + 2500) / 5000 }
+
 func (s *Server) checkout(w http.ResponseWriter, r *http.Request) {
 	var in struct {
 		Plan struct {
 			Venue struct {
 				ID string `json:"id"`
 			} `json:"venue"`
+			Items []struct {
+				ID       string  `json:"id"`
+				Weighted *weight `json:"weighted"`
+			} `json:"menu_items"`
 		} `json:"purchase_plan"`
 	}
 	if !readBody(w, r, &in) {
 		return
+	}
+	var hold int64
+	if st := storeByID(in.Plan.Venue.ID); st != nil {
+		for _, l := range in.Plan.Items {
+			if l.Weighted == nil {
+				continue
+			}
+			if !l.Weighted.of(st.item(l.ID)) {
+				fail(w, http.StatusBadRequest, "bad_weight")
+				return
+			}
+			hold += l.Weighted.hold()
+		}
 	}
 	s.mu.Lock()
 	b := s.baskets[in.Plan.Venue.ID]
@@ -156,11 +191,15 @@ func (s *Server) checkout(w http.ResponseWriter, r *http.Request) {
 		small = smallFee
 		toasts = append(toasts, map[string]any{"text": "Orders below " + euro(orderMinimum) + " include a small order fee", "type": "SMALL_ORDER_FEE"})
 	}
-	total := sub + bagFee + small + serviceFee + deliveryFee
+	total := sub + hold + bagFee + small + serviceFee + deliveryFee
 	row := func(label string, cents int64, style string) map[string]any {
 		return map[string]any{"template": "amount_row", "label": label, "amount": amount(cents), "style": style, "display_as_free": false}
 	}
-	rows := []any{row("Item subtotal", sub, "default"), row("Bag", bagFee, "default")}
+	rows := []any{row("Item subtotal", sub, "default")}
+	if hold > 0 {
+		rows = append(rows, row("Reserved for weight-based items", hold, "default"))
+	}
+	rows = append(rows, row("Bag", bagFee, "default"))
 	if small > 0 {
 		rows = append(rows, row("Small order fee", small, "default"))
 	}

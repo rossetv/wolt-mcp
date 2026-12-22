@@ -220,9 +220,6 @@ func (p *Preparer) build(ctx context.Context, tok, account string, v shop.Venue,
 		if !l.Available {
 			return Quote{}, &Refusal{Reason: named("item", l.ID) + " is not available", Advice: changeBasket}
 		}
-		if l.Weighted != nil {
-			return Quote{}, byWeight(l.ID)
-		}
 	}
 
 	addrs, err := p.Wolt.DeliveryInfo(ctx, tok)
@@ -344,8 +341,8 @@ func purchaseItems(b wolt.Basket, items []wolt.Item, lang string) ([]wolt.Purcha
 		if !ok {
 			return nil, &Refusal{Reason: "Wolt no longer lists " + named("item", l.ID), Advice: changeBasket}
 		}
-		if it.ByWeight {
-			return nil, byWeight(l.ID)
+		if err := weighable(l, it); err != nil {
+			return nil, err
 		}
 		pi := wolt.PurchaseItem{
 			ID: l.ID, Count: l.Count, Name: []wolt.LocalName{{Value: l.Name, Lang: lang}},
@@ -357,6 +354,9 @@ func purchaseItems(b wolt.Basket, items []wolt.Item, lang string) ([]wolt.Purcha
 		}
 		if it.OriginalPrice != nil {
 			pi.OriginalPrice = it.OriginalPrice.Amount
+		}
+		if w := it.Weigh(l.Weighted); w != nil {
+			pi.Weighted, pi.BasePrice = w, w.PricePerKg
 		}
 		if len(it.Restrictions) > 0 {
 			if err := json.Unmarshal(it.Restrictions, &pi.Restrictions); err != nil {
@@ -385,9 +385,20 @@ func deliveryPrice(co wolt.Checkout, fallback int64) int64 {
 	return fallback
 }
 
-// byWeight refuses a basket with a line sold by weight: how such a line is ordered has not been seen.
-func byWeight(id string) error {
-	return &Refusal{Reason: "this basket has items sold by weight (" + named("item", id) + ", see view_baskets)"}
+// weighable refuses a line whose weight cannot be ordered as it stands in the basket.
+func weighable(l wolt.BasketItem, it wolt.Item) error {
+	switch {
+	case it.ByWeight != (l.Weighted != nil):
+		return &Refusal{Reason: "the store changed whether " + named("item", l.ID) + " is sold by weight", Advice: changeBasket}
+	case l.Weighted == nil:
+		return nil
+	// update_basket sets grams, which is not how Wolt counts these.
+	case it.WeightInput != wolt.ByGrams:
+		return refuse("%s is priced by weight but not bought in grams, which cannot be ordered here", named("item", l.ID))
+	case it.PricePerKg == nil, l.Count != 1, l.Weighted.Count != 1, l.Weighted.PurchasedGrams <= 0:
+		return refuse("the weight of %s could not be read", named("item", l.ID))
+	}
+	return nil
 }
 
 // preEstimate is the bare range of a delivery estimate label, such as "30-40" from "30-40 min", as

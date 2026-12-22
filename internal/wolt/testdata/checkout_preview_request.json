@@ -58,9 +58,12 @@
         "alcohol_permille": 0,
         "restrictions": [],
         "original_price": 369,
-        "weighted_item_info": {
+        "weighted": {
           "count": 1,
-          "purchased_weight_in_grams": 700
+          "purchased_weight_in_grams": 700,
+          "weighted_item_input_type": "grams",
+          "price_per_kg": 329,
+          "grams_per_step": 100
         }
       }
     ],

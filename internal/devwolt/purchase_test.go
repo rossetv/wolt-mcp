@@ -83,7 +83,41 @@ func TestOrdersAndPurchasesKeepOnlyTheNewest(t *testing.T) {
 	}
 }
 
-const apples = "975728d07beab410c9a8a69b"
+const (
+	apples    = "975728d07beab410c9a8a69b"
+	halfAKilo = `{"count":1,"purchased_weight_in_grams":500,"weighted_item_input_type":"grams","price_per_kg":329,"grams_per_step":100}`
+)
+
+func TestCheckoutHoldsAFifthMoreForAWeighedLineOnlyUnderItsOwnName(t *testing.T) {
+	e := newEnv(t)
+	e.authed("POST", "/order-xp/v1/baskets", basketBody(`{"id":"`+apples+`","name":"x","count":1,"options":[],"price":165,"weighted_item_info":{"count":1,"purchased_weight_in_grams":500}}`))
+	payable := func(weight string) (int, float64) {
+		code, out := e.authed("POST", "/order-xp/web/v2/pages/checkout",
+			`{"purchase_plan":{"venue":{"id":"`+northside+`"},"menu_items":[{"id":"`+apples+`",`+weight+`}]}}`)
+		amount, _ := out["payable_amount"].(float64)
+		return code, amount
+	}
+	_, without := payable(`"weighted_item_info":` + halfAKilo)
+	if _, with := payable(`"weighted":` + halfAKilo); with != without+33 {
+		t.Errorf("payable %v with the weight, %v without", with, without)
+	}
+	if code, _ := payable(`"weighted":{"count":1,"purchased_weight_in_grams":500}`); code != 400 {
+		t.Errorf("part of a weight: status %d", code)
+	}
+}
+
+func TestAPurchaseOfAWeighedItemNeedsItsWholeWeight(t *testing.T) {
+	e := newEnv(t)
+	for weight, want := range map[string]int{
+		halfAKilo: 200, `null`: 400, `{"count":1,"purchased_weight_in_grams":500}`: 400,
+		strings.Replace(halfAKilo, `"grams"`, `"number_of_items"`, 1): 400,
+	} {
+		code, _ := e.authed("POST", "/v2/purchases", `{"venue_id":"`+northside+`","currency":"EUR","items":[{"id":"`+apples+`","count":1,"end_amount":165,"weighted_item_info":`+weight+`}]}`)
+		if code != want {
+			t.Errorf("%s: status %d, want %d", weight, code, want)
+		}
+	}
+}
 
 func TestHistoryTotalIsWhatCheckoutChargedForAWeighedAndASmallOrder(t *testing.T) {
 	e := newEnv(t)
@@ -94,7 +128,7 @@ func TestHistoryTotalIsWhatCheckoutChargedForAWeighedAndASmallOrder(t *testing.T
 	_, out := e.authed("POST", "/order-xp/web/v2/pages/checkout", `{"purchase_plan":{"venue":{"id":"`+northside+`"}}}`)
 	payable := out["payable_amount"]
 	body := `{"venue_id":"` + northside + `","currency":"EUR","items":[{"id":"` + milk + `","count":1,"end_amount":149},` +
-		`{"id":"` + apples + `","count":1,"end_amount":165,"weighted_item_info":{"count":1,"purchased_weight_in_grams":500}}]}`
+		`{"id":"` + apples + `","count":1,"end_amount":165,"weighted_item_info":` + halfAKilo + `}]}`
 	if code, _ := e.authed("POST", "/v2/purchases", body); code != 200 {
 		t.Fatalf("purchase = %d", code)
 	}

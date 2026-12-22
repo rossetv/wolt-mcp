@@ -31,6 +31,7 @@ const (
 	rye       = "5e7d0e5b5d71701d3c17a4ee"
 	cornerID  = "415423f56be2c870389b5259"
 	beer      = "3067f7b51f1016be633e471e"
+	apples    = "975728d07beab410c9a8a69b"
 )
 
 // memAccounts is the account store and the session, in memory.
@@ -424,6 +425,74 @@ func TestRestrictedItemsAreListedAndTravelWithTheOrder(t *testing.T) {
 	}
 	if got := w.fake.Purchases(); len(got) != 1 || !bytes.Contains(got[0], []byte(`"type":"alcohol"`)) {
 		t.Fatalf("purchase body lacks the restriction: %q", got)
+	}
+}
+
+func TestAWeighedItemIsOrderedByItsWeightForTheTotalWithTheHold(t *testing.T) {
+	w := newWorld(t)
+	w.fill(t, northside, shop.Line{ItemID: milk, Quantity: 8}, shop.Line{ItemID: apples, Grams: 700})
+	q := w.prepare(t, northside)
+	var sum, held int64
+	for _, r := range q.Bill.Checkout.Rows {
+		switch r.Label {
+		case "Total":
+		case "Reserved for weight-based items":
+			held = r.Amount.Amount
+			fallthrough
+		default:
+			sum += r.Amount.Amount
+		}
+	}
+	if held != 46 || q.Total.Amount != sum {
+		t.Fatalf("held %d, total %d of rows adding up to %d", held, q.Total.Amount, sum)
+	}
+	res, err := w.place(q)
+	if err != nil || res.Status != StatusPlaced {
+		t.Fatalf("%+v, %v", res, err)
+	}
+	if w.basketLeft(t, northside) {
+		t.Error("the basket is still there after the order")
+	}
+	var body struct {
+		EndAmount int64 `json:"end_amount"`
+		Items     []struct {
+			ID        string          `json:"id"`
+			Count     int             `json:"count"`
+			BasePrice int64           `json:"baseprice"`
+			EndAmount int64           `json:"end_amount"`
+			Weight    json.RawMessage `json:"weighted_item_info"`
+		} `json:"items"`
+	}
+	if err := json.Unmarshal(w.fake.Purchases()[0], &body); err != nil {
+		t.Fatal(err)
+	}
+	if body.EndAmount != q.Total.Amount || len(body.Items) != 2 {
+		t.Fatalf("body = %+v", body)
+	}
+	for _, it := range body.Items {
+		if it.ID != apples {
+			if it.Weight != nil {
+				t.Errorf("an item sold by the piece carries a weight: %s", it.Weight)
+			}
+			continue
+		}
+		want := `{"count":1,"purchased_weight_in_grams":700,"weighted_item_input_type":"grams","price_per_kg":329,"grams_per_step":100}`
+		if it.Count != 1 || it.BasePrice != 329 || it.EndAmount != 230 || string(it.Weight) != want {
+			t.Errorf("apples = %+v, weight %s", it, it.Weight)
+		}
+	}
+}
+
+func TestAWeighedBasketWhoseWeightChangedIsNotOrdered(t *testing.T) {
+	w := newWorld(t)
+	w.fill(t, northside, shop.Line{ItemID: milk, Quantity: 8}, shop.Line{ItemID: apples, Grams: 700})
+	q := w.prepare(t, northside)
+	w.fill(t, northside, shop.Line{ItemID: apples, Grams: 800})
+	if _, err := w.place(q); !errors.Is(err, ErrChanged) {
+		t.Fatalf("another weight than was agreed to: %v", err)
+	}
+	if n := len(w.fake.Purchases()); n != 0 {
+		t.Fatalf("%d purchases", n)
 	}
 }
 

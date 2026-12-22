@@ -3,6 +3,7 @@ package mcp
 import (
 	"context"
 	"errors"
+	"slices"
 	"strings"
 	"time"
 
@@ -165,6 +166,9 @@ func prepareOrder(ctx context.Context, c *Call, in prepareIn) (_ any, _ string, 
 	return out, said, nil
 }
 
+const holdNote = "Some items are sold by weight. The total includes what Wolt holds on the card in case they weigh more, " +
+	"and Wolt charges only for the weight delivered, so the final charge can be lower: tell the person."
+
 // quoteAnswer builds the answer to prepare_order. Wolt's words go under the untrusted part and never into the
 // sentence, which holds only our wording, the total and the ids.
 func quoteAnswer(q order.Quote, bill basketView, total Money) (prepareOut, string) {
@@ -178,6 +182,10 @@ func quoteAnswer(q order.Quote, bill basketView, total Money) (prepareOut, strin
 		Next: "Show the person the store, the total and the acknowledgements, and place_order only if they agree to that store and total. " +
 			"Placing ticks the acknowledgements because they told you to order.",
 	}
+	weighed := slices.ContainsFunc(q.Items, func(it wolt.PurchaseItem) bool { return it.Weighted != nil })
+	if weighed {
+		out.Next += " " + holdNote
+	}
 	if e := shortened(q.Expected); e != "" {
 		out.Untrusted.Expected = &Untrusted{Text: e}
 	}
@@ -187,6 +195,9 @@ func quoteAnswer(q order.Quote, bill basketView, total Money) (prepareOut, strin
 	said := "Ready to order. Total " + total.String() + ". The store, card, delivery address, expected delivery and acknowledgements are in the untrusted part: show them to the person."
 	if len(out.Acknowledgments) > 0 {
 		said += " Wolt requires the acknowledgements, which placing the order gives because the person told you to order."
+	}
+	if weighed {
+		said += " " + holdNote
 	}
 	said += " Code " + q.Code + " (store_id " + q.StoreID + ") works once until " + out.Expires +
 		". Nothing is ordered yet: place_order creates a real order paid with real money, so get the person's agreement to this store and total first."

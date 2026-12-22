@@ -163,8 +163,8 @@ func checkoutItem(l wolt.BasketItem, it wolt.Item) wolt.CheckoutItem {
 			ci.Options = os
 		}
 	}
-	if l.Weighted != nil {
-		ci.WeightedItemInfo, _ = json.Marshal(l.Weighted)
+	if w := it.Weigh(l.Weighted); w != nil {
+		ci.Weighted, ci.BasePrice = w, w.PricePerKg
 	}
 	return ci
 }

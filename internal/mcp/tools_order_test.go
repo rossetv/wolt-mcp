@@ -215,6 +215,24 @@ func TestPrepareAnswerKeepsWoltTextOutOfWhatIsSaid(t *testing.T) {
 	}
 }
 
+func TestPrepareAnswerSaysThatTheTotalHoldsMoreForWeighedItemsOnly(t *testing.T) {
+	t.Parallel()
+	for name, tc := range map[string]struct {
+		item wolt.PurchaseItem
+		want bool
+	}{
+		"by the piece": {wolt.PurchaseItem{Count: 1}, false},
+		"by weight":    {wolt.PurchaseItem{Count: 1, Weighted: &wolt.WeighedLine{Count: 1, PurchasedGrams: 700}}, true},
+	} {
+		out, said := quoteAnswer(order.Quote{Items: []wolt.PurchaseItem{tc.item}}, basketView{}, Money{Amount: "12.50", Currency: "EUR"})
+		for _, s := range []string{out.Next, said} {
+			if strings.Contains(s, "holds on the card") != tc.want {
+				t.Errorf("%s: %q", name, s)
+			}
+		}
+	}
+}
+
 func TestPlaceOrderStillAnswersPlacedWhenTheChargeCannotBeShown(t *testing.T) {
 	t.Parallel()
 	d := newDeps(t, &accountsFake{})

@@ -81,8 +81,8 @@ func (o *order) itemsTotal() (sum int64) {
 	return sum
 }
 
-// total is what the checkout charges: the items, the bag, a small order fee below the minimum, and
-// the service and delivery fees.
+// total is what the checkout charges, without what it holds for items sold by weight: the items, the bag,
+// a small order fee below the minimum, and the service and delivery fees.
 func (o *order) total() int64 {
 	sum := o.itemsTotal()
 	t := sum + bagFee + serviceFee + deliveryFee
