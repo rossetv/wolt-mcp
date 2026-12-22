@@ -6,6 +6,7 @@ import (
 	"errors"
 	"io"
 	"net/http"
+	"os"
 	"sync"
 	"time"
 
@@ -116,11 +117,17 @@ func (l *Limit) Handler(part access.Part, next http.Handler) http.Handler {
 			return
 		}
 		id := l.d.IDs.AccountID(email)
-		busy := func() {
-			l.d.Log.Warn("request refused: too many at once", "account", accounts.ShortID(id))
+		// Every refusal is written, even to a client that seems gone: an empty answer would go out as a 200.
+		refuse := func(status int, said string) {
+			if r.Context().Err() == nil || status == http.StatusRequestTimeout {
+				l.d.Log.Warn("request refused before it started", "account", accounts.ShortID(id), "status", status)
+			}
 			w.Header().Set("Cache-Control", "no-store")
+			http.Error(w, said, status)
+		}
+		busy := func() {
 			w.Header().Set("Retry-After", "5")
-			http.Error(w, "Too many requests at once. Try again in a moment.", http.StatusServiceUnavailable)
+			refuse(http.StatusServiceUnavailable, "Too many requests at once. Try again in a moment.")
 		}
 		s, users, forget := l.persons.join(id)
 		defer forget()
@@ -129,28 +136,27 @@ func (l *Limit) Handler(part access.Part, next http.Handler) http.Handler {
 			return
 		}
 		r = r.WithContext(context.WithValue(r.Context(), seatedKey{}, true))
-		whole := readAhead(r)
+		if err := readAhead(r); err != nil {
+			status := http.StatusBadRequest
+			if errors.Is(err, os.ErrDeadlineExceeded) {
+				status = http.StatusRequestTimeout
+			}
+			refuse(status, "The request did not arrive whole. Try again.")
+			return
+		}
 
 		wait, cancel := context.WithDeadline(r.Context(), start.Add(seatWait))
 		defer cancel()
 		if !take(wait, s.taken) {
-			if r.Context().Err() == nil {
-				busy()
-			}
+			busy()
 			return
 		}
 		defer func() { <-s.taken }()
 		if !take(wait, l.all) {
-			if r.Context().Err() == nil {
-				busy()
-			}
+			busy()
 			return
 		}
 		defer func() { <-l.all }()
-		if whole {
-			// The server's limit for reading a request also ends its context, and the wait has used some of it.
-			_ = http.NewResponseController(w).SetReadDeadline(time.Time{})
-		}
 		next.ServeHTTP(w, r)
 	})
 }
@@ -169,9 +175,9 @@ func take(ctx context.Context, c chan struct{}) bool {
 	return false
 }
 
-// readAhead takes in the body, up to more than any handler accepts, and says whether that was all of it. The
+// readAhead takes in the body, up to more than any handler accepts, and fails when it does not arrive. The
 // server notices that a client has gone only once the body is read, and a slow body then holds no seat.
-func readAhead(r *http.Request) bool {
+func readAhead(r *http.Request) error {
 	n := r.ContentLength
 	if n < 0 || n > maxBody {
 		n = maxBody
@@ -182,5 +188,8 @@ func readAhead(r *http.Request) bool {
 		io.Reader
 		io.Closer
 	}{ahead, r.Body}
-	return errors.Is(err, io.EOF)
+	if errors.Is(err, io.EOF) {
+		return nil
+	}
+	return err
 }

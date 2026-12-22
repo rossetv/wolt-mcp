@@ -1,9 +1,12 @@
 package wire
 
 import (
+	"bufio"
 	"encoding/json"
+	"fmt"
 	"io"
 	"log/slog"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -276,5 +279,49 @@ func TestAPreparedOrderIsPlacedOnceEvenWhenAskedTwice(t *testing.T) {
 	}
 	if n := len(pretendWolt.Purchases()); n != 1 {
 		t.Fatalf("%d purchases were sent, want 1", n)
+	}
+}
+
+func TestABodyThatDoesNotArriveIsRefused(t *testing.T) {
+	app := newApp(t)
+	web, err := app.Web()
+	if err != nil {
+		t.Fatal(err)
+	}
+	srv := httptest.NewUnstartedServer(web)
+	srv.Config.ReadTimeout = 100 * time.Millisecond
+	srv.Start()
+	t.Cleanup(srv.Close)
+	for _, c := range []struct {
+		path    string
+		part    access.Part
+		hangsUp bool
+		want    int
+	}{
+		{"/mcp", access.MCP, false, http.StatusRequestTimeout},
+		{"/limit", access.Site, false, http.StatusRequestTimeout},
+		{"/mcp", access.MCP, true, http.StatusBadRequest},
+	} {
+		p, err := pretend.Proof("ann@example.test", c.part)
+		if err != nil {
+			t.Fatal(err)
+		}
+		conn, err := net.Dial("tcp", srv.Listener.Addr().String())
+		if err != nil {
+			t.Fatal(err)
+		}
+		_, _ = fmt.Fprintf(conn, "POST %s HTTP/1.1\r\nHost: 127.0.0.1\r\n%s: %s\r\nContent-Length: 50\r\n\r\nlimit=", c.path, access.Header, p)
+		if c.hangsUp {
+			_ = conn.(*net.TCPConn).CloseWrite()
+		}
+		resp, err := http.ReadResponse(bufio.NewReader(conn), nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if resp.StatusCode != c.want {
+			t.Errorf("%s, client hangs up %v: got %d, want %d", c.path, c.hangsUp, resp.StatusCode, c.want)
+		}
+		_ = resp.Body.Close()
+		_ = conn.Close()
 	}
 }
