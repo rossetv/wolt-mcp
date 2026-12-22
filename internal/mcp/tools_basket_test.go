@@ -7,6 +7,7 @@ import (
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
+	"slices"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -663,5 +664,53 @@ func TestViewBasketsStopsPricingBeforeTheCallsTimeRunsOut(t *testing.T) {
 	bs := out.(viewOut).Baskets
 	if len(bs) != 2 || !strings.Contains(bs[1].Message, "running out of time") || !strings.Contains(said, "running out of time") {
 		t.Errorf("baskets = %+v, said %q", bs, said)
+	}
+}
+
+// orderedFrom has a basket an order was already placed from, and answers only for the ids asked.
+type orderedFrom struct {
+	ordersFake
+	basketID, warning string
+}
+
+func (o *orderedFrom) Unclear(_ context.Context, _ string, ids ...string) (map[string]string, error) {
+	if !slices.Contains(ids, o.basketID) {
+		return nil, nil
+	}
+	return map[string]string{o.basketID: o.warning}, nil
+}
+
+func TestABasketAlreadyOrderedCarriesItsOwnWarning(t *testing.T) {
+	t.Parallel()
+	const warning = "This basket was already ordered: do not pay for it again."
+	e := newBasketEnv(t, false)
+	e.c.d.Shop = realShop{e.w}
+	e.put(t, northsideID, milkID, "Whole milk 1 l", 1, 149)
+	e.put(t, cornerID, beerID, "Lager", 1, 189)
+	o := &orderedFrom{warning: warning}
+	for _, b := range e.open(t) {
+		if b.VenueID == northsideID {
+			o.basketID = b.ID
+		}
+	}
+	e.c.d.Ordering, e.c.d.Orders = true, o
+	out, said, err := viewBaskets(t.Context(), e.c, viewIn{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, b := range out.(viewOut).Baskets {
+		if want := map[bool]string{true: warning}[b.StoreID == northsideID]; b.Warning != want {
+			t.Errorf("%s: warning %q", b.Slug, b.Warning)
+		}
+	}
+	if !strings.Contains(said, warning) {
+		t.Errorf("view said %q", said)
+	}
+	out, said, err = updateBasket(t.Context(), e.c, UpdateIn{Store: "northside-market", Lines: []UpdateLine{{ItemID: milkID, Quantity: qty(2)}}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := out.(updateOut).Basket.Warning; got != warning || !strings.Contains(said, warning) {
+		t.Errorf("update: warning %q, said %q", got, said)
 	}
 }

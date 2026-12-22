@@ -65,13 +65,14 @@ type basketView struct {
 	Short     *Money      `json:"short_of_minimum,omitempty"` // zero when the minimum is met
 	Message   string      `json:"message,omitempty"`
 	Untrusted Untrusted   `json:"untrusted"`         // the store's name
-	Warning   string      `json:"warning,omitempty"` // an earlier order at the store is not settled
+	Warning   string      `json:"warning,omitempty"` // an earlier order stands in the way of paying
+	basketID  string      // Wolt's id of the basket
 }
 
 // renderBill shows a priced basket the way view_baskets does; lang is Wolt's language for the link.
 func renderBill(lang string, b shop.Bill) (basketView, error) {
 	bk := b.Basket
-	v := basketView{StoreID: bk.VenueID, Slug: bk.Slug, Priced: b.Priced, Lines: []lineView{},
+	v := basketView{basketID: bk.ID, StoreID: bk.VenueID, Slug: bk.Slug, Priced: b.Priced, Lines: []lineView{},
 		Link:      storeLink(lang, wolt.Store{Country: bk.Country, City: bk.CitySlug, Slug: bk.Slug}),
 		Untrusted: Untrusted{Name: shortened(bk.Name)}}
 	var err error
@@ -327,21 +328,21 @@ func viewBaskets(ctx context.Context, c *Call, in viewIn) (any, string, error) {
 	}
 }
 
-// markUnclear warns on each basket at a store where an order may have gone through, so it is not paid
-// for twice, and gives the same words for the answer's text.
+// markUnclear warns on each basket already ordered, or at a store where an order may have gone through,
+// so it is not paid for twice, and gives the same words for the answer's text.
 func markUnclear(ctx context.Context, c *Call, baskets []basketView) string {
 	d := c.Deps()
 	if !d.Ordering || len(baskets) == 0 {
 		return ""
 	}
-	ids := make([]string, len(baskets))
-	for i, b := range baskets {
-		ids[i] = b.StoreID
+	ids := make([]string, 0, 2*len(baskets))
+	for _, b := range baskets {
+		ids = append(ids, b.StoreID, b.basketID)
 	}
 	warnings, err := d.Orders.Unclear(ctx, c.ID, ids...)
 	if err != nil {
 		d.Log.Warn("mcp earlier orders unread", "cause", causeClass(err))
-		const unchecked = "Whether an earlier order at this store is unclear could not be checked: look in the Wolt order history before " +
+		const unchecked = "Whether this basket was already ordered, or an earlier order at this store is unclear, could not be checked: look in the Wolt order history before " +
 			"paying for this basket in the Wolt app or ordering it again."
 		for i := range baskets {
 			baskets[i].Warning = unchecked
@@ -350,8 +351,16 @@ func markUnclear(ctx context.Context, c *Call, baskets []basketView) string {
 	}
 	said := ""
 	for i, b := range baskets {
+		var warns []string
+		// The basket's own warning is whole as it is.
+		if w := warnings[b.basketID]; w != "" {
+			warns = append(warns, w)
+		}
 		if w := warnings[b.StoreID]; w != "" {
-			baskets[i].Warning = w + " Do this before paying for this basket in the Wolt app or ordering it again."
+			warns = append(warns, w+" Do this before paying for this basket in the Wolt app or ordering it again.")
+		}
+		if len(warns) > 0 {
+			baskets[i].Warning = strings.Join(warns, " ")
 			said += " WARNING for the basket at " + shortened(b.Slug) + ": " + baskets[i].Warning
 		}
 	}
