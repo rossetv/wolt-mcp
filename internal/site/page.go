@@ -57,6 +57,10 @@ func (s *Site) noticeFor(code string, rec accounts.Record) string {
 	case "wolt_failed", "wolt_refused", "wolt_busy", "not_saved":
 		fits = true
 	}
+	// Saved as linked but with nothing to sign in with: every call to Wolt fails, and only linking again mends it.
+	if code == "not_linked" && linked && (rec.Session == nil || rec.Session.Refresh == "") {
+		return "Your Wolt sign-in can no longer be used. Unlink your account below, then link it again."
+	}
 	if !fits {
 		return ""
 	}

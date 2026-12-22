@@ -240,3 +240,13 @@ func TestARefusedTwoDecimalLimitAsksForNoThousandsSeparators(t *testing.T) {
 		has(t, g.after(t, "/limit", url.Values{"limit": {"1,000.00"}, "currency": {currency}}), true, "thousands separators")
 	}
 }
+
+func TestAnAccountSavedAsLinkedWithoutASessionIsToldToLinkAgain(t *testing.T) {
+	t.Parallel()
+	for _, session := range []*accounts.Session{nil, {Access: "made-up"}} {
+		g := newRig(t, false, fakeChoices{}, 5)
+		g.accs.recs[alex] = accounts.Record{State: accounts.Linked, Session: session, LastUsed: noon}
+		g.lk.err = accounts.ErrNotLinked
+		has(t, g.after(t, "/address", url.Values{"address_id": {"a1"}}), true, `class="notice"`, "link it again", "Unlink Wolt account")
+	}
+}

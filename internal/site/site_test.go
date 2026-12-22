@@ -275,7 +275,7 @@ func TestAStoreBlockedByAnUnclearOrderIsShownWithHowToSettleIt(t *testing.T) {
 
 func linkedRig(t *testing.T, ordering bool, ch fakeChoices, set accounts.Settings) rig {
 	g := newRig(t, ordering, ch, 5)
-	g.accs.recs["idalexexample.com"] = accounts.Record{State: accounts.Linked, LastUsed: noon.Add(-2 * time.Hour), Settings: set}
+	g.accs.recs["idalexexample.com"] = accounts.Record{State: accounts.Linked, Session: &accounts.Session{Refresh: "made-up"}, LastUsed: noon.Add(-2 * time.Hour), Settings: set}
 	return g
 }
 
