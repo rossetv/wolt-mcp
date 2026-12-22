@@ -1,13 +1,17 @@
 package mcp
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
+	"log/slog"
+	"net/http"
 	"strings"
 	"testing"
 
 	sdk "github.com/modelcontextprotocol/go-sdk/mcp"
 
+	"github.com/rossetv/wolt-mcp/internal/access"
 	"github.com/rossetv/wolt-mcp/internal/accounts"
 	"github.com/rossetv/wolt-mcp/internal/order"
 	"github.com/rossetv/wolt-mcp/internal/shop"
@@ -346,5 +350,64 @@ func TestPrepareOrderNamesTheWayToAFoundStoreForOneThatDoesNotExist(t *testing.T
 		if err == nil || !strings.Contains(problemText(err, site), "find_stores") {
 			t.Errorf("%s: %v", store, err)
 		}
+	}
+}
+
+func TestAnOrderStoppedByWoltSaysTheStepAndKeepsWoltsWordsApart(t *testing.T) {
+	t.Parallel()
+	const words = "Unknown platform"
+	d := newDeps(t, &accountsFake{})
+	d.Ordering = true
+	d.Orders = &ordersFake{err: &order.StepError{Step: "the saved cards", Err: refusedByWolt(t, 422, words)}}
+	var logged bytes.Buffer
+	d.Log = slog.New(slog.NewTextHandler(&logged, nil))
+	_, body := call(t, Handler(d), proof(t, "ann@example.test", access.MCP),
+		`{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"place_order","arguments":`+
+			`{"code":"c","store_id":"s","total":{"amount":"10.00","currency":"EUR"}}}}`)
+	var got struct {
+		Result struct {
+			StructuredContent struct {
+				Error     string    `json:"error"`
+				Untrusted Untrusted `json:"untrusted"`
+			} `json:"structuredContent"`
+		} `json:"result"`
+	}
+	if err := json.Unmarshal([]byte(body), &got); err != nil {
+		t.Fatal(err)
+	}
+	said := got.Result.StructuredContent.Error
+	if !strings.Contains(said, "the saved cards (status 422)") || !strings.Contains(said, "Nothing was ordered") || strings.Contains(said, words) {
+		t.Errorf("said %q", said)
+	}
+	if got.Result.StructuredContent.Untrusted.Text != words {
+		t.Errorf("untrusted part %q", got.Result.StructuredContent.Untrusted.Text)
+	}
+	if line := logged.String(); !strings.Contains(line, "the saved cards: status 422") || strings.Contains(line, words) {
+		t.Errorf("logged %s", line)
+	}
+}
+
+func TestAPassingFailureWhilePricingAnOrderNamesTheStepAndSaysToTryAgain(t *testing.T) {
+	t.Parallel()
+	got := problemText(&order.StepError{Step: "the bill", Err: &wolt.TransientError{Reason: "timeout"}}, site)
+	if !strings.Contains(got, "the bill") || !strings.Contains(got, "Try again") {
+		t.Errorf("said %q", got)
+	}
+}
+
+func TestPrepareOrderNamesTheStorePageWhenWoltRefusesIt(t *testing.T) {
+	t.Parallel()
+	e := newBasketEnvVia(t, false, func(next http.Handler) http.Handler {
+		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			if strings.HasSuffix(r.URL.Path, "/dynamic/") {
+				w.WriteHeader(http.StatusUnprocessableEntity)
+				return
+			}
+			next.ServeHTTP(w, r)
+		})
+	})
+	_, _, err := prepareOrder(t.Context(), e.c, prepareIn{Store: "northside"})
+	if err == nil || !strings.Contains(problemText(err, site), "the store page (status 422)") {
+		t.Errorf("%v", err)
 	}
 }

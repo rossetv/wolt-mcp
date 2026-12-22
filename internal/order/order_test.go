@@ -480,3 +480,44 @@ func TestAUsedCodeIsUnknownToAnotherAccount(t *testing.T) {
 		t.Fatalf("prior: %v %v %v", prior, used, err)
 	}
 }
+
+// refreshing runs a call again when its token was not accepted, as the account store does.
+type refreshing struct {
+	*fake
+	rejected, calls int
+}
+
+func (r *refreshing) WithSession(ctx context.Context, _ string, fn func(context.Context, string) error) error {
+	err := fn(ctx, "stale")
+	if errors.Is(err, wolt.ErrUnauthorized) {
+		return fn(ctx, "fresh")
+	}
+	return err
+}
+
+func (r *refreshing) PaymentMethods(context.Context, string, string, string) ([]wolt.Card, error) {
+	if r.calls++; r.calls <= r.rejected {
+		return nil, wolt.ErrUnauthorized
+	}
+	return r.cards, nil
+}
+
+func TestAFailedRequestToPriceAnOrderNamesItsStepAndARejectedTokenIsStillRefreshed(t *testing.T) {
+	t.Parallel()
+	for name, rejected := range map[string]int{"rejected once": 1, "rejected twice": 2} {
+		f := &refreshing{fake: happy(), rejected: rejected}
+		p, _ := prep(f.fake)
+		p.Preparer.Accounts, p.Preparer.Wolt = f, f
+		_, err := p.Prepare(context.Background(), "acc", venue)
+		if rejected == 1 {
+			if err != nil {
+				t.Errorf("%s: %v", name, err)
+			}
+			continue
+		}
+		var at *StepError
+		if !errors.As(err, &at) || at.Step != "the saved cards" || !errors.Is(err, wolt.ErrUnauthorized) {
+			t.Errorf("%s: %v", name, err)
+		}
+	}
+}

@@ -89,7 +89,7 @@ func prepareOrder(ctx context.Context, c *Call, in prepareIn) (any, string, erro
 	d := c.Deps()
 	addr, ok, err := deliveryAddress(ctx, c)
 	if err != nil {
-		return nil, "", err
+		return nil, "", &order.StepError{Step: "the delivery addresses", Err: err}
 	}
 	if !ok {
 		return nil, "", refuse("There is no delivery address on the Wolt account yet. Add one in the Wolt app.")
@@ -98,7 +98,7 @@ func prepareOrder(ctx context.Context, c *Call, in prepareIn) (any, string, erro
 	err = c.Session(ctx, func(ctx context.Context, tok string) error {
 		info, err := d.Wolt.VenueDynamic(ctx, tok, in.Store, addr.Lat, addr.Lon)
 		if err != nil {
-			return noSuchStore(err)
+			return noSuchStore(&order.StepError{Step: "the store page", Err: err})
 		}
 		v = shop.Venue{ID: info.ID, Slug: in.Store, Currency: info.Currency}
 		return nil
