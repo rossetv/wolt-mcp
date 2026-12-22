@@ -188,6 +188,38 @@ func (w *world) fill(t *testing.T, store string, lines ...shop.Line) {
 	w.fake.SetBasketTime(store, w.now.Add(-time.Minute))
 }
 
+// addRye is the person adding an item in the Wolt app, now.
+func (w *world) addRye(t *testing.T) {
+	t.Helper()
+	ctx := context.Background()
+	bs, err := w.c.Baskets(ctx, w.acc.tok)
+	if err != nil {
+		t.Fatal(err)
+	}
+	b, _ := shop.FindBasket(bs, northside)
+	lines := []wolt.WriteLine{{ID: rye, Name: "Rye bread", Count: 1, Price: 275}}
+	for _, l := range b.Items {
+		lines = append(lines, l.WriteLine())
+	}
+	if err := w.c.WriteBasket(ctx, w.acc.tok, northside, "EUR", lines); err != nil {
+		t.Fatal(err)
+	}
+	w.fake.SetBasketTime(northside, w.now)
+}
+
+// clear is the person removing the basket at the store.
+func (w *world) clear(t *testing.T, store string) {
+	t.Helper()
+	bs, err := w.c.Baskets(context.Background(), w.acc.tok)
+	if err != nil {
+		t.Fatal(err)
+	}
+	b, _ := shop.FindBasket(bs, store)
+	if err := w.c.DeleteBaskets(context.Background(), w.acc.tok, []string{b.ID}); err != nil {
+		t.Fatal(err)
+	}
+}
+
 func (w *world) prepare(t *testing.T, store string) Quote {
 	t.Helper()
 	q, err := w.p.Prepare(context.Background(), "acct", shop.Venue{ID: store})
@@ -577,8 +609,8 @@ func TestResolvingAsOrderedRecordsTheOrderAndRemovesTheBasket(t *testing.T) {
 	if a := w.acc.attempts(); a[0].State != accounts.AttemptPlaced || a[0].BasketPending {
 		t.Fatalf("attempts = %+v", a)
 	}
-	if w.basketLeft(t, northside) {
-		t.Fatal("the basket of an order that went through is still there")
+	if w.basketLeft(t, northside) || !strings.Contains(strings.Join(res.Notes, " "), "basket it was made from was removed") {
+		t.Fatalf("the basket of an order that went through is still there, or nothing says it went: %q", res.Notes)
 	}
 	if n := len(w.fake.Purchases()); n != 1 {
 		t.Fatalf("%d purchases", n)
@@ -794,6 +826,164 @@ func TestABasketThatCannotBeRemovedBlocksTheStoreUntilItIsGone(t *testing.T) {
 	if a := w.acc.attempts(); a[0].BasketPending {
 		t.Fatalf("attempts = %+v", a)
 	}
+}
+
+var wayOut = []string{"changed since", "clear_baskets", "call prepare_order once while the store has no basket"}
+
+func TestABasketTheSentOrderDoesNotCoverIsKept(t *testing.T) {
+	t.Parallel()
+	w := newWorld(t)
+	w.beforeSend = func() { w.addRye(t) }
+	res, err := w.place(w.milkOrder(t))
+	w.beforeSend = nil
+	if err != nil || res.Status != StatusPlaced || !res.BasketLeft || !w.basketLeft(t, northside) {
+		t.Fatalf("result = %+v, %v", res, err)
+	}
+	for _, s := range wayOut {
+		if !strings.Contains(strings.Join(res.Notes, " "), s) {
+			t.Errorf("notes %q lack %q", res.Notes, s)
+		}
+	}
+
+	// It is refused until the way out is taken, and then the store is open again.
+	prepare := func() error {
+		_, err := w.p.Prepare(context.Background(), "acct", shop.Venue{ID: northside})
+		return err
+	}
+	w.now = noon.Add(5 * time.Minute)
+	w.fake.SetBasketTime(northside, w.now)
+	for range 2 {
+		refusedAs(t, prepare(), VerbPrepare, append([]string{res.OrderID}, wayOut...)...)
+	}
+	w.clear(t, northside)
+	refusedAs(t, prepare(), VerbPrepare, "no basket")
+	if again, err := w.place(w.milkOrder(t)); err != nil || again.Status != StatusPlaced || w.basketLeft(t, northside) {
+		t.Fatalf("after the way out: %+v, %v", again, err)
+	}
+	if n := len(w.fake.Purchases()); n != 2 {
+		t.Fatalf("%d purchases", n)
+	}
+}
+
+func TestAnOrderedBasketIsLaterRemovedOnlyWhenWoltSaysItDidNotChange(t *testing.T) {
+	t.Parallel()
+	prepare := func(w *world) (string, error) {
+		_, err := w.p.Prepare(context.Background(), "acct", shop.Venue{ID: northside})
+		return "", err
+	}
+	// Each leaves an order that went through beside its basket, and gives the call that would remove it.
+	paths := map[string]func(*testing.T, *world) func(*world) (string, error){
+		"after a failed removal": func(t *testing.T, w *world) func(*world) (string, error) {
+			w.deleteFails = true
+			if res, err := w.place(w.milkOrder(t)); err != nil || !res.BasketLeft {
+				t.Fatalf("result = %+v, %v", res, err)
+			}
+			w.deleteFails = false
+			return prepare
+		},
+		"settled by its details": func(t *testing.T, w *world) func(*world) (string, error) {
+			w.answer = &wolt.Outcome{Kind: wolt.OutcomeUnknown, OrderID: w.fake.AddOrder(northside, map[string]int{milk: 8}, devwolt.StatusReceived, noon)}
+			if res, err := w.place(w.milkOrder(t)); err != nil || res.Status != StatusUnknown {
+				t.Fatalf("result = %+v, %v", res, err)
+			}
+			return prepare
+		},
+		"settled by the person": func(t *testing.T, w *world) func(*world) (string, error) {
+			w.fake.SetPurchaseMode(devwolt.PurchaseCut)
+			if res, err := w.place(w.milkOrder(t)); err != nil || res.Status != StatusUnknown {
+				t.Fatalf("result = %+v, %v", res, err)
+			}
+			return func(w *world) (string, error) {
+				res, err := w.resolve(true)
+				return strings.Join(res.Notes, " "), err
+			}
+		},
+	}
+	for path, order := range paths {
+		for since, tc := range map[string]struct {
+			change func(*testing.T, *world)
+			kept   bool
+		}{
+			"unchanged":                      {func(*testing.T, *world) {}, false},
+			"added to":                       {func(t *testing.T, w *world) { w.addRye(t) }, true},
+			"written as the attempt began":   {func(_ *testing.T, w *world) { w.fake.SetBasketTime(northside, noon) }, true},
+			"with no time given for changes": {func(_ *testing.T, w *world) { w.fake.SetBasketTime(northside, time.Unix(0, 0)) }, true},
+		} {
+			t.Run(path+", "+since, func(t *testing.T) {
+				t.Parallel()
+				w := newWorld(t)
+				call := order(t, w)
+				w.now = noon.Add(5 * time.Minute)
+				tc.change(t, w)
+				said, err := call(w)
+				if err != nil {
+					said += err.Error()
+				}
+				if kept := w.basketLeft(t, northside); kept != tc.kept {
+					t.Fatalf("kept = %v, said %q", kept, said)
+				}
+				if a := w.acc.attempts(); a[0].State != accounts.AttemptPlaced || a[0].BasketPending != tc.kept {
+					t.Fatalf("attempts = %+v", a)
+				}
+				for _, s := range wayOut {
+					if strings.Contains(said, s) != tc.kept {
+						t.Errorf("said %q, of which %q", said, s)
+					}
+				}
+			})
+		}
+	}
+}
+
+// Where Wolt gives a changed basket a new id, only the answer can tell that it was paid for.
+func TestABasketInThePlaceOfAnOrderedOneIsSaidToHoldWhatWasOrdered(t *testing.T) {
+	t.Parallel()
+	const takeOut = "take out what was already ordered"
+	replace := func(t *testing.T, w *world) { w.clear(t, northside); w.addRye(t) }
+	t.Run("just after the purchase", func(t *testing.T) {
+		t.Parallel()
+		w := newWorld(t)
+		w.beforeSend = func() { replace(t, w) }
+		res, err := w.place(w.milkOrder(t))
+		if err != nil || res.Status != StatusPlaced || res.BasketLeft || !strings.Contains(strings.Join(res.Notes, " "), takeOut) {
+			t.Fatalf("result = %+v, %v", res, err)
+		}
+	})
+	t.Run("settled by the person", func(t *testing.T) {
+		t.Parallel()
+		w := newWorld(t)
+		w.fake.SetPurchaseMode(devwolt.PurchaseCut)
+		if _, err := w.place(w.milkOrder(t)); err != nil {
+			t.Fatal(err)
+		}
+		replace(t, w)
+		res, err := w.resolve(true)
+		said := strings.Join(res.Notes, " ")
+		if err != nil || res.BasketLeft || !strings.Contains(said, takeOut) || strings.Contains(said, "was removed") {
+			t.Fatalf("result = %+v, %v", res, err)
+		}
+	})
+	t.Run("after a failed removal", func(t *testing.T) {
+		t.Parallel()
+		w := newWorld(t)
+		w.deleteFails = true
+		res, err := w.place(w.milkOrder(t))
+		if err != nil || !res.BasketLeft {
+			t.Fatalf("result = %+v, %v", res, err)
+		}
+		w.deleteFails = false
+		w.clear(t, northside)
+		q := w.milkOrder(t)
+		if !strings.Contains(q.Earlier, res.OrderID) || !strings.Contains(q.Earlier, takeOut) {
+			t.Fatalf("earlier = %q", q.Earlier)
+		}
+		// Once that basket is ordered too, there is nothing left to take out.
+		w.acc.rec.Attempts[0].BasketPending = true
+		again, err := w.place(q)
+		if err != nil || again.Status != StatusPlaced || !strings.Contains(again.Earlier, res.OrderID) || strings.Contains(again.Earlier, takeOut) {
+			t.Fatalf("result = %+v, %v", again, err)
+		}
+	})
 }
 
 // aroundSend and pausedWolt run a hook inside a Placer's calls, once: before the first write of an
