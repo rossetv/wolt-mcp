@@ -238,10 +238,10 @@ func viewBaskets(ctx context.Context, c *Call, in viewIn) (any, string, error) {
 	}
 	d := c.Deps()
 	out := viewOut{Baskets: []basketView{}}
-	priced, skipped := 0, 0
+	priced, skipped, late := 0, 0, 0
 	err = c.Session(ctx, func(ctx context.Context, tok string) error {
 		out.Baskets = out.Baskets[:0]
-		priced, skipped = 0, 0
+		priced, skipped, late = 0, 0, 0
 		all, err := d.Wolt.Baskets(ctx, tok)
 		if err != nil {
 			return refusedAt("the baskets", err)
@@ -256,15 +256,18 @@ func viewBaskets(ctx context.Context, c *Call, in viewIn) (any, string, error) {
 			priceable := known || b.Currency == ""
 			capped := priceable && haveAddr && priced >= maxPriced
 			slow := false
-			if priceable && haveAddr && priced < maxPriced {
+			// A basket started too late would end the call, and the whole answer with it.
+			deadline, bounded := ctx.Deadline()
+			short := priceable && haveAddr && !capped && bounded && time.Until(deadline) < quoteTime+quoteTime/5
+			if priceable && haveAddr && !capped && !short {
 				priced++
 				qctx, cancel := context.WithTimeout(ctx, quoteTime)
 				bill, err = d.Shop.Quote(qctx, tok, b, addr)
 				// Read before cancel; an answer that stalls partway fails without naming the deadline.
-				late := qctx.Err() != nil
+				timedOut := qctx.Err() != nil
 				cancel()
 				// Only this basket's time ran out: the call's own end and a refused token still stop all.
-				slow = err != nil && late && ctx.Err() == nil &&
+				slow = err != nil && timedOut && ctx.Err() == nil &&
 					!errors.Is(err, wolt.ErrUnauthorized) && !errors.Is(err, wolt.ErrSignedOut)
 				if err != nil && !slow {
 					return err
@@ -285,6 +288,9 @@ func viewBaskets(ctx context.Context, c *Call, in viewIn) (any, string, error) {
 				v.Message = "Wolt did not answer in time, so the prices of this basket could not be read; the Wolt app shows them."
 			case slow:
 				v.Message = noFees
+			case short:
+				late++
+				v.Message = "Not priced here: this call was running out of time; ask for this store alone to see its bill."
 			case capped:
 				skipped++
 				v.Message = "Not priced here, to keep the answer short; ask for this store alone to see its bill."
@@ -312,6 +318,9 @@ func viewBaskets(ctx context.Context, c *Call, in viewIn) (any, string, error) {
 		said += markUnclear(ctx, c, out.Baskets)
 		if skipped > 0 {
 			said += fmt.Sprintf(" Only %d were priced to keep the call short; ask for a store by itself to price another.", priced)
+		}
+		if late > 0 {
+			said += fmt.Sprintf(" %d basket(s) were not priced because the call was running out of time; ask for a store by itself to price it.", late)
 		}
 		return out, said, nil
 	}
