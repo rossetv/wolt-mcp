@@ -299,7 +299,7 @@ func TestSearchItemsKeepsToTheLimitAndRefusesBadStoresAndTooManySearches(t *test
 func TestGetItemImagesAttachesPicturesUpToTheSizeCapAndLinksEveryOne(t *testing.T) {
 	t.Parallel()
 	cs := catalogClient(t, linked())
-	res, out, _ := run(t, cs, "get_item_images", map[string]any{"store": "northside-market", "item_ids": []string{catRye, catMilk, catApple, catJuice}})
+	res, out, text := run(t, cs, "get_item_images", map[string]any{"store": "northside-market", "item_ids": []string{catRye, catMilk, catApple, catJuice}})
 	if res.IsError {
 		t.Fatalf("failed: %v", out)
 	}
@@ -325,6 +325,9 @@ func TestGetItemImagesAttachesPicturesUpToTheSizeCapAndLinksEveryOne(t *testing.
 	}
 	if len(byID) != 4 || shown != 2 || byID[catRye]["shown"] != true || byID[catApple]["shown"] != true || byID[catMilk]["shown"] != false {
 		t.Errorf("shown %d, pictures %v: the big one should push the next one out and leave only its link", shown, byID)
+	}
+	if byID[catMilk]["problem"] == nil || byID[catRye]["problem"] != nil || strings.Contains(text, "partial") {
+		t.Errorf("a picture left out for room: %v, said %q", byID[catMilk], text)
 	}
 	if byID[catRye]["untrusted"].(map[string]any)["name"] == nil {
 		t.Errorf("name not under untrusted: %v", byID[catRye])
@@ -639,6 +642,43 @@ func TestGetItemImagesGivesMemoryBackOnceAfterFetching(t *testing.T) {
 	}
 	if n := forced("ffffffffffffffffffffffff"); n != 0 {
 		t.Errorf("%d collections with no picture", n)
+	}
+}
+
+func TestFindStoresMarksAndLogsStoresWhoseDetailsFail(t *testing.T) {
+	t.Parallel()
+	var details atomic.Int32
+	d := catalogDeps(t, linked(), func(next http.Handler) http.Handler {
+		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			if strings.Contains(r.URL.Path, "/dynamic/") && details.Add(1) > 0 {
+				w.WriteHeader(http.StatusBadRequest)
+				return
+			}
+			next.ServeHTTP(w, r)
+		})
+	})
+	out, said, err := findStores(t.Context(), &Call{ID: "acct", d: d}, findStoresIn{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	stores := out.(findStoresOut).Stores
+	if len(stores) < 2 || strings.Contains(said, "partial") {
+		t.Fatalf("%q %+v", said, stores)
+	}
+	for _, s := range stores {
+		if s.Problem == "" || s.Problem == notInTime {
+			t.Errorf("store without details = %+v", s)
+		}
+	}
+}
+
+func TestGetItemImagesSaysWhichPictureCouldNotBeFetched(t *testing.T) {
+	t.Parallel()
+	d := catalogDeps(t, linked(), nil)
+	d.Pictures = brokenPictures{testPictures}
+	out, _, err := itemImages(t.Context(), &Call{ID: "acct", d: d}, itemImagesIn{Store: "northside-market", ItemIDs: []string{catApple}})
+	if err != nil || len(out.Pictures) != 1 || out.Pictures[0].Problem == "" || out.Pictures[0].Problem == notInTime {
+		t.Fatalf("out %+v err %v", out, err)
 	}
 }
 
