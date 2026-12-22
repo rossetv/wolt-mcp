@@ -18,9 +18,7 @@ import (
 const (
 	timeout     = 30 * time.Second
 	answerLimit = 8 << 20
-	// errorBodyLimit caps the part of a refused answer kept on the error.
-	errorBodyLimit = 4 << 10
-	maxWords       = 300
+	maxWords    = 300
 )
 
 var errBadBase = errors.New("not a usable base address")
@@ -145,7 +143,7 @@ func (c *Client) Do(ctx context.Context, r Request, out any) error {
 		err := statusError(resp.StatusCode)
 		var se *StatusError
 		if errors.As(err, &se) {
-			se.Body = raw[:min(len(raw), errorBodyLimit)]
+			se.answer = readRefusal(raw)
 		}
 		return err
 	}
@@ -168,20 +166,23 @@ func (c *Client) Do(ctx context.Context, r Request, out any) error {
 }
 
 // Words is the human message Wolt gave in a refused answer, cleaned and shortened, or "".
-func (e *StatusError) Words() string {
+func (e *StatusError) Words() string { return e.answer.words }
+
+func readRefusal(raw []byte) refusedAnswer {
 	var m map[string]json.RawMessage
-	if json.Unmarshal(e.Body, &m) != nil {
-		return ""
-	}
+	_ = json.Unmarshal(raw, &m)
+	_, results := m["results"]
+	// An answer past the limit was not read whole, so it might hold results.
+	a := refusedAnswer{results: results || len(raw) > answerLimit, orderID: namedOrder(raw)}
 	for _, k := range []string{"msg", "message", "title", "description", "reason", "error"} {
 		var s string
 		if json.Unmarshal(m[k], &s) == nil {
-			if s = cleanWords(s); s != "" {
-				return s
+			if a.words = cleanWords(s); a.words != "" {
+				break
 			}
 		}
 	}
-	return ""
+	return a
 }
 
 func cleanWords(s string) string {

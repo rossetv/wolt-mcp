@@ -305,7 +305,8 @@ func TestPurchaseRefusalThatMayNameAnOrderIsUnknown(t *testing.T) {
 	for name, tc := range map[string]struct{ answer, orderID string }{
 		"an order":                  {`{"message": "no", "results": {"id": {"$oid": "` + id + `"}, "amount": "x"}}`, id},
 		"results without a good id": {`{"results": {"id": {"$oid": "x"}}}`, ""},
-		"too long to read whole":    {`{"message": "` + strings.Repeat("x", errorBodyLimit) + `"}`, ""},
+		"too long to read whole":    {`{"message": "` + strings.Repeat("x", answerLimit) + `"}`, ""},
+		"an order in a long answer": {`{"message": "` + strings.Repeat("x", 9000) + `", "results": {"id": {"$oid": "` + id + `"}}}`, id},
 	} {
 		t.Run(name, func(t *testing.T) {
 			c, _, _ := buyer(t, 402, tc.answer)
@@ -314,6 +315,14 @@ func TestPurchaseRefusalThatMayNameAnOrderIsUnknown(t *testing.T) {
 				t.Fatalf("outcome = %+v", o)
 			}
 		})
+	}
+}
+
+func TestPurchaseLongRefusalIsStillARefusalWithItsWords(t *testing.T) {
+	c, _, _ := buyer(t, 402, `{"pad": "`+strings.Repeat("x", 9000)+`", "msg": "Card declined"}`)
+	o := c.Purchase(context.Background(), "tok", goldenRequest(t))
+	if o.Kind != OutcomeNeedsApp || !strings.HasPrefix(o.Reason, "Card declined ") {
+		t.Fatalf("outcome = %+v", o)
 	}
 }
 

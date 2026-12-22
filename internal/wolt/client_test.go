@@ -125,25 +125,16 @@ func TestDoDecodeFailures(t *testing.T) {
 	}
 }
 
-func TestStatusErrorKeepsACappedBodyAndWords(t *testing.T) {
+func TestStatusErrorKeepsWoltsWordsButDoesNotPrintThem(t *testing.T) {
 	err := get(testClient(t, func(w http.ResponseWriter, _ *http.Request) {
 		w.WriteHeader(422)
-		_, _ = w.Write([]byte(`{"message":"Card declined","pad":"` + strings.Repeat("x", 9000) + `"}`))
+		_, _ = w.Write([]byte(`{"pad":"` + strings.Repeat("x", 9000) + `","message":"Card declined"}`))
 	}))
 	var se *StatusError
-	if !errors.As(err, &se) {
+	if !errors.As(err, &se) || se.Words() != "Card declined" {
 		t.Fatalf("err = %v", err)
-	}
-	if len(se.Body) != errorBodyLimit {
-		t.Fatalf("body kept %d bytes, want %d", len(se.Body), errorBodyLimit)
 	}
 	if strings.Contains(err.Error(), "declined") {
 		t.Fatalf("Error leaks the body: %v", err)
-	}
-	if se.Words() != "" {
-		t.Fatalf("a cut body is not JSON, words = %q", se.Words())
-	}
-	if w := (&StatusError{Body: []byte(`{"msg":"Card declined"}`)}).Words(); w != "Card declined" {
-		t.Fatalf("words = %q", w)
 	}
 }
