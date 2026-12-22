@@ -974,16 +974,19 @@ func TestAHistoryCutOffBeforeTheAttemptIsNoProof(t *testing.T) {
 
 func TestAnOrderSettledAsPlacedDuringItsSendIsNotMadeUnclearAgain(t *testing.T) {
 	w := newWorld(t)
-	w.answer = &wolt.Outcome{Kind: wolt.OutcomeUnknown}
+	const id = "00000000000000000000beef"
+	w.answer = &wolt.Outcome{Kind: wolt.OutcomeUnknown, OrderID: id}
 	w.beforeSend = func() { // another process on the same record settles it
 		if _, err := w.p.settle("acct", w.acc.attempts()[0].Key, true, "settled as ordered", ""); err != nil {
 			t.Error(err)
 		}
 	}
-	if _, err := w.place(w.milkOrder(t)); err != nil {
-		t.Fatal(err)
+	q := w.milkOrder(t)
+	res, err := w.place(q)
+	if err != nil || res.Status != StatusPlaced || res.OrderID != id || res.Charged != (wolt.Money{}) || res.Agreed != q.Total {
+		t.Fatalf("result = %+v, %v", res, err)
 	}
-	if a := w.acc.attempts(); a[0].State != accounts.AttemptPlaced || !a[0].BasketPending {
+	if a := w.acc.attempts(); a[0].State != accounts.AttemptPlaced || !a[0].BasketPending || a[0].OrderID != id {
 		t.Fatalf("attempts = %+v", a)
 	}
 }

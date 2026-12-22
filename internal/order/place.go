@@ -598,13 +598,23 @@ func (p *Placer) send(ctx context.Context, account, code string, q Quote, seen a
 		p.finish(account, key, accounts.AttemptPlaced, id, "")
 		return p.placed(dctx, account, q, accounts.Attempt{Key: key, BasketID: q.Bill.Basket.ID, OrderID: id}, out), nil
 	case wolt.OutcomeUnknown:
-		p.finish(account, key, accounts.AttemptUnknown, id, out.Reason)
+		if a := p.finish(account, key, accounts.AttemptUnknown, id, out.Reason); a.State == accounts.AttemptPlaced {
+			return p.settledAsPlaced(a), nil
+		}
 		return Result{Status: StatusUnknown, OrderID: id, Reason: out.Reason, Notes: []string{unknownNote}}, nil
 	default:
 		p.finish(account, key, accounts.AttemptFailed, "", out.Reason)
 		return Result{Status: StatusNeedsApp, Reason: out.Reason, Notes: []string{
 			"Nothing was ordered. Finish this order in the Wolt app."}}, nil
 	}
+}
+
+// settledAsPlaced answers a send that ended unclear for an order already recorded as placed.
+func (p *Placer) settledAsPlaced(a accounts.Attempt) Result {
+	id := checked(a.OrderID)
+	return Result{Status: StatusPlaced, OrderID: id, Agreed: a.Total, Tracking: wolt.OrderLink(p.lang(), id), Notes: []string{
+		"This order was recorded as placed while it was being sent. Do not place it again. Cancelling and refunds are done in the Wolt app.",
+		agreedTotalNote(a.Total)}}
 }
 
 // overWhenSeen reports whether every attempt on r at the store was already over, and its basket
@@ -734,21 +744,31 @@ func (p *Placer) lang() string {
 	return "en"
 }
 
-// finish records how an attempt ended. A failure to write is logged only: the attempt stays
+// finish records how an attempt ended and returns it as recorded, or nothing when it could not be. A failure to write is logged only: the attempt stays
 // "sending", which a restart turns into unknown, which blocks the store until it is settled.
-func (p *Placer) finish(account, key string, state accounts.AttemptState, orderID, outcome string) {
+func (p *Placer) finish(account, key string, state accounts.AttemptState, orderID, outcome string) accounts.Attempt {
 	now := p.now()
+	var kept accounts.Attempt
 	err := p.Attempts.Update(account, func(r *accounts.Record) error {
 		// An order already settled as placed stays placed when the send cannot tell.
-		if a := accounts.FindAttempt(r, key); a != nil && (state != accounts.AttemptUnknown || a.State != accounts.AttemptPlaced) {
+		a := accounts.FindAttempt(r, key)
+		if a == nil {
+			return nil
+		}
+		if state != accounts.AttemptUnknown || a.State != accounts.AttemptPlaced {
 			a.State, a.FinishedAt, a.OrderID, a.Outcome = state, now, orderID, outcome
 			a.BasketPending = state == accounts.AttemptPlaced && a.BasketID != ""
+		} else if a.OrderID == "" {
+			a.OrderID = orderID
 		}
+		kept = *a
 		return nil
 	})
 	if err != nil {
 		slog.Error("order: could not record the end of an attempt", "account", accounts.ShortID(account), "error", err)
+		return accounts.Attempt{}
 	}
+	return kept
 }
 
 // checked is id when it is shaped like a Wolt id, else "".
