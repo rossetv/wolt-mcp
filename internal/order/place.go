@@ -528,6 +528,13 @@ func (p *Placer) send(ctx context.Context, account, code string, q Quote, seen a
 	key := accounts.AttemptKey(code)
 	err := p.Attempts.Update(account, func(r *accounts.Record) error {
 		accounts.PruneAttempts(r, started, attemptsKeptFor)
+		// The person can switch ordering off or lower the limit while the order is priced.
+		if err := mayOrder(r.Settings); err != nil {
+			return err
+		}
+		if err := withinLimit(q.Total, *r.Settings.Limit); err != nil {
+			return err
+		}
 		// Another process may have ordered this basket, and removed it, since it was priced.
 		if !overWhenSeen(r, &seen, q.StoreID) {
 			return accounts.ErrStoreUnsettled
@@ -535,6 +542,10 @@ func (p *Placer) send(ctx context.Context, account, code string, q Quote, seen a
 		return accounts.BeginAttempt(r, accounts.Attempt{
 			Key: key, Store: q.StoreID, Total: q.Total, StoreName: q.StoreName, BasketID: q.Bill.Basket.ID, StartedAt: started})
 	})
+	if ref, ok := IsRefusal(err); ok {
+		ref.Verb = VerbPlace
+		return Result{}, ref
+	}
 	switch {
 	case errors.Is(err, accounts.ErrBasketOrdered):
 		return Result{}, basketOrdered(VerbPlace)

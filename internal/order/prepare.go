@@ -86,12 +86,8 @@ func (p *Preparer) Preview(ctx context.Context, account string, v shop.Venue, la
 	if err != nil {
 		return Quote{}, err
 	}
-	if !set.Ordering {
-		return Quote{}, &Refusal{Reason: "ordering is turned off for this person",
-			Advice: "The person turns ordering on at this server's site, or finishes this order in the Wolt app."}
-	}
-	if set.Limit == nil || set.Limit.Amount <= 0 {
-		return Quote{}, refuse("no spending limit is set")
+	if err := mayOrder(set); err != nil {
+		return Quote{}, err
 	}
 
 	var q Quote
@@ -322,6 +318,18 @@ func restrictionWords(name []wolt.LocalName, raw json.RawMessage) string {
 		return item + ": a restriction"
 	}
 	return item + ": " + strings.ReplaceAll(r.Type, "_", " ") + age
+}
+
+// mayOrder refuses a person who has ordering off or no spending limit.
+func mayOrder(set accounts.Settings) error {
+	if !set.Ordering {
+		return &Refusal{Reason: "ordering is turned off for this person",
+			Advice: "The person turns ordering on at this server's site, or finishes this order in the Wolt app."}
+	}
+	if set.Limit == nil || set.Limit.Amount <= 0 {
+		return refuse("no spending limit is set")
+	}
+	return nil
 }
 
 func withinLimit(total, limit wolt.Money) error {

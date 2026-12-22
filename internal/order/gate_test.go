@@ -103,7 +103,7 @@ func newSim() *sim {
 	f := happy()
 	f.bill.Checkout.Toasts = nil
 	f.baskets = nil
-	acc := &memAccounts{}
+	acc := &memAccounts{rec: accounts.Record{Settings: f.set}}
 	s := &sim{fake: f, acc: acc, end: &flakyStore{memAccounts: acc}, now: noon, lookup: "normal",
 		orders: map[string]*orderRec{}, gen: map[string]int{}}
 	for _, id := range []string{"v1", "v2"} {

@@ -31,7 +31,6 @@ const (
 type memAccounts struct {
 	mu  sync.Mutex
 	rec accounts.Record
-	set accounts.Settings
 	tok string
 }
 
@@ -41,7 +40,7 @@ func (m *memAccounts) WithSession(ctx context.Context, _ string, fn func(context
 func (m *memAccounts) Settings(context.Context, string) (accounts.Settings, error) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	return m.set, nil
+	return m.rec.Settings, nil
 }
 func (m *memAccounts) Get(string) (accounts.Record, error) {
 	m.mu.Lock()
@@ -132,7 +131,7 @@ func newWorld(t *testing.T) *world {
 		t.Fatal(err)
 	}
 	limit := wolt.Money{Amount: 100000, Currency: "EUR"}
-	acc := &memAccounts{tok: tk.Access, set: accounts.Settings{Ordering: true, Limit: &limit, AddressID: addrs[0].ID}}
+	acc := &memAccounts{tok: tk.Access, rec: accounts.Record{Settings: accounts.Settings{Ordering: true, Limit: &limit, AddressID: addrs[0].ID}}}
 	w := &world{fake: fake, c: c, acc: acc, now: noon}
 	qs := &Quotes{Now: func() time.Time { return w.now }, TTL: 2 * time.Hour}
 	w.p = &Placer{
@@ -320,7 +319,7 @@ func TestAnOrderAboveTheLimitOrWithTheWrongTotalIsNotOrdered(t *testing.T) {
 		t.Fatal("ordered at another store")
 	}
 	low := wolt.Money{Amount: 500, Currency: "EUR"}
-	w.acc.set.Limit = &low
+	w.acc.rec.Settings.Limit = &low
 	if _, err := w.place(q); err == nil {
 		t.Fatal("ordered above the limit")
 	} else if _, ok := IsRefusal(err); !ok {
@@ -1025,5 +1024,28 @@ func TestAnOrderAnotherProcessPlacedWhileThisOneWasPricedStopsThisOne(t *testing
 	refusedAs(t, err, VerbPlace, "nothing was sent")
 	if n := len(w.fake.Purchases()); n != 1 {
 		t.Fatalf("%d purchases", n)
+	}
+}
+
+func TestSettingsChangedWhileAnOrderIsPricedStopIt(t *testing.T) {
+	for name, tc := range map[string]struct {
+		change func(*accounts.Settings)
+		says   string
+	}{
+		"ordering turned off": {func(s *accounts.Settings) { s.Ordering = false }, "ordering is turned off for this person"},
+		"limit removed":       {func(s *accounts.Settings) { s.Limit = nil }, "no spending limit is set"},
+		"limit lowered": {func(s *accounts.Settings) { s.Limit = &wolt.Money{Amount: 500, Currency: "EUR"} },
+			"above the spending limit of EUR 5.00"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			w := newWorld(t)
+			q := w.milkOrder(t)
+			w.p.Attempts = &aroundSend{AttemptStore: w.acc, onUpdate: func() { tc.change(&w.acc.rec.Settings) }}
+			_, err := w.place(q)
+			refusedAs(t, err, VerbPlace, tc.says)
+			if n, a := len(w.fake.Purchases()), w.acc.attempts(); n != 0 || len(a) != 0 {
+				t.Fatalf("%d purchases, attempts = %+v", n, a)
+			}
+		})
 	}
 }
