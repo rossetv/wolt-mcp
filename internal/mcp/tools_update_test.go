@@ -130,7 +130,8 @@ func TestUpdateSaysToCheckTheHistoryWhileOrderingIsHeld(t *testing.T) {
 		t.Fatal(err)
 	}
 	for _, got := range []string{said, out.(updateOut).Basket.Warning} {
-		if !strings.Contains(got, want) {
+		// No date: this server's setting keeps ordering off, whatever the records say.
+		if !strings.Contains(got, want) || strings.Contains(got, "turned on") {
 			t.Errorf("held: %q", got)
 		}
 	}

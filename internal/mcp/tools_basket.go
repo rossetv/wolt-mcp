@@ -415,12 +415,16 @@ func heldWords(c *Call) string {
 	if d.OrderingHeld == nil || !errors.As(d.OrderingHeld(c.ID), &held) {
 		return ""
 	}
+	words := "An earlier record on this server could not be read, so an order made here before may have gone through: " +
+		"check the Wolt order history before paying or ordering again."
+	if !d.Ordering {
+		return words
+	}
 	when := "once its file can be checked"
 	if !held.Until.IsZero() {
 		when = "from " + held.UntilText()
 	}
-	return "An earlier record on this server could not be read, so an order made here before may have gone through: " +
-		"check the Wolt order history before paying or ordering again. Ordering can be turned on " + when + "."
+	return words + " Ordering can be turned on " + when + "."
 }
 
 type clearIn struct {
