@@ -280,7 +280,7 @@ func (s *sim) OrderByID(_ context.Context, _, id string) (*wolt.Tracking, error)
 	return &wolt.Tracking{OrderID: id, StoreID: o.store, StatusCode: o.status, PlacedAt: o.at}, nil
 }
 
-func (s *sim) OrderHistory(context.Context, string, int) ([]wolt.Order, error) {
+func (s *sim) HistoryPage(context.Context, string, int) ([]wolt.Order, bool, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	var out []wolt.Order
@@ -289,7 +289,7 @@ func (s *sim) OrderHistory(context.Context, string, int) ([]wolt.Order, error) {
 			out = append(out, wolt.Order{ID: id, StoreID: o.store})
 		}
 	}
-	return out, nil
+	return out, false, nil
 }
 
 func (s *sim) DeleteBaskets(_ context.Context, _ string, ids []string) error {

@@ -101,8 +101,8 @@ func (w *world) OrderByID(ctx context.Context, tok, id string) (*wolt.Tracking, 
 	}
 	return w.c.OrderByID(ctx, tok, id)
 }
-func (w *world) OrderHistory(ctx context.Context, tok string, limit int) ([]wolt.Order, error) {
-	return w.c.OrderHistory(ctx, tok, limit)
+func (w *world) HistoryPage(ctx context.Context, tok string, limit int) ([]wolt.Order, bool, error) {
+	return w.c.HistoryPage(ctx, tok, limit)
 }
 func (w *world) DeleteBaskets(ctx context.Context, tok string, ids []string) error {
 	if w.deleteFails {
@@ -554,6 +554,7 @@ func TestResolvingAsNotOrderedLooksAtTheHistoryForALaterLiveOrder(t *testing.T) 
 	}{
 		"a live order after the attempt started":    {noon.Add(time.Minute), devwolt.StatusReceived, true},
 		"an order long before it":                   {noon.Add(-time.Hour), devwolt.StatusReceived, false},
+		"an order Wolt dates minutes before it":     {noon.Add(-9 * time.Minute), devwolt.StatusReceived, true},
 		"a cancelled order after the attempt":       {noon.Add(time.Minute), "cancelled", false},
 		"a rejected order after the attempt":        {noon.Add(time.Minute), "rejected", false},
 		"a status that is not one Wolt is known by": {noon.Add(time.Minute), "mystery", true},
@@ -854,15 +855,122 @@ func TestThePersonLookingInTheAppSkipsTheWaitButNotTheHistoryCheck(t *testing.T)
 	refusedAs(t, err, VerbResolve, live)
 }
 
-func TestThePersonLookingInTheAppOpensTheStoreWithinTheWait(t *testing.T) {
+func TestThePersonLookingInTheAppOpensTheStoreOnceTheSendIsSurelyOver(t *testing.T) {
 	w := newWorld(t)
 	w.fake.SetPurchaseMode(devwolt.PurchaseCut)
 	if _, err := w.place(w.milkOrder(t)); err != nil {
 		t.Fatal(err)
 	}
-	w.now = noon.Add(time.Minute)
-	if _, err := w.p.Resolve(WithPersonChecked(context.Background()), "acct", northside, false, "the person saw nothing in the Wolt app"); err != nil {
+	w.p.SendTimeout = 0 // the real one: another process may be sending for that long
+	ctx := WithPersonChecked(context.Background())
+	over := noon.Add(DefaultSendTimeout + 30*time.Second)
+
+	w.now = over.Add(-time.Second)
+	_, err := w.p.Resolve(ctx, "acct", northside, false, "the person saw nothing in the Wolt app")
+	refusedAs(t, err, VerbResolve, "still be on its way", "wait 1s", "12:01:30 UTC")
+	if a := w.acc.attempts(); a[0].State != accounts.AttemptUnknown {
+		t.Fatalf("attempts = %+v", a)
+	}
+
+	w.now = over
+	if _, err := w.p.Resolve(ctx, "acct", northside, false, "the person saw nothing in the Wolt app"); err != nil {
 		t.Fatal(err)
+	}
+}
+
+func TestNotOrderedLooksUpTheOrderWoltNamed(t *testing.T) {
+	for name, tc := range map[string]struct {
+		status      string // empty: Wolt knows no order by that id
+		lookupFails bool
+		refusal     string // empty: recorded as not ordered
+	}{
+		"that order is live":             {status: devwolt.StatusReceived, refusal: "call resolve_order with ordered"},
+		"that order cannot be looked up": {status: devwolt.StatusReceived, lookupFails: true, refusal: "could not be looked up"},
+		"that order was cancelled":       {status: "cancelled"},
+		"that order was rejected":        {status: "rejected"},
+		"Wolt knows no such order":       {},
+	} {
+		t.Run(name, func(t *testing.T) {
+			for _, checkedApp := range []bool{false, true} {
+				w := newWorld(t)
+				w.fake.SetPurchaseMode(devwolt.PurchaseCut) // the order request makes no order of its own
+				id := "00000000000000000000dead"
+				if tc.status != "" {
+					// Dated long before the attempt, so the history check alone lets it pass.
+					id = w.fake.AddOrder(northside, map[string]int{milk: 8}, tc.status, noon.Add(-time.Hour))
+				}
+				w.answer = &wolt.Outcome{Kind: wolt.OutcomeUnknown, OrderID: id}
+				if _, err := w.place(w.milkOrder(t)); err != nil {
+					t.Fatal(err)
+				}
+				w.lookupFails = tc.lookupFails
+				w.now = noon.Add(notOrderedAfter)
+				ctx := context.Background()
+				if checkedApp {
+					ctx = WithPersonChecked(ctx)
+				}
+				_, err := w.p.Resolve(ctx, "acct", northside, false, "the person saw nothing in the Wolt app")
+				want := accounts.AttemptFailed
+				if tc.refusal != "" {
+					refusedAs(t, err, VerbResolve, tc.refusal)
+					want = accounts.AttemptUnknown
+				} else if err != nil {
+					t.Fatal(err)
+				}
+				if a := w.acc.attempts(); a[0].State != want {
+					t.Fatalf("person checked %v: attempts = %+v", checkedApp, a)
+				}
+			}
+		})
+	}
+}
+
+func TestAHistoryCutOffBeforeTheAttemptIsNoProof(t *testing.T) {
+	for name, tc := range map[string]struct {
+		others  time.Time // when the orders at another store that fill the page were placed
+		refused bool
+	}{
+		"newer orders fill the page":             {noon.Add(2 * time.Minute), true},
+		"the page reaches back before the start": {noon.Add(-time.Hour), false},
+	} {
+		t.Run(name, func(t *testing.T) {
+			w := newWorld(t)
+			w.fake.SetPurchaseMode(devwolt.PurchaseCut)
+			if _, err := w.place(w.milkOrder(t)); err != nil {
+				t.Fatal(err)
+			}
+			if tc.refused { // the unclear order itself, pushed off the page
+				w.fake.AddOrder(northside, map[string]int{milk: 8}, devwolt.StatusReceived, noon.Add(time.Minute))
+			}
+			for range historyChecked {
+				w.fake.AddOrder(cornerID, map[string]int{beer: 1}, devwolt.StatusReceived, tc.others)
+			}
+			w.now = noon.Add(notOrderedAfter)
+			_, err := w.resolve(false)
+			if !tc.refused {
+				if err != nil {
+					t.Fatal(err)
+				}
+				return
+			}
+			refusedAs(t, err, VerbResolve, "does not go back", "resolve_order with ordered")
+		})
+	}
+}
+
+func TestAnOrderSettledAsPlacedDuringItsSendIsNotMadeUnclearAgain(t *testing.T) {
+	w := newWorld(t)
+	w.answer = &wolt.Outcome{Kind: wolt.OutcomeUnknown}
+	w.beforeSend = func() { // another process on the same record settles it
+		if _, err := w.p.settle("acct", w.acc.attempts()[0].Key, true, "settled as ordered", ""); err != nil {
+			t.Error(err)
+		}
+	}
+	if _, err := w.place(w.milkOrder(t)); err != nil {
+		t.Fatal(err)
+	}
+	if a := w.acc.attempts(); a[0].State != accounts.AttemptPlaced || !a[0].BasketPending {
+		t.Fatalf("attempts = %+v", a)
 	}
 }
 
