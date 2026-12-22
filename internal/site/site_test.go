@@ -39,9 +39,11 @@ type fakeAccounts struct {
 	recs map[string]accounts.Record
 	max  int
 
-	writeErr error
-	held     error
-	lost     bool
+	writeErr  error
+	readErr   error
+	createErr error
+	held      error
+	lost      bool
 }
 
 func (f *fakeAccounts) OrderingHeld(string) error { return f.held }
@@ -53,6 +55,9 @@ func (f *fakeAccounts) Create(id string, now time.Time) error {
 	if _, ok := f.recs[id]; ok {
 		return nil
 	}
+	if f.createErr != nil {
+		return f.createErr
+	}
 	if len(f.recs) >= f.max {
 		return accounts.ErrTooManyAccounts
 	}
@@ -63,7 +68,7 @@ func (f *fakeAccounts) Create(id string, now time.Time) error {
 func (f *fakeAccounts) Get(id string) (accounts.Record, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
-	return f.recs[id], nil
+	return f.recs[id], f.readErr
 }
 
 type fakeIDs struct{}

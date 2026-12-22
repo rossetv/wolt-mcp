@@ -146,7 +146,7 @@ func (s *Site) who(w http.ResponseWriter, r *http.Request) (id, email string, ok
 			s.render(w, http.StatusForbidden, view{State: "full"})
 			return "", "", false
 		}
-		s.log.Error("account not made", "account", accounts.ShortID(id), "error", err.Error())
+		s.log.Error("account not made", "account", accounts.ShortID(id), "error", accounts.Pathless(err))
 		s.render(w, http.StatusInternalServerError, view{State: "error"})
 		return "", "", false
 	}
