@@ -21,7 +21,7 @@ func registerOrder(r *registry) {
 			"Wolt requires, and a short-lived single-use code. It orders nothing yet. Give it the store field from find_stores. "+
 			"WARNING: the next step, place_order, creates a REAL order paid with REAL MONEY. Before calling place_order you MUST show the person "+
 			"the store and the total, mention the acknowledgements, and get their clear agreement to that store and total. "+
-			"If it refuses, tell the person why and that they finish the order in the Wolt app.",
+			"If it refuses, tell the person why and do what the answer says next.",
 		false, prepareOrder)
 	writeTool(r, "place_order",
 		"CREATES A REAL ORDER AND CHARGES REAL MONEY ON THE PERSON'S CARD. Use it only after prepare_order, and only after the person has "+

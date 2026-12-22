@@ -86,7 +86,8 @@ func TestTheOrderToolsWarnAboutRealMoney(t *testing.T) {
 		}
 		switch tool.Name {
 		case "prepare_order":
-			if !strings.Contains(tool.Description, "REAL MONEY") || !strings.Contains(tool.Description, "agreement") {
+			if !strings.Contains(tool.Description, "REAL MONEY") || !strings.Contains(tool.Description, "agreement") ||
+				!strings.Contains(tool.Description, "do what the answer says next") || strings.Contains(tool.Description, "Wolt app") {
 				t.Errorf("prepare_order: %s", tool.Description)
 			}
 		case "place_order":
