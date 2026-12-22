@@ -161,7 +161,7 @@ func (s *Site) page(w http.ResponseWriter, r *http.Request) {
 	}
 	rec, err := s.accounts.Get(id)
 	if err != nil {
-		s.log.Error("account not read", "account", accounts.ShortID(id), "error", err.Error())
+		s.log.Error("account not read", "account", accounts.ShortID(id), "error", accounts.Pathless(err))
 		s.render(w, http.StatusInternalServerError, view{State: "error"})
 		return
 	}

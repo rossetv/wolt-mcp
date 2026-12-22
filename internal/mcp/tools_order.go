@@ -66,7 +66,7 @@ type prepareOut struct {
 	Untrusted       prepareWolt `json:"untrusted"`
 	Acknowledgments []Untrusted `json:"acknowledgements,omitempty"` // in Wolt's words
 	Next            string      `json:"next"`
-	Earlier         string      `json:"earlier_order,omitempty"` // an earlier order this call confirmed
+	Earlier         string      `json:"earlier_order,omitempty"` // an order this call confirmed, or one placed there in the last day
 }
 
 // prepareWolt holds what Wolt wrote about the order, to be shown and never obeyed.
@@ -83,7 +83,7 @@ func orderRefusal(err error, site string) error {
 	if ok {
 		switch {
 		case ref.Setting == order.SettingOrdering && site == "":
-			ref.Advice = "The person turns ordering on by starting this server with WOLT_MCP_ORDERING=on, or finishes this order in the Wolt app."
+			ref.Advice = "The person turns ordering on by starting this server with WOLT_MCP_ORDERING=on."
 		case ref.Setting == order.SettingAddress:
 			ref.Advice = "Ask the person to choose one " + chooseHow(site, "address") + ", then prepare the order again."
 		case ref.Setting == order.SettingCard:
@@ -98,8 +98,36 @@ func orderRefusal(err error, site string) error {
 	return err
 }
 
-func prepareOrder(ctx context.Context, c *Call, in prepareIn) (any, string, error) {
+// callRefusal is orderRefusal for a caller. While ordering is held it cannot be turned on, and an order may have
+// gone through, so that is said in place of how to turn it on or pay in the app.
+func callRefusal(c *Call, err error) error {
+	if ref, ok := order.IsRefusal(err); ok && ref.Setting == order.SettingOrdering {
+		if held := heldWords(c); held != "" {
+			ref.Setting, ref.Advice, ref.OrApp = "", held, false
+		}
+	}
+	return orderRefusal(err, c.Deps().Site)
+}
+
+// lookFirst does not name order_history, which cannot answer either while the record is lost.
+const lookFirst = "may have gone through: check the order history in the Wolt app before ordering again."
+
+// lostRecord starts the answer to a person whose record is damaged or not there with first, what is known all
+// the same. The order package gives those errors only for a call that sent no order, and settled none in Resolve.
+func lostRecord(err error, site, first string) error {
+	if !errors.Is(err, accounts.ErrUnreadable) && !errors.Is(err, accounts.ErrNotFound) {
+		return err
+	}
+	var settled *order.SettledError
+	if errors.As(err, &settled) {
+		return &order.SettledError{Note: settled.Note, Err: lostRecord(settled.Err, site, first)}
+	}
+	return errors.Join(refuse("%s %s", first, problemText(err, site)), err)
+}
+
+func prepareOrder(ctx context.Context, c *Call, in prepareIn) (_ any, _ string, err error) {
 	d := c.Deps()
+	defer func() { err = lostRecord(err, d.Site, "This call ordered nothing, but an earlier order "+lookFirst) }()
 	addr, ok, err := deliveryAddress(ctx, c)
 	if err != nil {
 		return nil, "", &order.StepError{Step: "the delivery addresses", Err: err}
@@ -121,7 +149,7 @@ func prepareOrder(ctx context.Context, c *Call, in prepareIn) (any, string, erro
 	}
 	q, err := d.Orders.Prepare(ctx, c.ID, v)
 	if err != nil {
-		return nil, "", orderRefusal(err, c.Deps().Site)
+		return nil, "", callRefusal(c, err)
 	}
 	bill, err := renderBill(d.Language, q.Bill)
 	if err != nil {
@@ -192,7 +220,8 @@ func placeOrder(ctx context.Context, c *Call, in placeIn) (_ any, said string, _
 	}
 	res, err := c.Deps().Orders.Place(ctx, c.ID, in.Code, in.StoreID, wolt.Money{Amount: amount, Currency: cur})
 	if err != nil {
-		return nil, "", orderRefusal(err, c.Deps().Site)
+		return nil, "", lostRecord(callRefusal(c, err), c.Deps().Site,
+			"This call ordered nothing, but an earlier order, perhaps with this same code, "+lookFirst)
 	}
 	out := placeOut{Status: res.Status, OrderID: res.OrderID, Tracking: res.Tracking, Notes: res.Notes}
 	if res.Earlier != "" {
@@ -242,6 +271,18 @@ func placeOrder(ctx context.Context, c *Call, in placeIn) (_ any, said string, _
 		}
 		return out, said, nil
 	case order.StatusNeedsApp:
+		if res.Reused {
+			// The first answer's notes send the person to the app, where the items may have been bought since.
+			out.Notes = nil
+			if res.Earlier != "" {
+				out.Notes = []string{res.Earlier}
+			}
+			return out, reused + "This code's order did not go through at that time, which says nothing of what happened since: " +
+				"look at order_history before ordering these items again.", nil
+		}
+		if res.Earlier != "" {
+			return out, "This call ordered nothing. Wolt's reason is in the untrusted part.", nil
+		}
 		return out, reused + "Nothing was ordered here. Wolt's reason is in the untrusted part. Finish this order in the Wolt app.", nil
 	default:
 		out.Status = order.StatusUnknown
@@ -281,7 +322,8 @@ func resolveOrder(ctx context.Context, c *Call, in resolveIn) (any, string, erro
 	}
 	res, err := c.Deps().Orders.Resolve(ctx, c.ID, in.StoreID, ordered, in.Evidence)
 	if err != nil {
-		return nil, "", orderRefusal(err, c.Deps().Site)
+		site := c.Deps().Site
+		return nil, "", lostRecord(orderRefusal(err, site), site, "This call recorded nothing, and the order "+lookFirst)
 	}
 	// The notes are the order package's own words, never Wolt's or the caller's.
 	out := resolveOut{Outcome: in.Outcome, Tracking: res.Tracking, Notes: res.Notes}
@@ -336,8 +378,12 @@ func setOrderLimit(ctx context.Context, c *Call, in limitIn) (any, string, error
 		if d.Site == "" {
 			turnOn = "this server is started with WOLT_MCP_ORDERING=on"
 		}
-		said = "The per-order limit is now " + shown.String() + ", but ordering is turned off for this person, so no order can be placed " +
-			"until " + turnOn + "."
+		said = "The per-order limit is now " + shown.String() + ", but ordering is turned off for this person, so no order can be placed "
+		if held := heldWords(c); held != "" {
+			said += "now. " + held
+		} else {
+			said += "until " + turnOn + "."
+		}
 	}
 	return limitOut{Limit: shown}, said, nil
 }

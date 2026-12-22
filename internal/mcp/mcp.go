@@ -48,14 +48,16 @@ type Deps struct {
 	Accounts Accounts
 	Wolt     *wolt.Client // search, baskets and history
 	Shop     Shop
-	Orders   Orders // used only when Ordering is on
+	Orders   Orders // with Ordering off only its Unclear is used
 	IDs      AccountIDs
 	Pictures Pictures        // the one shared picture fetcher
 	Check    *access.Checker // web mode
 	Site     string          // the site's address, told to people who must link
 	Language string          // Wolt's language for links
 	Ordering bool            // the ordering tools exist only when this is on
-	Log      *slog.Logger
+	// OrderingHeld gives an *accounts.HeldError while ordering cannot be turned on for the account. It reads every record.
+	OrderingHeld func(accountID string) error
+	Log          *slog.Logger
 }
 
 // registry is what a tools_*.go file registers into.

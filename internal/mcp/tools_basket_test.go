@@ -651,7 +651,7 @@ func TestABasketAtAStoreWithAnUnclearOrderCarriesAWarning(t *testing.T) {
 	}{
 		"unclear":           {ordering: true, want: "may have gone through"},
 		"unreadable record": {ordering: true, err: errors.New("disk"), want: "could not be checked", corner: "could not be checked"},
-		"ordering off":      {},
+		"ordering off":      {want: "may have gone through"},
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()

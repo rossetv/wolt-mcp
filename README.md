@@ -84,7 +84,7 @@ Environment variables in `deploy/.env`. A missing or wrong one is named in the l
 | `WOLT_MCP_LISTEN` / `HEALTH_LISTEN` | `:8080` / `127.0.0.1:8081` | Site and `/mcp`; health check |
 
 A damaged record is set aside as `<id>.json.unreadable` when its owner next opens the site; a start removes it once it was last saved, and replaced by a record the key opens, over 120 days ago.
-Records made with another key stay as `<id>.json`. If that key is gone for good, delete them, but only a day after their last save: until then they keep ordering off, because an order in them may have gone through.
+Records made with another key stay as `<id>.json`. If that key is gone for good, delete them, but only a day after their last save: until then they keep ordering off, because an order in them may have gone through. If you put an old key back and anything was ordered under the other one, check your Wolt order history before ordering again.
 
 ## Contributing
 

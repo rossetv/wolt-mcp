@@ -117,6 +117,26 @@ func words(o updateOut) map[string]string {
 	return m
 }
 
+func TestUpdateSaysToCheckTheHistoryWhileOrderingIsHeld(t *testing.T) {
+	t.Parallel()
+	const want = "check the Wolt order history before paying or ordering again."
+	c := updEnv(t, &updAccounts{})
+	c.d.OrderingHeld = func(string) error {
+		return &accounts.HeldError{Until: time.Date(2026, 12, 23, 9, 30, 0, 0, time.UTC)}
+	}
+
+	out, said, err := updateBasket(t.Context(), c, UpdateIn{Store: updStore, Lines: []UpdateLine{{ItemID: updMilk, Quantity: qty(1)}}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, got := range []string{said, out.(updateOut).Basket.Warning} {
+		// No date: this server's setting keeps ordering off, whatever the records say.
+		if !strings.Contains(got, want) || strings.Contains(got, "turned on") {
+			t.Errorf("held: %q", got)
+		}
+	}
+}
+
 func TestUpdateSaysOneWordForEachLineAndOneBadLineStopsNoOther(t *testing.T) {
 	t.Parallel()
 	c := updEnv(t, &updAccounts{})
@@ -497,5 +517,21 @@ func TestAWoltRequestThatFailsIsNamedInTheAnswerAndTheLog(t *testing.T) {
 				t.Errorf("said %q", said)
 			}
 		})
+	}
+}
+
+func TestUpdateReadsTheStorePageOnce(t *testing.T) {
+	t.Parallel()
+	wolts := devwolt.New(devwolt.Options{})
+	var pages atomic.Int32
+	c := updEnvVia(t, &updAccounts{}, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if strings.HasSuffix(r.URL.Path, "/dynamic/") {
+			pages.Add(1)
+		}
+		wolts.ServeHTTP(w, r)
+	}))
+	out := runUpdate(t, c, UpdateLine{ItemID: milkID, Quantity: qty(1)})
+	if n := pages.Load(); n != 1 || !out.Basket.Priced {
+		t.Errorf("%d store page reads, priced %v", n, out.Basket.Priced)
 	}
 }

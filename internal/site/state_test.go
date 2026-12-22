@@ -151,6 +151,23 @@ func TestAFailedActionSaysWhatReallyFailedAndLogsItWithoutSecrets(t *testing.T) 
 	}
 }
 
+func TestAnAccountThatCannotBeMadeOrReadIsLoggedWithoutItsFile(t *testing.T) {
+	t.Parallel()
+	const path = "/data/accounts/idalexexample.com.json"
+	disk := &fs.PathError{Op: "open", Path: path, Err: syscall.ENOSPC}
+	for name, fail := range map[string]func(*fakeAccounts){
+		"made": func(f *fakeAccounts) { f.createErr = disk },
+		"read": func(f *fakeAccounts) { f.readErr = disk },
+	} {
+		g := newRig(t, true, fakeChoices{}, 5)
+		fail(g.accs)
+		g.get(t, "alex@example.com", access.Site)
+		if strings.Contains(g.log.String(), path) || !strings.Contains(g.log.String(), "no space left") {
+			t.Errorf("%s, log:\n%s", name, g.log)
+		}
+	}
+}
+
 // The errors come from the real client, so a change to how it words a 429 is caught.
 func TestWoltLimitingASignInIsNotCalledSilence(t *testing.T) {
 	t.Parallel()

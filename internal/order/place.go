@@ -4,11 +4,9 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"io/fs"
 	"log/slog"
 	"maps"
 	"net/http"
-	"os"
 	"slices"
 	"strconv"
 	"strings"
@@ -79,7 +77,8 @@ type Result struct {
 	Reused bool
 	// BasketLeft is set on a placed order whose basket could not be removed.
 	BasketLeft bool
-	// Earlier says that this call settled an earlier order at the store as placed; it is not recorded.
+	// Earlier says that this call settled an earlier order at the store as placed or, when nothing was
+	// ordered, names one placed there within the last day; it is not recorded.
 	Earlier string
 }
 
@@ -122,6 +121,12 @@ type Placer struct {
 	SendTimeout time.Duration
 	// Now is the clock; time.Now when nil.
 	Now func() time.Time
+	// Stop is closed when the server begins to stop: no order is begun after that, and one begun that
+	// has not left for Wolt is not sent.
+	Stop <-chan struct{}
+	// OrderingOff is set on a server without the ordering tools, so that Unclear, which needs only
+	// Attempts and is all that is used there, names none of them.
+	OrderingOff bool
 }
 
 func (p *Placer) now() time.Time {
@@ -142,7 +147,12 @@ func refusePlace(advice, format string, a ...any) error {
 	return &Refusal{Reason: fmt.Sprintf(format, a...), Verb: VerbPlace, Advice: advice}
 }
 
-func unreadable(verb string) error {
+// unreadable stops a call for which the record could not be read. A record that is damaged or not there
+// stays so, and is handed on as itself: only the caller knows where the person puts that right.
+func unreadable(verb string, err error) error {
+	if errors.Is(err, accounts.ErrUnreadable) || errors.Is(err, accounts.ErrNotFound) {
+		return err
+	}
 	return &Refusal{Verb: verb, Reason: "the person's earlier orders could not be read", Advice: "Try again shortly."}
 }
 
@@ -169,7 +179,7 @@ func (p *Placer) preview(ctx context.Context, account string, v shop.Venue, verb
 	}
 	rec, err := p.Attempts.Get(account)
 	if err != nil {
-		return Quote{}, unreadable(verb)
+		return Quote{}, unreadable(verb, err)
 	}
 	if accounts.BasketOrdered(&rec, q.Bill.Basket.ID) {
 		return Quote{}, basketOrdered(verb)
@@ -177,45 +187,45 @@ func (p *Placer) preview(ctx context.Context, account string, v shop.Venue, verb
 	return q, nil
 }
 
-// findOut is what to do about an order whose outcome is not known.
-const findOut = "Find out whether it went through before ordering here again: check order_history first, and any other tools " +
-	"you have, such as an order confirmation or receipt email from Wolt, or a card transaction for about that total around " +
-	"that time. An order missing from order_history is not proof that nothing was ordered: Wolt can take a while to list a new one. " +
-	"Tell the person what you found, then call resolve_order with it. If nothing settles it, ask the person to look in the Wolt app."
+const (
+	// findOut is what to do about an order whose outcome is not known.
+	findOut = howToFindOut + "Tell the person what you found, then call resolve_order with it. " + unsettled
+	// findOutOff is the same on a server without the ordering tools.
+	findOutOff = "This warning stays until ordering is turned on for this server and the outcome is recorded; once the person has looked " +
+		"in the Wolt app, go by what they found there. " + howToFindOut + "Tell the person what you found. " + unsettled
+
+	howToFindOut = "Find out whether it went through before ordering here again: check order_history first, and any other tools " +
+		"you have, such as an order confirmation or receipt email from Wolt, or a card transaction for about that total around " +
+		"that time. An order missing from order_history is not proof that nothing was ordered: Wolt can take a while to list a new one. "
+	unsettled = "If nothing settles it, ask the person to look in the Wolt app."
+)
 
 // Prepare prices the person's basket at the store and, when the order can be placed safely, keeps
 // a quote under a new single-use code. It refuses while an earlier order at the store is not
-// settled. A refusal is a *Refusal. When the call first recorded an earlier order there as placed, or
-// a placed one's basket as gone, the quote's Earlier says so, and a failure is a *SettledError. Earlier
-// also names an order placed there within the last day.
+// settled. A refusal is a *Refusal, except that a record that is damaged or not there is given as its
+// accounts error, here and in Place and Resolve. When the call first recorded an earlier order there as placed, or
+// a placed one's basket as gone, the quote's Earlier says so, and a failure is a *SettledError. Both
+// also name an order placed there within the last day.
 func (p *Placer) Prepare(ctx context.Context, account string, v shop.Venue) (q Quote, err error) {
 	defer shop.Lock(account, v.ID)()
 	settled, err := p.gate(ctx, account, v.ID, VerbPrepare)
 	defer func() {
-		if settled == nil {
-			return
-		}
-		if err == nil {
+		switch {
+		case err != nil:
+			err = p.withPlaced(account, v.ID, settled, err)
+		case settled != nil:
 			q.Earlier = earlierPlaced(*settled)
-			return
 		}
-		if ref, ok := IsRefusal(err); ok && ref.Reason == noBasket {
-			ref.Advice = "Add items with update_basket only if the person wants to order something more."
-		}
-		err = &SettledError{Note: earlierPlaced(*settled), Err: err}
 	}()
 	if err != nil {
 		return Quote{}, err
 	}
 	rec, err := p.Attempts.Get(account)
 	if err != nil {
-		return Quote{}, unreadable(VerbPrepare)
+		return Quote{}, unreadable(VerbPrepare, err)
 	}
 	q, err = p.preview(ctx, account, v, VerbPrepare)
 	if err != nil {
-		if ref, ok := IsRefusal(err); ok && ref.Reason == noBasket {
-			p.namePlaced(account, v.ID, ref)
-		}
 		return Quote{}, err
 	}
 	for _, a := range rec.Attempts {
@@ -230,11 +240,11 @@ func (p *Placer) Prepare(ctx context.Context, account string, v shop.Venue) (q Q
 	return q, err
 }
 
-// justPlacedAt gives the latest attempt at the store when it is an order placed within justPlaced.
+// justPlacedAt gives the latest order placed at the store, if that was within justPlaced.
 func (p *Placer) justPlacedAt(rec accounts.Record, storeID string) (accounts.Attempt, bool) {
 	var last accounts.Attempt
 	for _, a := range rec.Attempts {
-		if a.Store == storeID && !a.StartedAt.Before(last.StartedAt) {
+		if a.Store == storeID && a.State == accounts.AttemptPlaced && !a.StartedAt.Before(last.StartedAt) {
 			last = a
 		}
 	}
@@ -246,17 +256,45 @@ func placedHere(a accounts.Attempt) string {
 	return "An order was placed here: " + startedFor(a) + ". See it with order_history, and "
 }
 
-// namePlaced changes a no-basket refusal when an order was just placed at the store: its basket is
-// gone for that reason, and filling it again may buy things twice.
-func (p *Placer) namePlaced(account, storeID string, ref *Refusal) {
+// notAgain ends placedHere where nothing was ordered: the basket may hold what was just bought.
+const notAgain = "do not order the same things again, here or in the Wolt app, unless the person wants a second order."
+
+// lastPlaced is justPlacedAt on the record as it is now.
+func (p *Placer) lastPlaced(account, storeID string) (accounts.Attempt, bool) {
 	rec, err := p.Attempts.Get(account)
 	if err != nil {
-		return
+		return accounts.Attempt{}, false
 	}
-	if last, ok := p.justPlacedAt(rec, storeID); ok {
-		ref.Advice = placedHere(last) + "do not order the same things again unless the person wants a second order; " +
-			"only then add items with update_basket and prepare again."
+	return p.justPlacedAt(rec, storeID)
+}
+
+// withPlaced adds to the failure of a call the order that stands at the store: the one the call settled,
+// else one placed there within the last day. A refusal then no longer sends the person to the app to pay.
+func (p *Placer) withPlaced(account, storeID string, settled *settledAttempt, err error) error {
+	last, ok := p.lastPlaced(account, storeID)
+	if !ok && settled == nil {
+		return err
 	}
+	if ref, ok := IsRefusal(err); ok {
+		told := *ref // the first may be kept with its code
+		told.OrApp = false
+		switch {
+		case told.Reason == noBasket:
+			told.Advice = "Add items with update_basket only if the person wants to order something more."
+		case told.Advice == "":
+			told.Advice = "This call ordered nothing."
+		}
+		err = &told
+	}
+	if settled != nil {
+		return &SettledError{Note: earlierPlaced(*settled), Err: err}
+	}
+	// Some refusals are about that order and name it themselves.
+	id := checked(last.OrderID)
+	if strings.Contains(err.Error(), startedFor(last)) || (id != "" && strings.Contains(err.Error(), id)) {
+		return err
+	}
+	return &SettledError{Note: placedHere(last) + notAgain, Err: err}
 }
 
 // startedFor names the order of an attempt, with when it was started and its total.
@@ -264,25 +302,37 @@ func startedFor(a accounts.Attempt) string {
 	return fmt.Sprintf("%s, started %s for %s", named("order", checked(a.OrderID)), a.StartedAt.UTC().Format("2006-01-02 15:04 UTC"), moneyText(a.Total))
 }
 
-// Unclear gives the warnings to show, keyed by the ids asked about: a store's where an order may have
-// gone through, and a basket's own where an order was placed from it and it is still there. It only reads the record: it takes no store lock, so it does not wait for an order being sent.
+// Unclear gives the warnings to show, keyed by the ids asked about, which are those of baskets that
+// are there and of their stores: a store's where an order may have gone through or was placed within
+// the last day, and a basket's own where an order was placed from it. An order is named once. It only
+// reads the record: it takes no store lock, so it does not wait for an order being sent.
 func (p *Placer) Unclear(_ context.Context, account string, ids ...string) (map[string]string, error) {
 	rec, err := p.Attempts.Get(account)
 	if err != nil {
 		return nil, fmt.Errorf("order: reading the earlier orders: %w", err)
 	}
+	settle, leftover := findOut, "do not order it again. "+basketWayOut
+	if p.OrderingOff {
+		settle = findOutOff
+		leftover = "it may still hold those things. Before it is paid for in the Wolt app, look at order_history with the person and take out what was already ordered."
+	}
 	out := map[string]string{}
 	for _, a := range rec.Attempts {
 		if (a.State == accounts.AttemptSending || a.State == accounts.AttemptUnknown) && slices.Contains(ids, a.Store) {
-			out[a.Store] = "A" + strings.TrimPrefix(mayHaveGone(a), "a") + ". " + findOut
+			out[a.Store] = "A" + strings.TrimPrefix(mayHaveGone(a), "a") + ". " + settle
 		}
 		if a.State == accounts.AttemptPlaced && a.BasketPending && slices.Contains(ids, a.BasketID) {
 			as := ""
 			if checked(a.OrderID) != "" {
 				as = " as order " + a.OrderID
 			}
-			out[a.BasketID] = "This basket was already ordered" + as + ": do not pay for it again in the Wolt app or order it again. " +
-				"Clear it with clear_baskets."
+			out[a.BasketID] = "This basket was already ordered" + as + ": " + leftover
+		}
+	}
+	for _, id := range ids {
+		last, ok := p.justPlacedAt(rec, id)
+		if ok && out[id] == "" && (!last.BasketPending || !slices.Contains(ids, last.BasketID)) {
+			out[id] = placedHere(last) + "make sure that this basket is meant to be another one."
 		}
 	}
 	return out, nil
@@ -303,7 +353,8 @@ func mayHaveGone(a accounts.Attempt) string {
 // and finishes even if ctx is cancelled. A code already used is answered from its attempt on the
 // record, even after a restart. A refusal is a *Refusal or one of the Err values of Quotes. When the
 // call first recorded an earlier code's order at the store as placed, or its basket as gone, it sends
-// nothing: a used code's result says so in Earlier, and a failure is a *SettledError. Nor does it send
+// nothing: a used code's result says so in Earlier, and a failure is a *SettledError. Both also name an
+// order placed there within the last day when this call ordered nothing. Nor does it send
 // anything when the record shows an order placed at the store that it did not show when the code was made.
 func (p *Placer) Place(ctx context.Context, account, code, storeID string, total wolt.Money) (res Result, err error) {
 	defer shop.Lock(account, storeID)()
@@ -316,16 +367,23 @@ func (p *Placer) Place(ctx context.Context, account, code, storeID string, total
 	}
 	defer func() {
 		switch {
-		case settled == nil:
 		case err != nil:
-			err = &SettledError{Note: earlierPlaced(*settled), Err: err}
-		default:
+			err = p.withPlaced(account, storeID, settled, err)
+			return
+		case settled != nil:
 			res.Earlier = earlierPlaced(*settled)
+		case res.Status == StatusNeedsApp:
+			if last, ok := p.lastPlaced(account, storeID); ok {
+				res.Earlier = placedHere(last) + notAgain
+			}
+		}
+		if res.Status == StatusNeedsApp && res.Earlier != "" {
+			res.Notes = []string{"Nothing was ordered with this code."}
 		}
 	}()
 	rec, err := p.Attempts.Get(account)
 	if err != nil {
-		return Result{}, unreadable(VerbPlace)
+		return Result{}, unreadable(VerbPlace, err)
 	}
 	if a := accounts.FindAttempt(&rec, accounts.AttemptKey(code)); a != nil {
 		if a.Store != storeID {
@@ -417,7 +475,7 @@ func (p *Placer) Resolve(ctx context.Context, account, storeID string, ordered b
 	defer shop.Lock(account, storeID)()
 	rec, err := p.Attempts.Get(account)
 	if err != nil {
-		return Result{}, unreadable(VerbResolve)
+		return Result{}, unreadable(VerbResolve, err)
 	}
 	var open *accounts.Attempt
 	for i := range rec.Attempts {
@@ -468,7 +526,7 @@ func (p *Placer) Resolve(ctx context.Context, account, storeID string, ordered b
 	id := checked(a.OrderID)
 	res := Result{Status: StatusPlaced, OrderID: id, Agreed: a.Total, Tracking: wolt.OrderLink(p.lang(), id),
 		Notes: []string{"Recorded that the order went through. Nothing new was sent.", agreedTotalNote(a.Total)}}
-	end, err := p.removeBasket(ctx, account, a, nil)
+	end, err := p.removeBasket(ctx, account, a, unchangedSince(a))
 	switch {
 	case errors.Is(err, errBasketChanged):
 		res.BasketLeft = true
@@ -494,7 +552,7 @@ func (p *Placer) Resolve(ctx context.Context, account, storeID string, ordered b
 func (p *Placer) gate(ctx context.Context, account, storeID, verb string) (settled *settledAttempt, err error) {
 	rec, err := p.Attempts.Get(account)
 	if err != nil {
-		return nil, unreadable(verb)
+		return nil, unreadable(verb, err)
 	}
 	defer func() {
 		// A code made before the order can still match its basket, back under a new id.
@@ -516,7 +574,7 @@ func (p *Placer) gate(ctx context.Context, account, storeID, verb string) (settl
 				settled = placed
 			}
 		case a.State == accounts.AttemptPlaced && a.BasketPending:
-			end, err := p.removeBasket(ctx, account, a, nil)
+			end, err := p.removeBasket(ctx, account, a, unchangedSince(a))
 			if err != nil {
 				return settled, basketLeft(verb, a, err)
 			}
@@ -582,7 +640,7 @@ func (p *Placer) settleOpen(ctx context.Context, account string, a accounts.Atte
 	}
 	rec, err := p.Attempts.Get(account)
 	if err != nil {
-		return nil, unreadable(verb)
+		return nil, unreadable(verb, err)
 	}
 	for _, o := range rec.Attempts {
 		if o.Key != a.Key && o.OrderID == a.OrderID {
@@ -608,7 +666,9 @@ func (p *Placer) settleOpen(ctx context.Context, account string, a accounts.Atte
 		if err != nil {
 			return nil, unrecorded(verb)
 		}
-		end, err := p.removeBasket(ctx, account, placed, nil)
+		end, err := p.removeBasket(ctx, account, placed, func(b wolt.Basket) bool {
+			return unchangedSince(placed)(b) || holdsDetails(b, t.Items)
+		})
 		if err != nil {
 			return nil, basketLeft(verb, placed, err)
 		}
@@ -645,7 +705,7 @@ func (p *Placer) settle(account, key string, ordered bool, outcome, evidence str
 		return nil
 	})
 	if err != nil {
-		slog.Error("order: could not record what became of an attempt", "account", accounts.ShortID(account), "error", pathless(err))
+		slog.Error("order: could not record what became of an attempt", "account", accounts.ShortID(account), "error", accounts.Pathless(err))
 	}
 	return out, err
 }
@@ -718,7 +778,7 @@ func (p *Placer) namedOrderGone(ctx context.Context, account string, a accounts.
 func (p *Placer) noLaterOrder(ctx context.Context, account string, a accounts.Attempt) error {
 	rec, err := p.Attempts.Get(account)
 	if err != nil {
-		return unreadable(VerbResolve)
+		return unreadable(VerbResolve, err)
 	}
 	// An order that a placed attempt at this store has on record is that attempt's, not this one's.
 	// An id on an attempt elsewhere, or one not placed, is only what Wolt named, which proves nothing.
@@ -858,6 +918,11 @@ func (p *Placer) send(ctx context.Context, account, code string, q Quote, seen a
 					"before it was known that an earlier order at this store went through: " + startedFor(a)}
 			}
 		}
+		select {
+		case <-p.Stop:
+			return &Refusal{Reason: "the server is stopping, so nothing was ordered", Advice: "Try again shortly: " + prepareAgain}
+		default:
+		}
 		return accounts.BeginAttempt(r, accounts.Attempt{
 			Key: key, Store: q.StoreID, Total: q.Total, StoreName: q.StoreName, BasketID: q.Bill.Basket.ID, StartedAt: started})
 	})
@@ -873,7 +938,7 @@ func (p *Placer) send(ctx context.Context, account, code string, q Quote, seen a
 			Reason: "another order at this store was made or settled while this one was being priced, so nothing was sent by this call",
 			Advice: "Look at order_history and tell the person before preparing anything again: a new order could buy the same things twice."}
 	case err != nil:
-		slog.Error("order: could not record an attempt, so nothing was sent", "account", accounts.ShortID(account), "error", pathless(err))
+		slog.Error("order: could not record an attempt, so nothing was sent", "account", accounts.ShortID(account), "error", accounts.Pathless(err))
 		return Result{Status: StatusNeedsApp, Reason: "the order could not be recorded, so nothing was ordered"}, nil
 	}
 
@@ -963,7 +1028,7 @@ func (p *Placer) purchaseRequest(q Quote) wolt.PurchaseRequest {
 		VenueID: b.VenueID, Country: b.Country, Currency: q.Total.Currency,
 		ReturnURL: ret + "/checkout", PreEstimate: q.PreEstimate,
 		Items: q.Items, CardID: q.Card.ID, DeliveryInfoID: q.Address.ID,
-		Total: q.Total.Amount, DeliveryPrice: q.DeliveryPrice, CheckoutID: q.Bill.Checkout.ID,
+		Total: q.Total.Amount, DeliveryPrice: q.DeliveryPrice, CheckoutID: q.Bill.Checkout.ID, Stop: p.Stop,
 	}
 }
 
@@ -986,7 +1051,9 @@ func (p *Placer) placed(ctx context.Context, account string, q Quote, a accounts
 	if res.Agreed.Amount != 0 {
 		res.Notes = append(res.Notes, agreedTotalNote(res.Agreed))
 	}
-	end, err := p.removeBasket(ctx, account, a, q.Bill.Basket.Items)
+	end, err := p.removeBasket(ctx, account, a, func(b wolt.Basket) bool {
+		return holdsLines(b, q.Bill.Basket.Items)
+	})
 	switch {
 	case errors.Is(err, errBasketChanged):
 		res.BasketLeft = true
@@ -1009,34 +1076,62 @@ var errBasketChanged = errors.New("order: the basket was, or may have been, chan
 // itself, another when a basket with another id is there.
 type basketEnd struct{ removed, another bool }
 
-// onlyOrdered reports whether b is known to hold nothing but what the attempt ordered: by the lines
-// ordered, just after the purchase, and later, when ordered is nil, by the time Wolt gives for its
-// last change.
-func onlyOrdered(b wolt.Basket, a accounts.Attempt, ordered []wolt.BasketItem) bool {
-	if ordered == nil {
-		// Wolt's time is in whole seconds, so a change in the second of the start may be a later one.
-		return b.Updated > 0 && b.Updated < a.StartedAt.Unix()
+// unchangedSince vouches for a basket that Wolt says was last changed well before the attempt. What the
+// person added while the order was priced, or while this server's clock ran ahead of Wolt's, can bear a
+// time shortly before its start.
+func unchangedSince(a accounts.Attempt) func(wolt.Basket) bool {
+	return func(b wolt.Basket) bool {
+		return b.Updated > 0 && b.Updated < a.StartedAt.Add(-clockSkew).Unix()
 	}
-	return maps.Equal(lineCounts(b.Items), lineCounts(ordered))
 }
 
 type itemCount struct {
-	id    string
-	count int
+	id           string
+	count, grams int
+	options      string
 }
 
-// lineCounts is how many lines there are of each item and count, in whatever order they come.
+// lineCounts is how many lines there are of each item, amount and options, in whatever order they come.
+// Options are told apart as Wolt wrote them: the same ones written another way only keep a basket.
 func lineCounts(items []wolt.BasketItem) map[itemCount]int {
 	n := map[itemCount]int{}
 	for _, l := range items {
-		n[itemCount{l.ID, l.Count}]++
+		c := itemCount{id: l.ID, count: l.Count}
+		if l.Weighted != nil {
+			c.grams = l.Weighted.PurchasedGrams
+		}
+		if string(l.Options) != "[]" {
+			c.options = string(l.Options)
+		}
+		n[c]++
 	}
 	return n
 }
 
+// holdsLines reports whether b holds just these lines.
+func holdsLines(b wolt.Basket, lines []wolt.BasketItem) bool {
+	return maps.Equal(lineCounts(b.Items), lineCounts(lines))
+}
+
+// holdsDetails reports whether b holds just the lines of an order's details, which give neither a
+// line's weight nor its options, so a basket with such a line is not vouched for.
+func holdsDetails(b wolt.Basket, items []wolt.OrderItem) bool {
+	for _, l := range b.Items {
+		if l.Weighted != nil || (len(l.Options) > 0 && string(l.Options) != "[]") {
+			return false
+		}
+	}
+	lines := make([]wolt.BasketItem, len(items))
+	for i, l := range items {
+		lines[i] = wolt.BasketItem{ID: l.ID, Count: l.Count}
+	}
+	return holdsLines(b, lines)
+}
+
 // removeBasket removes the basket a placed attempt was made from, if Wolt still lists it, and then
-// records that it is gone. One that onlyOrdered does not vouch for stays, as errBasketChanged.
-func (p *Placer) removeBasket(ctx context.Context, account string, a accounts.Attempt, ordered []wolt.BasketItem) (basketEnd, error) {
+// records that it is gone. One that onlyOrdered does not vouch for, as holding nothing but what was
+// ordered, stays, as errBasketChanged.
+func (p *Placer) removeBasket(ctx context.Context, account string, a accounts.Attempt, onlyOrdered func(wolt.Basket) bool) (basketEnd, error) {
 	var end basketEnd
 	if a.BasketID == "" {
 		return end, nil
@@ -1052,7 +1147,7 @@ func (p *Placer) removeBasket(ctx context.Context, account string, a accounts.At
 				end.another = end.another || (b.VenueID == a.Store && len(b.Items) > 0)
 				continue
 			}
-			if !onlyOrdered(b, a, ordered) {
+			if !onlyOrdered(b) {
 				return errBasketChanged
 			}
 			if err := p.Wolt.DeleteBaskets(ctx, tok, []string{a.BasketID}); err != nil {
@@ -1072,7 +1167,7 @@ func (p *Placer) removeBasket(ctx context.Context, account string, a accounts.At
 		return nil
 	})
 	if err != nil {
-		slog.Error("order: could not record that a basket is gone", "account", accounts.ShortID(account), "error", pathless(err))
+		slog.Error("order: could not record that a basket is gone", "account", accounts.ShortID(account), "error", accounts.Pathless(err))
 	}
 	return end, nil
 }
@@ -1120,24 +1215,10 @@ func (p *Placer) finish(account, key string, state accounts.AttemptState, orderI
 		return nil
 	})
 	if err != nil {
-		slog.Error("order: could not record the end of an attempt", "account", accounts.ShortID(account), "error", pathless(err))
+		slog.Error("order: could not record the end of an attempt", "account", accounts.ShortID(account), "error", accounts.Pathless(err))
 		return accounts.Attempt{}
 	}
 	return kept
-}
-
-// pathless is err as it may be logged: a file error's text names the record's file, which holds the
-// folder and the whole account id.
-func pathless(err error) error {
-	var at *fs.PathError
-	if errors.As(err, &at) {
-		return fmt.Errorf("%s: %w", at.Op, at.Err)
-	}
-	var link *os.LinkError
-	if errors.As(err, &link) {
-		return fmt.Errorf("%s: %w", link.Op, link.Err)
-	}
-	return err
 }
 
 // checked is id when it is shaped like a Wolt id, else "".

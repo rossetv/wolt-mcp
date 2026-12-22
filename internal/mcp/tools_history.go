@@ -160,6 +160,9 @@ func isNotFound(err error) bool {
 	return errors.As(err, &st) && st.Status == http.StatusNotFound
 }
 
+// noList is for an answer with no orders that does not show there are none.
+const noList = "Wolt gave no list of orders, so nothing can be told from this: look in the Wolt app."
+
 type historyOut struct {
 	Orders []orderView `json:"orders"`
 }
@@ -172,12 +175,14 @@ func orderHistory(ctx context.Context, c *Call, in historyIn) (any, string, erro
 	limit = min(limit, maxOrders)
 	d := c.Deps()
 	out := historyOut{Orders: []orderView{}}
+	more := false
 	err := c.Session(ctx, func(ctx context.Context, tok string) error {
 		out.Orders = out.Orders[:0]
-		all, err := d.Wolt.OrderHistory(ctx, tok, limit)
+		all, older, err := d.Wolt.HistoryPage(ctx, tok, limit)
 		if err != nil {
 			return err
 		}
+		more = older
 		live := 0
 		for _, o := range all {
 			v := historyView(d.Language, o)
@@ -206,6 +211,9 @@ func orderHistory(ctx context.Context, c *Call, in historyIn) (any, string, erro
 		return nil, "", err
 	}
 	if len(out.Orders) == 0 {
+		if more {
+			return out, noList, nil
+		}
 		return out, "There are no orders yet.", nil
 	}
 	return out, fmt.Sprintf("%d order(s), newest first. To order the same again, pass the item ids and quantities (grams for items sold by weight) to update_basket. "+
@@ -231,6 +239,7 @@ func trackView(lang string, t *wolt.Tracking) orderView {
 func trackOrder(ctx context.Context, c *Call, in trackIn) (any, string, error) {
 	d := c.Deps()
 	out := trackOut{Orders: []orderView{}}
+	more, listed := false, 0
 	err := c.Session(ctx, func(ctx context.Context, tok string) error {
 		out.Orders = out.Orders[:0]
 		if in.OrderID != "" {
@@ -246,10 +255,11 @@ func trackOrder(ctx context.Context, c *Call, in trackIn) (any, string, error) {
 			out.Orders = append(out.Orders, trackView(d.Language, t))
 			return nil
 		}
-		all, err := d.Wolt.OrderHistory(ctx, tok, 50)
+		all, older, err := d.Wolt.HistoryPage(ctx, tok, 50)
 		if err != nil {
 			return err
 		}
+		more, listed = older, len(all)
 		live := 0
 		for _, o := range all {
 			if !o.Active {
@@ -283,6 +293,10 @@ func trackOrder(ctx context.Context, c *Call, in trackIn) (any, string, error) {
 		return nil, "", err
 	}
 	if len(out.Orders) == 0 {
+		// Older orders past a full page are delivered ones; only a missing list leaves this unknown.
+		if more && listed == 0 {
+			return out, noList, nil
+		}
 		return out, "No orders are on their way.", nil
 	}
 	return out, fmt.Sprintf("%d order(s). The status is in Wolt's words; give the delivery code to the courier if one is shown.", len(out.Orders)) + countNote(out.Orders), nil

@@ -77,6 +77,9 @@ type PurchaseRequest struct {
 	PreEstimate    string // the delivery estimate the checkout showed, such as "30-40"
 	Browser        BrowserInfo
 
+	// Stop, once closed, keeps an order that has not left yet from being sent. One that has left goes on.
+	Stop <-chan struct{}
+
 	// Fresh ones are made when empty; a test sets them to get the same body twice.
 	Nonce    string
 	DeviceID string
@@ -158,6 +161,8 @@ func newUUID() string {
 	return fmt.Sprintf("%x-%x-%x-%x-%x", b[0:4], b[4:6], b[6:8], b[8:10], b[10:])
 }
 
+var errStopping = errors.New("the server is stopping, so nothing was ordered")
+
 var errPurchaseRequest = errors.New("wolt: the purchase request is incomplete")
 
 func (c *Client) purchaseBody(r PurchaseRequest) (purchaseBody, error) {
@@ -235,7 +240,7 @@ type Outcome struct {
 }
 
 // Purchase places the order, once. It never retries, whatever the answer. It sends nothing unless
-// the client was built with WithOrdering.
+// the client was built with WithOrdering, nor once r.Stop is closed.
 func (c *Client) Purchase(ctx context.Context, tok string, r PurchaseRequest) Outcome {
 	refused := func(why string) Outcome { return Outcome{Kind: OutcomeRefused, Reason: why} }
 	if !c.ordering {
@@ -248,15 +253,36 @@ func (c *Client) Purchase(ctx context.Context, tok string, r PurchaseRequest) Ou
 	if err != nil {
 		return refused(err.Error())
 	}
-	consents, err := c.requiredConsents(ctx, tok, r)
+	// A stop ends the consent check, but never the order itself: that may have been taken.
+	asking, done := context.WithCancel(ctx)
+	defer done()
+	go func() {
+		select {
+		case <-r.Stop:
+			done()
+		case <-asking.Done():
+		}
+	}()
+	consents, err := c.requiredConsents(asking, tok, r)
 	if err != nil {
 		return refused("Wolt's consent check could not be made, so nothing was ordered")
 	}
 	if len(consents) > 0 {
 		return Outcome{Kind: OutcomeNeedsApp, Reason: "Wolt asks for a consent this client cannot give: " + cleanWords(strings.Join(consents, "; "))}
 	}
+	stopped := func() error {
+		select {
+		case <-r.Stop:
+			return errStopping
+		default:
+			return nil
+		}
+	}
 	var raw json.RawMessage
-	err = c.Do(ctx, Request{Method: http.MethodPost, Host: HostRestaurant, Path: "/v2/purchases", Body: b, Token: tok}, &raw)
+	err = c.Do(ctx, Request{Method: http.MethodPost, Host: HostRestaurant, Path: "/v2/purchases", Body: b, Token: tok, last: stopped}, &raw)
+	if errors.Is(err, errStopping) {
+		return refused(err.Error())
+	}
 	return parsePurchase(raw, err, r)
 }
 
@@ -340,12 +366,12 @@ func parsePurchase(raw json.RawMessage, err error, r PurchaseRequest) Outcome {
 			if se.answer.results {
 				return unclear(se.answer)
 			}
-			// Nothing is retried; whatever Wolt asks for (a card, a 3-D Secure step) can be finished in the app.
+			// Nothing is retried, whatever Wolt asks for (a card, a 3-D Secure step).
 			why := se.Words()
 			if why == "" {
 				why = fmt.Sprintf("Wolt did not accept the order (status %d)", se.Status)
 			}
-			return Outcome{Kind: OutcomeNeedsApp, Reason: why + " (finish in the Wolt app)"}
+			return Outcome{Kind: OutcomeNeedsApp, Reason: why}
 		case errors.As(err, &re):
 			return Outcome{Kind: OutcomeRefused, Reason: "the order call is not allowed"}
 		}

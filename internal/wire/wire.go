@@ -25,11 +25,13 @@ import (
 	"github.com/rossetv/wolt-mcp/internal/wolt"
 )
 
-// Options are what only a test or the development program changes.
+// Options are what a program adds to the settings.
 type Options struct {
 	Log *slog.Logger
 	// Wolt options come after the ones New sets, so they win: use them to point the hosts at a pretend Wolt.
 	Wolt []wolt.Option
+	// Stop is closed when the server begins to stop, after which no order is begun.
+	Stop <-chan struct{}
 }
 
 // App is the wired server. Its fields are shared, so nothing here is built twice.
@@ -67,7 +69,7 @@ func New(cfg config.Config, o Options) (*App, error) {
 	store := accounts.New(v, cfg.DataDir, cfg.MaxAccounts)
 	bad, err := store.Unreadable()
 	if err != nil {
-		return nil, err
+		return nil, fmt.Errorf("the account records could not be listed: %w", accounts.Pathless(err))
 	}
 	if len(bad) > 0 {
 		short := make([]string, len(bad))
@@ -93,13 +95,18 @@ func New(cfg config.Config, o Options) (*App, error) {
 		Language: cfg.Language,
 		Ordering: cfg.Ordering,
 		Log:      log,
+
+		OrderingHeld: store.OrderingHeld,
 	}
 	if cfg.Ordering {
 		// An order request that was being sent when the last process stopped may have gone out: it is unknown now.
 		if err := store.MarkStaleSending(time.Now()); err != nil {
-			return nil, err
+			return nil, fmt.Errorf("the orders being sent at the last stop could not be recorded as unclear: %w", accounts.Pathless(err))
 		}
-		a.Deps.Orders = newOrders(cfg, acc, client, store)
+		a.Deps.Orders = newOrders(cfg, acc, client, store, o.Stop)
+	} else {
+		// Without a way to Wolt, all this can do is warn of the orders on record: nothing can be priced or sent.
+		a.Deps.Orders = orders{Placer: &order.Placer{Attempts: store, OrderingOff: true}}
 	}
 	if cfg.Mode == config.Web {
 		check := access.New(cfg.Team, map[access.Part]string{access.Site: cfg.AudienceSite, access.MCP: cfg.AudienceMCP})
@@ -150,7 +157,7 @@ func (a *App) Health() http.Handler {
 	mux.HandleFunc("GET /health", func(w http.ResponseWriter, r *http.Request) {
 		c, err := a.Store.Counts()
 		if err != nil {
-			a.Log.Error("health: counting accounts failed", "err", err)
+			a.Log.Error("health: counting accounts failed", "err", accounts.Pathless(err))
 			w.WriteHeader(http.StatusServiceUnavailable)
 			return
 		}
@@ -190,10 +197,10 @@ type orders struct {
 	*order.Placer
 }
 
-func newOrders(cfg config.Config, acc settingsOver, c *wolt.Client, store *accounts.Store) orders {
+func newOrders(cfg config.Config, acc settingsOver, c *wolt.Client, store *accounts.Store, stop <-chan struct{}) orders {
 	quotes := &order.Quotes{TTL: cfg.QuoteTTL}
 	prep := &order.Preparer{Accounts: acc, Wolt: c, Shop: shopOver{c}, Quotes: quotes}
-	return orders{prep, &order.Placer{Preparer: prep, Wolt: c, Attempts: store, Lang: cfg.Language}}
+	return orders{prep, &order.Placer{Preparer: prep, Wolt: c, Attempts: store, Lang: cfg.Language, Stop: stop}}
 }
 
 // shopOver is mcp.Shop over the shared client.

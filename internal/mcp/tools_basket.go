@@ -8,6 +8,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/rossetv/wolt-mcp/internal/accounts"
 	"github.com/rossetv/wolt-mcp/internal/order"
 	"github.com/rossetv/wolt-mcp/internal/shop"
 	"github.com/rossetv/wolt-mcp/internal/wolt"
@@ -338,6 +339,7 @@ func viewBaskets(ctx context.Context, c *Call, in viewIn) (any, string, error) {
 		said := fmt.Sprintf("%d open basket(s). Wolt's own bill rows and notes are under each; the person pays in the Wolt app.", n)
 		// Next to the words about paying, so the two are read together.
 		said += markUnclear(ctx, c, out.Baskets)
+		said += markHeld(ctx, c, out.Baskets)
 		if skipped > 0 {
 			said += fmt.Sprintf(" Only %d were priced to keep the call short; ask for a store by itself to price another.", priced)
 		}
@@ -352,7 +354,7 @@ func viewBaskets(ctx context.Context, c *Call, in viewIn) (any, string, error) {
 // so it is not paid for twice, and gives the same words for the answer's text.
 func markUnclear(ctx context.Context, c *Call, baskets []basketView) string {
 	d := c.Deps()
-	if !d.Ordering || len(baskets) == 0 {
+	if d.Orders == nil || len(baskets) == 0 {
 		return ""
 	}
 	ids := make([]string, 0, 2*len(baskets))
@@ -385,6 +387,44 @@ func markUnclear(ctx context.Context, c *Call, baskets []basketView) string {
 		}
 	}
 	return said
+}
+
+// markHeld adds, where ordering is off for the person and held, that an earlier order may have gone through.
+func markHeld(ctx context.Context, c *Call, baskets []basketView) string {
+	d := c.Deps()
+	if d.Ordering {
+		if set, err := c.Settings(ctx); err != nil || set.Ordering {
+			return ""
+		}
+	}
+	held := heldWords(c)
+	if held == "" {
+		return ""
+	}
+	for i := range baskets {
+		baskets[i].Warning = strings.TrimSpace(baskets[i].Warning + " " + held)
+	}
+	return " " + held
+}
+
+// heldWords says why ordering is held for the caller, or "". Finding out reads every record, so it is only
+// for an answer where ordering is off for the person.
+func heldWords(c *Call) string {
+	d := c.Deps()
+	var held *accounts.HeldError
+	if d.OrderingHeld == nil || !errors.As(d.OrderingHeld(c.ID), &held) {
+		return ""
+	}
+	words := "An earlier record on this server could not be read, so an order made here before may have gone through: " +
+		"check the Wolt order history before paying or ordering again."
+	if !d.Ordering {
+		return words
+	}
+	when := "once its file can be checked"
+	if !held.Until.IsZero() {
+		when = "from " + held.UntilText()
+	}
+	return words + " Ordering can be turned on " + when + "."
 }
 
 type clearIn struct {

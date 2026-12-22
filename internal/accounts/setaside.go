@@ -25,7 +25,7 @@ func (s *Store) sweepSetAside(now time.Time) {
 	ents, err := os.ReadDir(s.dir)
 	if err != nil {
 		if !errors.Is(err, os.ErrNotExist) {
-			slog.Warn("set-aside account records could not be listed", "error", err.Error())
+			slog.Warn("set-aside account records could not be listed", "error", Pathless(err))
 		}
 		return
 	}

@@ -368,7 +368,7 @@ func (s *Sessions) saveKept(ctx context.Context) {
 			unlock()
 		}
 		if err != nil {
-			s.log(id).Warn("saving the renewed wolt session failed", "err", err)
+			s.log(id).Warn("saving the renewed wolt session failed", "err", Pathless(err))
 		}
 	}
 }
@@ -468,7 +468,7 @@ func (s *Sessions) link(ctx context.Context, id string, exchange func(context.Co
 		if errors.Is(err, wolt.ErrUnauthorized) || errors.Is(err, wolt.ErrSignedOut) {
 			return fmt.Errorf("%w: the new session did not work at Wolt: %w", ErrLinkRefused, err)
 		}
-		s.log(id).Warn("could not check the new wolt session; keeping it", "err", err)
+		s.log(id).Warn("could not check the new wolt session; keeping it", "err", Pathless(err))
 		unchecked = true
 	}
 	now := s.cfg.Now()
@@ -526,14 +526,14 @@ func (s *Sessions) Sweep(ctx context.Context) {
 	now := s.cfg.Now()
 	purge, err := s.store.PurgeDue(now, s.cfg.PurgeAfter)
 	if err != nil {
-		s.cfg.Log.Warn("listing accounts to purge failed", "err", err)
+		s.cfg.Log.Warn("listing accounts to purge failed", "err", Pathless(err))
 	}
 	gone := map[string]bool{}
 	for _, id := range purge {
 		deleted, err := s.store.DeleteIfUnused(id, now, s.cfg.PurgeAfter)
 		if err != nil {
 			gone[id] = true
-			s.log(id).Warn("purging account failed", "err", err)
+			s.log(id).Warn("purging account failed", "err", Pathless(err))
 			continue
 		}
 		if deleted {
@@ -543,7 +543,7 @@ func (s *Sessions) Sweep(ctx context.Context) {
 	}
 	idle, err := s.store.Idle(now, s.cfg.IdleAfter)
 	if err != nil {
-		s.cfg.Log.Warn("listing idle accounts failed", "err", err)
+		s.cfg.Log.Warn("listing idle accounts failed", "err", Pathless(err))
 		return
 	}
 	for _, id := range idle {
@@ -551,7 +551,7 @@ func (s *Sessions) Sweep(ctx context.Context) {
 	}
 	ids, err := s.store.List()
 	if err != nil {
-		s.cfg.Log.Warn("listing accounts failed", "err", err)
+		s.cfg.Log.Warn("listing accounts failed", "err", Pathless(err))
 		return
 	}
 	for _, id := range ids {
@@ -571,7 +571,7 @@ func (s *Sessions) Sweep(ctx context.Context) {
 			if ctx.Err() != nil || errors.Is(err, errClosing) {
 				return
 			}
-			s.log(id).Warn("keep-alive refresh failed", "err", err)
+			s.log(id).Warn("keep-alive refresh failed", "err", Pathless(err))
 			_ = s.store.Update(id, func(r *Record) error {
 				if r.State != Linked || r.Session == nil {
 					return errNoChange

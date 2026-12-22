@@ -4,6 +4,7 @@ import (
 	"bufio"
 	"bytes"
 	"context"
+	"encoding/json"
 	"errors"
 	"io"
 	"log/slog"
@@ -16,6 +17,7 @@ import (
 	"strings"
 	"sync"
 	"sync/atomic"
+	"syscall"
 	"testing"
 	"time"
 
@@ -180,8 +182,8 @@ func TestOnlyStdioWritesTheLocalOrderingSetting(t *testing.T) {
 		if err := local(t.Context(), quiet, func(app *wire.App) error {
 			s, err := app.Deps.Accounts.Settings(t.Context(), accounts.LocalID)
 			on = s.Ordering
-			if app.Deps.Ordering != app.Config.Ordering || (app.Deps.Orders != nil) != app.Config.Ordering {
-				t.Errorf("ordering %v, orders wired %v", app.Deps.Ordering, app.Deps.Orders != nil)
+			if app.Deps.Ordering != app.Config.Ordering {
+				t.Errorf("ordering %v, want %v", app.Deps.Ordering, app.Config.Ordering)
 			}
 			return err
 		}); err != nil {
@@ -419,7 +421,7 @@ func TestStoppingTheServerStoresARenewalUnderWay(t *testing.T) {
 	ctx, stop := context.WithCancel(t.Context())
 	defer stop()
 	go func() { defer stop(); renewal(t, pretend, asked) }()
-	if err := serve(ctx, app, siteLn, healthLn); err != nil {
+	if err := serve(ctx, stop, app, siteLn, healthLn); err != nil {
 		t.Fatal(err)
 	}
 	if r, err := app.Store.Get(id); err != nil || r.Session.Refresh == old {
@@ -461,7 +463,7 @@ func TestAStopDoesNotWaitPastItsDeadlineForTheSweep(t *testing.T) {
 	ctx, stop := context.WithCancel(t.Context())
 	stop()
 	served := make(chan error, 1)
-	go func() { served <- serve(ctx, app, siteLn, healthLn) }()
+	go func() { served <- serve(ctx, stop, app, siteLn, healthLn) }()
 	select {
 	case err := <-served:
 		if err != nil {
@@ -669,12 +671,29 @@ func TestAStopThatCameTooLateForASetSaysThatTheChangeWasMade(t *testing.T) {
 	}
 }
 
-func TestAStopOfStdioDoesNotWaitWithoutLimitForACallUnderWay(t *testing.T) {
-	_, pretend := localWolt(t)
-	linkLocal(t)
-	was := requestWait
-	requestWait = 100 * time.Millisecond
-	t.Cleanup(func() { requestWait = was })
+// signalled gives the context that main hands on, and sends this process one SIGTERM a call.
+func signalled(t *testing.T) (ctx context.Context, signal func()) {
+	t.Helper()
+	ctx, stop := untilSignalled()
+	t.Cleanup(stop)
+	return ctx, func() {
+		t.Helper()
+		if err := syscall.Kill(os.Getpid(), syscall.SIGTERM); err != nil {
+			t.Fatal(err)
+		}
+	}
+}
+
+// stdioClient speaks to a stdio server running in the test, over the program's own input and output.
+type stdioClient struct {
+	t     *testing.T
+	in    io.Writer
+	lines *bufio.Scanner
+	ended chan error // what run gave
+}
+
+func startStdio(ctx context.Context, t *testing.T, log *slog.Logger) *stdioClient {
+	t.Helper()
 	in, client, err := os.Pipe()
 	if err != nil {
 		t.Fatal(err)
@@ -689,59 +708,136 @@ func TestAStopOfStdioDoesNotWaitWithoutLimitForACallUnderWay(t *testing.T) {
 		os.Stdin, os.Stdout = wasIn, wasOut
 		_, _, _, _ = client.Close(), in.Close(), stdout.Close(), answers.Close()
 	})
-	lines := bufio.NewScanner(answers)
-	lines.Buffer(nil, 1<<20)
-	send := func(message string) {
-		t.Helper()
-		if _, err := io.WriteString(client, message+"\n"); err != nil {
-			t.Fatal(err)
+	c := &stdioClient{t: t, in: client, lines: bufio.NewScanner(answers), ended: make(chan error, 1)}
+	c.lines.Buffer(nil, 1<<20)
+	go func() { c.ended <- run(ctx, []string{"stdio"}, nil, io.Discard, log) }()
+	c.send(`{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-06-18","capabilities":{},"clientInfo":{"name":"t","version":"1"}}}`) //nolint:misspell // protocol method name
+	c.answer("1")
+	c.send(`{"jsonrpc":"2.0","method":"notifications/initialized"}`) //nolint:misspell // protocol method name
+	return c
+}
+
+func (c *stdioClient) send(message string) {
+	c.t.Helper()
+	if _, err := io.WriteString(c.in, message+"\n"); err != nil {
+		c.t.Fatal(err)
+	}
+}
+
+// call asks for a tool without waiting for its answer.
+func (c *stdioClient) call(id, tool, args string) {
+	c.t.Helper()
+	c.send(`{"jsonrpc":"2.0","id":` + id + `,"method":"tools/call","params":{"name":"` + tool + `","arguments":` + args + `}}`)
+}
+
+// answer waits for the answer to the call with this id.
+func (c *stdioClient) answer(id string) string {
+	c.t.Helper()
+	for c.lines.Scan() {
+		if strings.Contains(c.lines.Text(), `"id":`+id) {
+			return c.lines.Text()
 		}
 	}
-	answered := func(id string) {
-		t.Helper()
-		for lines.Scan() {
-			if strings.Contains(lines.Text(), `"id":`+id) {
-				return
+	c.t.Fatalf("no answer to %s: %v", id, c.lines.Err())
+	return ""
+}
+
+func TestAStopOfStdioDoesNotWaitWithoutLimitForACallUnderWay(t *testing.T) {
+	for name, tc := range map[string]struct {
+		wait  time.Duration
+		again bool // a second signal comes
+	}{
+		"up to its limit":         {100 * time.Millisecond, false},
+		"nor after a second stop": {time.Minute, true},
+	} {
+		t.Run(name, func(t *testing.T) {
+			_, pretend := localWolt(t)
+			linkLocal(t)
+			was := requestWait
+			requestWait = tc.wait
+			t.Cleanup(func() { requestWait = was })
+			ctx, signal := signalled(t)
+			// The lines the server logs when it leaves the call behind and when the call is over.
+			var left atomic.Bool
+			over := make(chan struct{})
+			log := slog.New(slog.NewTextHandler(onWrite(func(p []byte) {
+				if bytes.Contains(p, []byte("calls still under way")) {
+					left.Store(true)
+				}
+				if bytes.Contains(p, []byte("tool=view_baskets")) {
+					close(over)
+				}
+			}), nil))
+			c := startStdio(ctx, t, log)
+			pretend.Delay(time.Second)
+			asked := len(pretend.Calls())
+			c.call("2", "view_baskets", `{}`)
+			renewal(t, pretend, asked)
+			signal()
+			if tc.again {
+				// Two of the same signal at once can arrive as one.
+				<-ctx.Done()
+				signal()
 			}
-		}
-		t.Fatalf("no answer to %s: %v", id, lines.Err())
+			select {
+			case err := <-c.ended:
+				if err != nil {
+					t.Fatal(err)
+				}
+			case <-time.After(600 * time.Millisecond):
+				t.Error("stdio waited for the call past its limit")
+				<-c.ended
+			}
+			if !left.Load() {
+				t.Error("nothing says that a call was cut off")
+			}
+			<-over // the call is left to itself: let it end before its folder is removed
+		})
+	}
+}
+
+func TestAnOrderBeingPricedWhenTheServerIsStoppedIsNotSent(t *testing.T) {
+	_, pretend := localWolt(t)
+	woltOptions = append(woltOptions, wolt.WithLimiter(wolt.NewLimiter(1000, 1000, time.Now)))
+	t.Setenv("WOLT_MCP_ORDERING", "on")
+	linkLocal(t)
+	if err := run(t.Context(), []string{"set", "limit", "100", "EUR"}, nil, io.Discard, quiet); err != nil {
+		t.Fatal(err)
 	}
 	ctx, stop := context.WithCancel(t.Context())
 	defer stop()
-	// The lines the server logs when it leaves the call behind and when the call is over.
-	var left atomic.Bool
-	over := make(chan struct{})
-	log := slog.New(slog.NewTextHandler(onWrite(func(p []byte) {
-		if bytes.Contains(p, []byte("calls still under way")) {
-			left.Store(true)
-		}
-		if bytes.Contains(p, []byte("tool=view_baskets")) {
-			close(over)
-		}
-	}), nil))
-	ended := make(chan error, 1)
-	go func() { ended <- run(ctx, []string{"stdio"}, nil, io.Discard, log) }()
-	send(`{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-06-18","capabilities":{},"clientInfo":{"name":"t","version":"1"}}}`) //nolint:misspell // protocol method name
-	answered("1")
-	send(`{"jsonrpc":"2.0","method":"notifications/initialized"}`) //nolint:misspell // protocol method name
-	pretend.Delay(time.Second)
+	c := startStdio(ctx, t, quiet)
+	c.call("2", "update_basket", `{"store":"northside-market","lines":[{"item_id":"8d3adf81d8bd50a1bfaf646f","quantity":8}]}`)
+	c.answer("2")
+	c.call("3", "prepare_order", `{"store":"northside-market"}`)
+	var prepared struct {
+		Result struct {
+			Quote map[string]any `json:"structuredContent"`
+		} `json:"result"`
+	}
+	said := c.answer("3")
+	if err := json.Unmarshal([]byte(said), &prepared); err != nil || prepared.Result.Quote["code"] == nil {
+		t.Fatalf("prepare: %v: %.500s", err, said)
+	}
+	q := prepared.Result.Quote
+	args, err := json.Marshal(map[string]any{"code": q["code"], "store_id": q["store_id"], "total": q["total"]})
+	if err != nil {
+		t.Fatal(err)
+	}
+	pretend.Delay(50 * time.Millisecond)
 	asked := len(pretend.Calls())
-	send(`{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"view_baskets","arguments":{}}}`)
+	c.call("4", "place_order", string(args))
 	renewal(t, pretend, asked)
 	stop()
-	select {
-	case err := <-ended:
-		if err != nil {
-			t.Fatal(err)
-		}
-	case <-time.After(600 * time.Millisecond):
-		t.Error("stdio waited for the call past its limit")
-		<-ended
+	if said := c.answer("4"); !strings.Contains(said, "nothing was ordered") {
+		t.Errorf("answer %.500s", said)
 	}
-	if !left.Load() {
-		t.Error("nothing says that a call was cut off")
+	if err := <-c.ended; err != nil {
+		t.Fatal(err)
 	}
-	<-over // the call is left to itself: let it end before its folder is removed
+	if n := len(pretend.Purchases()); n != 0 {
+		t.Fatalf("%d purchases", n)
+	}
 }
 
 // roundTripper is a function as an http.RoundTripper.
@@ -750,6 +846,17 @@ type roundTripper func(*http.Request) (*http.Response, error)
 func (f roundTripper) RoundTrip(r *http.Request) (*http.Response, error) { return f(r) }
 
 func TestAStopThatEndsACallSaysHowManyAndNothingElse(t *testing.T) {
+	t.Run("at its limit", func(t *testing.T) { stopWithACallUnderWay(t, 100*time.Millisecond, false, false) })
+	t.Run("at a second signal", func(t *testing.T) { stopWithACallUnderWay(t, time.Minute, true, false) })
+}
+
+func TestAServerWhoseListenerFailsIsStoppingWhileItWaitsForACallUnderWay(t *testing.T) {
+	stopWithACallUnderWay(t, time.Minute, true, true)
+}
+
+// stopWithACallUnderWay stops a server that waits up to limit for a call: with a signal, or two when twice, after
+// one of its listeners failed when fails.
+func stopWithACallUnderWay(t *testing.T, limit time.Duration, twice, fails bool) {
 	const team, email = "example.cloudflareaccess.com", "ann@example.test"
 	pretend, err := devaccess.New(team, map[access.Part]string{access.Site: strings.Repeat("a", 64), access.MCP: strings.Repeat("c", 64)})
 	if err != nil {
@@ -768,7 +875,7 @@ func TestAStopThatEndsACallSaysHowManyAndNothingElse(t *testing.T) {
 	t.Cleanup(func() { http.DefaultTransport = was })
 	app, _ := webApp(t)
 	wait := [2]time.Duration{requestWait, drainWait}
-	requestWait, drainWait = 100*time.Millisecond, 200*time.Millisecond
+	requestWait, drainWait = limit, 2*limit
 	t.Cleanup(func() { requestWait, drainWait = wait[0], wait[1] })
 	var logged bytes.Buffer
 	app.Log = slog.New(slog.NewTextHandler(&logged, nil))
@@ -777,10 +884,11 @@ func TestAStopThatEndsACallSaysHowManyAndNothingElse(t *testing.T) {
 		t.Fatal(err)
 	}
 	siteLn, healthLn := loopback(t)
-	ctx, stop := context.WithCancel(t.Context())
+	signals, signal := signalled(t)
+	ctx, stop := context.WithCancel(signals)
 	defer stop()
 	served := make(chan error, 1)
-	go func() { served <- serve(ctx, app, siteLn, healthLn) }()
+	go func() { served <- serve(ctx, stop, app, siteLn, healthLn) }()
 	call, err := (&net.Dialer{}).DialContext(t.Context(), "tcp", siteLn.Addr().String())
 	if err != nil {
 		t.Fatal(err)
@@ -792,9 +900,28 @@ func TestAStopThatEndsACallSaysHowManyAndNothingElse(t *testing.T) {
 		t.Fatal(err)
 	}
 	<-reached
-	stop()
-	if err := <-served; err != nil {
-		t.Fatal(err)
+	if fails {
+		if err := healthLn.Close(); err != nil {
+			t.Fatal(err)
+		}
+		select {
+		case <-ctx.Done():
+		case <-time.After(2 * time.Second):
+			t.Error("the server waits for the call without saying that it is stopping")
+		}
+	}
+	signal()
+	if twice {
+		<-signals.Done()
+		signal()
+	}
+	select {
+	case err := <-served:
+		if (err != nil) != fails {
+			t.Fatal(err)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("the server waited for the call past its limit")
 	}
 	said := logged.String()
 	if strings.Count(said, "under way") != 1 || !strings.Contains(said, "calls=1\n") || strings.Contains(said, email) {

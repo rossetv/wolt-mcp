@@ -9,6 +9,7 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	sdk "github.com/modelcontextprotocol/go-sdk/mcp"
 
@@ -315,6 +316,22 @@ func TestPlaceOrderSaysWhenTheCodeWasUsedAndWhenTheBasketStays(t *testing.T) {
 	}
 }
 
+// Another code may have bought the items since, and the stored reason need not be Wolt's.
+func TestAUsedCodeThatFailedPointsToTheHistoryAndNotTheApp(t *testing.T) {
+	t.Parallel()
+	d := newDeps(t, &accountsFake{})
+	d.Orders = &ordersFake{res: order.Result{Status: order.StatusNeedsApp, Reused: true, Reason: "no session, nothing sent",
+		Notes: []string{"This code was used already, and nothing was ordered with it. Prepare the order again, or finish it in the Wolt app."}}}
+	out, said, err := placeOrder(t.Context(), &Call{ID: "a", d: d}, placeIn{Code: "C", StoreID: "s", Total: Money{Amount: "12.50", Currency: "EUR"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	told := said + " " + strings.Join(out.(placeOut).Notes, " ")
+	if !strings.Contains(told, "order_history before ordering") || strings.Contains(told, "Wolt app") || strings.Contains(told, "Wolt's reason") {
+		t.Errorf("told %q", told)
+	}
+}
+
 func TestResolveOrderNotOrderedNeedsEvidenceAndTheAppLookIsPassedOn(t *testing.T) {
 	t.Parallel()
 	const store = "8103c4446a50ecfeeda48265"
@@ -499,5 +516,68 @@ func TestAnEarlierOrderSettledByACallIsInItsAnswer(t *testing.T) {
 	failed := &order.SettledError{Note: note, Err: &order.StepError{Step: "the bill", Err: &wolt.TransientError{Reason: "timeout"}}}
 	if got := problemText(orderRefusal(failed, site), site); !strings.HasPrefix(got, note) || !strings.Contains(got, "the bill") {
 		t.Errorf("failed: said %q", got)
+	}
+	d.Orders = &ordersFake{err: &order.SettledError{Note: note, Err: accounts.ErrUnreadable}}
+	_, _, err := placeOrder(t.Context(), &Call{ID: "ann", d: d}, in)
+	if got := problemText(err, site); !strings.HasPrefix(got, note+" This call ordered nothing") || !strings.Contains(got, "cannot be read") {
+		t.Errorf("the record lost meanwhile: said %q", got)
+	}
+}
+
+func TestAPurchaseRefusedAfterAnotherOrderDoesNotSendThePersonToTheAppToPay(t *testing.T) {
+	t.Parallel()
+	const note = "An order was placed here."
+	d := newDeps(t, &accountsFake{})
+	d.Orders = &ordersFake{res: order.Result{Status: order.StatusNeedsApp, Earlier: note, Reason: "no"}}
+	_, said, err := placeOrder(t.Context(), &Call{ID: "ann", d: d}, placeIn{Code: "c", StoreID: "s", Total: Money{Amount: "10.00", Currency: "EUR"}})
+	if err != nil || !strings.HasPrefix(said, note) || !strings.Contains(said, "This call ordered nothing") || strings.Contains(said, "Finish") {
+		t.Errorf("said %q, %v", said, err)
+	}
+}
+
+func TestAnswersSayToCheckTheHistoryWhileOrderingIsHeld(t *testing.T) {
+	t.Parallel()
+	held := &accounts.HeldError{Until: time.Date(2026, 12, 23, 9, 30, 0, 0, time.UTC)}
+	const want = "check the Wolt order history"
+	e := newBasketEnv(t, false)
+	e.put(t, northsideID, milkID, "Whole milk 1 l", 1, 149)
+	d := e.c.d
+	asked := 0
+	d.OrderingHeld = func(string) error { asked++; return held }
+	d.Ordering, d.Orders = true, &ordersFake{err: &order.Refusal{Reason: "ordering is turned off for this person",
+		Advice: "The person turns ordering on at the site.", OrApp: true, Setting: order.SettingOrdering}}
+
+	out, said, err := viewBaskets(t.Context(), e.c, viewIn{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	warning := out.(viewOut).Baskets[0].Warning
+	for _, got := range []string{said, warning} {
+		if !strings.Contains(got, want) || !strings.Contains(got, "23 December 2026 at 09:30 UTC") {
+			t.Errorf("view: %q", got)
+		}
+	}
+	_, _, prepared := prepareOrder(t.Context(), e.c, prepareIn{Store: "northside-market"})
+	_, _, placed := placeOrder(t.Context(), e.c, placeIn{Code: "c", StoreID: northsideID, Total: Money{Amount: "10.00", Currency: "EUR"}})
+	for _, err := range []error{prepared, placed} {
+		if err == nil {
+			t.Fatal("not refused")
+		}
+		// Turning it on is refused until the hold ends, and the app would take a second payment.
+		if got := problemText(err, site); !strings.Contains(got, want) || strings.Contains(got, "at the site") || strings.Contains(got, "Wolt app") {
+			t.Errorf("refused: %q", got)
+		}
+	}
+	d.Accounts = &limitAccounts{limit: &wolt.Money{Amount: 1, Currency: "EUR"}}
+	if _, said, err = setOrderLimit(t.Context(), e.c, limitIn{Amount: "25"}); err != nil || !strings.Contains(said, want) || strings.Contains(said, "at the site") {
+		t.Errorf("limit: %q, %v", said, err)
+	}
+
+	// Ordering on for the person is not held, and finding out would read every record.
+	d.Accounts = orderingAccounts{basketAccounts: &basketAccounts{token: e.tok,
+		addresses: accounts.AddressChoices{Addresses: []wolt.Address{{ID: "addr1", Lat: 60.17, Lon: 24.94}}}}}
+	d.Orders, asked = &ordersFake{}, 0
+	if _, said, err = viewBaskets(t.Context(), e.c, viewIn{}); err != nil || asked != 0 || strings.Contains(said, want) {
+		t.Errorf("ordering on: asked %d, %q, %v", asked, said, err)
 	}
 }

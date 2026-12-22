@@ -61,7 +61,7 @@ func main() {
 	if os.Getenv("GOMEMLIMIT") == "" {
 		debug.SetMemoryLimit(softMemoryLimit)
 	}
-	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	ctx, stop := untilSignalled()
 	defer stop()
 	log := slog.New(slog.NewJSONHandler(os.Stderr, nil))
 	// Packages that log through the default logger (the order code) then write the same JSON lines.
@@ -73,6 +73,38 @@ func main() {
 		stop()
 		os.Exit(1)
 	}
+}
+
+type secondSignalKey struct{}
+
+// untilSignalled gives a context that ends at the first SIGINT or SIGTERM. It carries another, which
+// ends at the second.
+func untilSignalled() (ctx context.Context, stop func()) {
+	signals := make(chan os.Signal, 2)
+	signal.Notify(signals, os.Interrupt, syscall.SIGTERM)
+	second, atSecond := context.WithCancel(context.Background())
+	ctx, atFirst := context.WithCancel(context.WithValue(context.Background(), secondSignalKey{}, second))
+	go func() {
+		<-signals
+		atFirst()
+		<-signals
+		atSecond()
+	}()
+	return ctx, func() { signal.Stop(signals); atFirst() }
+}
+
+// onSecondSignal calls f when someone who asked for a stop asks again, and so will not wait for it.
+func onSecondSignal(ctx context.Context, f func()) {
+	if second, ok := ctx.Value(secondSignalKey{}).(context.Context); ok {
+		context.AfterFunc(second, f)
+	}
+}
+
+// stopWithin gives a context for the end of a stop: it ends after limit, or at a second signal.
+func stopWithin(ctx context.Context, limit time.Duration) (context.Context, context.CancelFunc) {
+	ending, cancel := context.WithTimeout(context.WithoutCancel(ctx), limit)
+	onSecondSignal(ctx, cancel)
+	return ending, cancel
 }
 
 func run(ctx context.Context, args []string, in io.Reader, out io.Writer, log *slog.Logger) error {
@@ -124,7 +156,9 @@ func start(ctx context.Context, log *slog.Logger) error {
 	if err != nil {
 		return fmt.Errorf("the settings are not all right:\n%w", err)
 	}
-	app, err := wire.New(cfg, wire.Options{Log: log, Wolt: woltOptions})
+	ctx, stop := context.WithCancel(ctx)
+	defer stop()
+	app, err := wire.New(cfg, wire.Options{Log: log, Wolt: woltOptions, Stop: ctx.Done()})
 	if err != nil {
 		if _, statErr := os.Stat(cfg.KeyFile); errors.Is(statErr, os.ErrNotExist) {
 			return fmt.Errorf("%w: WOLT_MCP_KEY_FILE names that file; %s", err, vault.KeyRemedy)
@@ -139,7 +173,7 @@ func start(ctx context.Context, log *slog.Logger) error {
 	if err != nil {
 		return errors.Join(fmt.Errorf("WOLT_MCP_HEALTH_LISTEN cannot be used: %w", err), siteLn.Close())
 	}
-	return serve(ctx, app, siteLn, healthLn)
+	return serve(ctx, stop, app, siteLn, healthLn)
 }
 
 // newServers is the server of the site and /mcp, and the one of the health check.
@@ -153,8 +187,9 @@ func newServers(site, health http.Handler) (web, well *http.Server) {
 	return web, well
 }
 
-// serve runs the web server on these listeners until ctx is done, and closes them.
-func serve(ctx context.Context, app *wire.App, siteLn, healthLn net.Listener) error {
+// serve runs the web server on these listeners until ctx is done or one of them fails, and closes them.
+// It calls stop, which ends ctx, as soon as it begins to stop.
+func serve(ctx context.Context, stop context.CancelFunc, app *wire.App, siteLn, healthLn net.Listener) error {
 	handler, err := app.Web()
 	if err != nil {
 		return errors.Join(err, siteLn.Close(), healthLn.Close())
@@ -167,10 +202,8 @@ func serve(ctx context.Context, app *wire.App, siteLn, healthLn net.Listener) er
 	})
 	web, well := newServers(counted, app.Health())
 
-	background, stopBackground := context.WithCancel(ctx)
-	defer stopBackground()
 	kept := make(chan struct{})
-	go func() { app.Run(background); close(kept) }()
+	go func() { app.Run(ctx); close(kept) }()
 	served := make(chan error, 2)
 	go func() { served <- web.Serve(siteLn) }()
 	go func() { served <- well.Serve(healthLn) }()
@@ -182,10 +215,10 @@ func serve(ctx context.Context, app *wire.App, siteLn, healthLn net.Listener) er
 	case err = <-served:
 		err = fmt.Errorf("a server stopped: %w", err)
 	}
-	stopBackground()
-	closing, done := context.WithTimeout(context.Background(), requestWait)
+	stop()
+	closing, done := stopWithin(ctx, requestWait)
 	defer done()
-	draining, over := context.WithTimeout(context.Background(), drainWait)
+	draining, over := stopWithin(ctx, drainWait)
 	defer over()
 	if web.Shutdown(closing) != nil {
 		if n := underWay.Load(); n > 0 {
@@ -257,7 +290,7 @@ func local(ctx context.Context, log *slog.Logger, fn func(*wire.App) error) erro
 	if err := keyLost(cfg); err != nil {
 		return err
 	}
-	app, err := wire.New(cfg, wire.Options{Log: log, Wolt: woltOptions})
+	app, err := wire.New(cfg, wire.Options{Log: log, Wolt: woltOptions, Stop: ctx.Done()})
 	if err != nil {
 		if _, statErr := os.Stat(cfg.KeyFile); errors.Is(statErr, os.ErrNotExist) {
 			return fmt.Errorf("%w: run wolt-mcp link first", err)
@@ -273,6 +306,7 @@ func local(ctx context.Context, log *slog.Logger, fn func(*wire.App) error) erro
 	}
 	// The drain's deadline counts from the stop, or from the end of the command when nothing stopped it.
 	draining, over := context.WithCancel(context.WithoutCancel(ctx))
+	onSecondSignal(ctx, over)
 	limit := func() { time.AfterFunc(drainWait, over) }
 	unhook := context.AfterFunc(ctx, limit)
 	defer func() {
@@ -345,10 +379,12 @@ func stdio(ctx context.Context, app *wire.App) error {
 	}
 	// A stop waits for the calls under way, but not so long that a client kills the process before the drain.
 	// A call left behind is cut off when the process ends, so an order being sent stays recorded as such.
+	waiting, done := stopWithin(ctx, requestWait)
+	defer done()
 	select {
 	case err := <-served:
 		return err
-	case <-time.After(requestWait):
+	case <-waiting.Done():
 		app.Log.Warn("stopping with calls still under way")
 		return ctx.Err()
 	}

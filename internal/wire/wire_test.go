@@ -2,7 +2,9 @@ package wire
 
 import (
 	"bufio"
+	"bytes"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"log/slog"
@@ -122,6 +124,23 @@ func TestHealthGivesCountsOnly(t *testing.T) {
 	w := do(t, app.Health(), "GET", "/health", "", "")
 	if w.Code != 200 || strings.TrimSpace(w.Body.String()) != `{"accounts":1,"linked":0,"expired":0}` {
 		t.Fatalf("got %d %s", w.Code, w.Body)
+	}
+}
+
+func TestAFailedHealthCheckIsLoggedWithoutTheDataFolder(t *testing.T) {
+	app := newApp(t)
+	var logged bytes.Buffer
+	app.Log = slog.New(slog.NewTextHandler(&logged, nil))
+	// A file in place of the folder of records, so that they cannot be listed.
+	records := filepath.Join(app.Config.DataDir, "accounts")
+	if err := errors.Join(os.RemoveAll(records), os.WriteFile(records, nil, 0o600)); err != nil {
+		t.Fatal(err)
+	}
+	if w := do(t, app.Health(), "GET", "/health", "", ""); w.Code != http.StatusServiceUnavailable {
+		t.Fatalf("status %d", w.Code)
+	}
+	if said := logged.String(); !strings.Contains(said, "counting accounts failed") || strings.Contains(said, app.Config.DataDir) {
+		t.Fatalf("logged %q", said)
 	}
 }
 
@@ -264,6 +283,91 @@ func TestOrderingToolsAreListedOnlyWhenTheServerHasOrderingOn(t *testing.T) {
 				t.Errorf("ordering %v: %s listed = %v", ordering, name, got)
 			}
 		}
+	}
+}
+
+func TestWithOrderingOffABasketStillWarnsOfAnOrderThatMayHaveGoneThrough(t *testing.T) {
+	app, pretendWolt := newOrderingApp(t, false)
+	web, err := app.Web()
+	if err != nil {
+		t.Fatal(err)
+	}
+	id := app.Vault.AccountID("ann@example.test")
+	if err := app.Store.Create(id, time.Now()); err != nil {
+		t.Fatal(err)
+	}
+	if err := app.Sessions.LinkWithCookie(t.Context(), id, devwolt.DevRefreshToken); err != nil {
+		t.Fatal(err)
+	}
+	if err := app.Store.Update(id, func(r *accounts.Record) error {
+		r.Settings.AddressID = "927c76a4ada7c8ed0fa75d89"
+		return accounts.BeginAttempt(r, accounts.Attempt{Key: "k", Store: "8103c4446a50ecfeeda48265", StartedAt: time.Now()})
+	}); err != nil {
+		t.Fatal(err)
+	}
+	out, failed := tool(t, web, "update_basket", `{"store":"northside-market","lines":[{"item_id":"8d3adf81d8bd50a1bfaf646f","quantity":8}]}`)
+	basket, _ := out["basket"].(map[string]any)
+	if said, _ := basket["warning"].(string); failed || !strings.Contains(said, "may have gone through") || strings.Contains(said, "resolve_order") {
+		t.Fatalf("failed %v: %v", failed, out)
+	}
+	if n := len(pretendWolt.Purchases()); n != 0 {
+		t.Fatalf("%d purchases", n)
+	}
+}
+
+func TestTheToolsAreToldWhenARecordThatCannotBeReadHoldsOrdering(t *testing.T) {
+	app := newApp(t)
+	damaged := filepath.Join(app.Config.DataDir, "accounts", "0123456789abcdef.json")
+	if err := vault.WriteFileAtomic(damaged, []byte("damaged")); err != nil {
+		t.Fatal(err)
+	}
+	var held *accounts.HeldError
+	if err := app.Deps.OrderingHeld(app.Vault.AccountID("ann@example.test")); !errors.As(err, &held) {
+		t.Fatalf("got %v", err)
+	}
+}
+
+func TestTheOrderToolsSayWhatToDoWhenTheRecordCannotBeRead(t *testing.T) {
+	app, pretendWolt := newOrderingApp(t, true)
+	web, err := app.Web()
+	if err != nil {
+		t.Fatal(err)
+	}
+	record := filepath.Join(app.Config.DataDir, "accounts", app.Vault.AccountID("ann@example.test")+".json")
+	args := map[string]string{
+		"prepare_order": `{"store":"northside-market"}`,
+		"place_order":   `{"code":"ABCD","store_id":"8103c4446a50ecfeeda48265","total":{"amount":"15.50","currency":"EUR"}}`,
+		"resolve_order": `{"store_id":"8103c4446a50ecfeeda48265","outcome":"ordered","evidence":"an email"}`,
+	}
+	says := func(name string, want ...string) {
+		t.Helper()
+		out, failed := tool(t, web, name, args[name])
+		said, _ := out["error"].(string)
+		// order_history cannot answer either while the record is like this.
+		if !failed || strings.Contains(said, "Try again shortly") || strings.Contains(said, "order_history") {
+			t.Errorf("%s: failed %v: %v", name, failed, out)
+		}
+		for _, s := range want {
+			if !strings.Contains(said, s) {
+				t.Errorf("%s: said %q, which lacks %q", name, said, s)
+			}
+		}
+	}
+	const orderedNothing, recordedNothing = "This call ordered nothing", "This call recorded nothing"
+	const mayHave, look = "may have gone through", "check the order history in the Wolt app before ordering again"
+	link := "Link your Wolt account at " + app.Config.Site
+	says("prepare_order", link)
+	says("place_order", orderedNothing, mayHave, look, link)
+	says("resolve_order", recordedNothing, mayHave, look, link)
+	if err := vault.WriteFileAtomic(record, []byte("damaged")); err != nil {
+		t.Fatal(err)
+	}
+	damaged := "cannot be read. Open " + app.Config.Site
+	says("prepare_order", orderedNothing, mayHave, look, damaged)
+	says("place_order", orderedNothing, mayHave, look, damaged)
+	says("resolve_order", recordedNothing, mayHave, look, damaged)
+	if n := len(pretendWolt.Purchases()); n != 0 {
+		t.Fatalf("%d purchases", n)
 	}
 }
 

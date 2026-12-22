@@ -92,6 +92,8 @@ type Request struct {
 	Query  url.Values
 	Body   any    // marshalled as JSON when not nil
 	Token  string // the account's access token; empty for calls that need none
+
+	last func() error // asked as the request is about to leave; its error keeps it here
 }
 
 // Do makes the call and decodes the JSON answer into out (when not nil). The errors it gives hold no
@@ -130,6 +132,11 @@ func (c *Client) Do(ctx context.Context, r Request, out any) error {
 	}
 	if err := c.limiter.Wait(ctx); err != nil {
 		return err
+	}
+	if r.last != nil {
+		if err := r.last(); err != nil {
+			return err
+		}
 	}
 	resp, err := c.http.Do(req)
 	if err != nil {

@@ -399,3 +399,31 @@ func TestAFinishedOrdersUTCTimeComesFromTrackOrderByID(t *testing.T) {
 		t.Errorf("tracking: %q", o.PlacedUTC)
 	}
 }
+
+func TestAnAnswerWithoutAListOfOrdersIsNotCalledNoOrders(t *testing.T) {
+	t.Parallel()
+	for body, listed := range map[string]bool{`{}`: false, `{"orders":[]}`: true} {
+		e, _, _ := historyWorld(t, false, func(next *devwolt.Server) http.Handler {
+			return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				if strings.HasSuffix(r.URL.Path, "/pages/orders") {
+					_, _ = w.Write([]byte(body))
+					return
+				}
+				next.ServeHTTP(w, r)
+			})
+		})
+		_, history, err := orderHistory(t.Context(), e.c, historyIn{})
+		if err != nil {
+			t.Fatal(err)
+		}
+		_, tracked, err := trackOrder(t.Context(), e.c, trackIn{})
+		if err != nil {
+			t.Fatal(err)
+		}
+		for said, none := range map[string]string{history: "There are no orders yet.", tracked: "No orders are on their way."} {
+			if (said == none) != listed || strings.Contains(said, "no list of orders") == listed {
+				t.Errorf("%s: said %q", body, said)
+			}
+		}
+	}
+}
