@@ -108,11 +108,11 @@ func start(ctx context.Context, log *slog.Logger) error {
 	}
 	siteLn, err := net.Listen("tcp", cfg.Listen)
 	if err != nil {
-		return err
+		return fmt.Errorf("WOLT_MCP_LISTEN cannot be used: %w", err)
 	}
 	healthLn, err := net.Listen("tcp", cfg.HealthListen)
 	if err != nil {
-		return errors.Join(err, siteLn.Close())
+		return errors.Join(fmt.Errorf("WOLT_MCP_HEALTH_LISTEN cannot be used: %w", err), siteLn.Close())
 	}
 	return serve(ctx, app, siteLn, healthLn)
 }
@@ -218,7 +218,10 @@ func local(ctx context.Context, log *slog.Logger, fn func(*wire.App) error) erro
 	}
 	app, err := wire.New(cfg, wire.Options{Log: log, Wolt: woltOptions})
 	if err != nil {
-		return fmt.Errorf("%w: run wolt-mcp link first", err)
+		if _, statErr := os.Stat(cfg.KeyFile); errors.Is(statErr, os.ErrNotExist) {
+			return fmt.Errorf("%w: run wolt-mcp link first", err)
+		}
+		return err
 	}
 	// Create would set an unreadable record aside and start an empty one, losing the orders it remembers.
 	if _, err := app.Store.Get(accounts.LocalID); errors.Is(err, accounts.ErrUnreadable) {

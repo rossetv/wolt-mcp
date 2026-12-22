@@ -501,3 +501,36 @@ func TestAStopOfStdioIsNotAnError(t *testing.T) {
 		t.Fatalf("got %v", err)
 	}
 }
+
+func TestOnlyAMissingKeyFileSendsAPersonToLink(t *testing.T) {
+	localEnv(t)
+	if err := os.WriteFile(os.Getenv("WOLT_MCP_KEY_FILE"), []byte("not a key"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	err := run(t.Context(), []string{"stdio"}, nil, io.Discard, quiet)
+	if err == nil || strings.Contains(err.Error(), "link first") {
+		t.Fatalf("got %v", err)
+	}
+}
+
+func TestAListenAddressThatCannotBeUsedNamesItsSetting(t *testing.T) {
+	for _, setting := range []string{"WOLT_MCP_LISTEN", "WOLT_MCP_HEALTH_LISTEN"} {
+		t.Run(setting, func(t *testing.T) {
+			localEnv(t)
+			if err := vault.GenerateKeyFile(os.Getenv("WOLT_MCP_KEY_FILE")); err != nil {
+				t.Fatal(err)
+			}
+			t.Setenv("WOLT_MCP_SITE_URL", "https://wolt.example.test")
+			t.Setenv("WOLT_MCP_ACCESS_TEAM", "example.cloudflareaccess.com")
+			t.Setenv("WOLT_MCP_ACCESS_AUD_SITE", strings.Repeat("a", 64))
+			t.Setenv("WOLT_MCP_ACCESS_AUD_MCP", strings.Repeat("c", 64))
+			t.Setenv("WOLT_MCP_LISTEN", "127.0.0.1:0")
+			t.Setenv("WOLT_MCP_HEALTH_LISTEN", "127.0.0.1:0")
+			t.Setenv(setting, "127.0.0.1:no-such-port")
+			err := run(t.Context(), nil, nil, io.Discard, quiet)
+			if err == nil || !strings.HasPrefix(err.Error(), setting+" ") {
+				t.Fatalf("got %v", err)
+			}
+		})
+	}
+}
