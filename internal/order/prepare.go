@@ -31,6 +31,8 @@ const (
 	VerbResolve = "not recorded"
 )
 
+const noBasket = "there is no basket at this store"
+
 func (r *Refusal) Error() string {
 	verb, advice := r.Verb, r.Advice
 	if verb == "" {
@@ -108,7 +110,7 @@ func (p *Preparer) build(ctx context.Context, tok, account string, v shop.Venue,
 	}
 	b, ok := shop.FindBasket(baskets, v.ID)
 	if !ok || len(b.Items) == 0 {
-		return Quote{}, &Refusal{Reason: "there is no basket at this store", Advice: "Add items with update_basket first, then prepare the order."}
+		return Quote{}, &Refusal{Reason: noBasket, Advice: "Add items with update_basket first, then prepare the order."}
 	}
 	// The basket is removed by its id once ordered; one that cannot be removed could be ordered twice.
 	if wolt.CheckID(b.ID) != nil {

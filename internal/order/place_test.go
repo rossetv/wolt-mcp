@@ -1072,6 +1072,19 @@ func TestAnOrderAnotherProcessPlacedWhileThisOneWasPricedStopsThisOne(t *testing
 	}
 }
 
+func TestABasketGoneByTheTimeOfPlacingDoesNotInviteASecondOrder(t *testing.T) {
+	w := newWorld(t)
+	q := w.milkOrder(t)
+	if err := w.c.DeleteBaskets(context.Background(), w.acc.tok, []string{q.Bill.Basket.ID}); err != nil {
+		t.Fatal(err)
+	}
+	_, err := w.place(q)
+	refusedAs(t, err, VerbPlace, "may already have been ordered", "order_history")
+	if strings.Contains(err.Error(), "update_basket") {
+		t.Fatalf("err = %v", err)
+	}
+}
+
 // onSecondRead adds to the record just as it is read for the second time: after the store's gate has
 // passed, and before the order is priced.
 type onSecondRead struct {

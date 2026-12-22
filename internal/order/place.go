@@ -219,6 +219,11 @@ func (p *Placer) Place(ctx context.Context, account, code, storeID string, total
 		var ref *Refusal
 		if errors.As(err, &ref) {
 			ref.Verb = VerbPlace
+			// A code was prepared for a basket, so one that is gone may have been ordered.
+			if ref.Reason == noBasket {
+				ref.Reason = "the basket at this store is no longer there, and it may already have been ordered"
+				ref.Advice = "Look at order_history before anything else, and tell the person."
+			}
 		}
 		return Result{}, err
 	}
