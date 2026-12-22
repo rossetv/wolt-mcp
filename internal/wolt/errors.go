@@ -70,7 +70,7 @@ func cleanTransport(err error) error {
 	if isURL && (ue.Timeout() || errors.Is(ue.Err, context.DeadlineExceeded)) {
 		return &TransientError{Reason: "timeout"}
 	}
-	// Only a network or DNS error keeps its text: any other can quote what was answered.
+	// Only a network error keeps its text; the rest get fixed words.
 	why := "the connection failed"
 	var oe *net.OpError
 	if errors.As(err, &oe) {
