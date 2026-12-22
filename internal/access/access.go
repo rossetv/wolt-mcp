@@ -62,7 +62,11 @@ func (c *Checker) Email(h http.Header, part Part) (string, error) {
 	}
 
 	var got claims
-	_, err := jwt.ParseWithClaims(proof, &got, c.key,
+	var keyErr error
+	_, err := jwt.ParseWithClaims(proof, &got, func(t *jwt.Token) (key any, _ error) {
+		key, keyErr = c.key(t)
+		return key, keyErr
+	},
 		jwt.WithValidMethods([]string{jwt.SigningMethodRS256.Alg()}),
 		jwt.WithIssuer(c.issuer),
 		jwt.WithAudience(audience),
@@ -71,7 +75,7 @@ func (c *Checker) Email(h http.Header, part Part) (string, error) {
 		jwt.WithTimeFunc(c.now),
 	)
 	if err != nil {
-		return "", fmt.Errorf("proof refused: %w", err)
+		return "", refusal{reason(err, keyErr), err}
 	}
 
 	email := strings.ToLower(strings.TrimSpace(got.Email))
@@ -79,6 +83,46 @@ func (c *Checker) Email(h http.Header, part Part) (string, error) {
 		return "", errors.New("proof refused: it names no email address")
 	}
 	return email, nil
+}
+
+// refusal keeps the library's error for errors.Is, but not its text, which quotes the unverified proof.
+type refusal struct {
+	reason string
+	cause  error
+}
+
+func (r refusal) Error() string { return "proof refused: " + r.reason }
+func (r refusal) Unwrap() error { return r.cause }
+
+var reasons = []struct {
+	err  error
+	text string
+}{
+	{jwt.ErrTokenMalformed, "it is malformed"},
+	{jwt.ErrTokenSignatureInvalid, "bad signature or signing method"},
+	{jwt.ErrTokenUnverifiable, "its signing method cannot be used"},
+	{jwt.ErrTokenExpired, "it has expired"},
+	{jwt.ErrTokenNotValidYet, "it is not valid yet"},
+	{jwt.ErrTokenInvalidAudience, "wrong audience"},
+	{jwt.ErrTokenInvalidIssuer, "wrong issuer"},
+	{jwt.ErrTokenRequiredClaimMissing, "a required claim is missing"},
+}
+
+func reason(err, keyErr error) string {
+	// The key errors are this package's own and quote nothing from the proof.
+	if keyErr != nil {
+		return keyErr.Error()
+	}
+	var found []string
+	for _, r := range reasons {
+		if errors.Is(err, r.err) {
+			found = append(found, r.text)
+		}
+	}
+	if found == nil {
+		return "it is not valid"
+	}
+	return strings.Join(found, ", ")
 }
 
 func (c *Checker) key(t *jwt.Token) (any, error) {
