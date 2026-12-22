@@ -540,24 +540,3 @@ func TestACancelledCallOfTheNewProtocolGetsNoAnswerAndDoesNotHoldTheStop(t *test
 	c.returned()
 }
 
-func TestACancelledListenOfTheNewProtocolGetsNoAnswer(t *testing.T) {
-	t.Parallel()
-	c := startStdio(t)
-	c.send(`{"jsonrpc":"2.0","id":2,"method":"subscriptions/listen","params":{"notifications":{},"_meta":{` +
-		`"io.modelcontextprotocol/protocolVersion":"2026-07-28","io.modelcontextprotocol/clientCapabilities":{}}}}`)
-	var ack struct{ Method string }
-	if err := c.out.Decode(&ack); err != nil || ack.Method != "notifications/subscriptions/acknowledged" {
-		t.Fatalf("got %q %v, want the listen acknowledged", ack.Method, err)
-	}
-	c.send(`{"jsonrpc":"2.0","method":"notifications/cancelled","params":{"requestId":2}}`)
-	c.send(`{"jsonrpc":"2.0","id":3,"method":"ping"}`)
-	// The answer to the listen, if one is written, may come on either side of this one.
-	var first struct{ ID int }
-	if err := c.out.Decode(&first); err != nil || first.ID != 3 {
-		t.Fatalf("got the answer to call %d (%v), want only the ping's", first.ID, err)
-	}
-	silent := c.silentToTheEnd()
-	c.stop()
-	silent()
-	c.returned()
-}

@@ -52,8 +52,7 @@ type drainConn struct {
 	drained  chan struct{} // closed once draining with nothing left to write
 }
 
-// A listen is answered only by being cancelled, which closing the session does, so the stop does not wait for it.
-type openCall struct{ quiet, cancelled, listen bool }
+type openCall struct{ quiet, cancelled bool }
 
 func (c *drainConn) Connect(ctx context.Context) (sdk.Connection, error) {
 	conn, err := c.t.Connect(ctx)
@@ -73,7 +72,7 @@ func (c *drainConn) Read(ctx context.Context) (jsonrpc.Message, error) {
 		if refused {
 			c.writing++
 		} else {
-			c.open[req.ID] = openCall{quiet: protocolOf(req) >= quietCancel, listen: req.Method == "subscriptions/listen"}
+			c.open[req.ID] = openCall{quiet: protocolOf(req) >= quietCancel}
 		}
 		c.mu.Unlock()
 		if !refused {
@@ -138,13 +137,8 @@ func (c *drainConn) written() {
 
 // check closes drained when the time has come. The caller holds mu.
 func (c *drainConn) check() {
-	if !c.draining || c.writing > 0 {
+	if !c.draining || c.writing > 0 || len(c.open) > 0 {
 		return
-	}
-	for _, call := range c.open {
-		if !call.listen {
-			return
-		}
 	}
 	select {
 	case <-c.drained:
