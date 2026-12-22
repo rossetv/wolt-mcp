@@ -218,7 +218,16 @@ func TestAProofMadeThisMomentPassesWhenTheClockIsBehind(t *testing.T) {
 func TestTheAddressIsGivenTrimmedAndInLowerCase(t *testing.T) {
 	t.Parallel()
 	c, _, _ := start(t)
-	mustPass(t, c, sign(jwt.SigningMethodRS256, "first", firstKey, with("email", " Alex@Example.COM ")))
+	for given, want := range map[string]string{
+		" Alex@Example.COM ":       "alex@example.com",
+		"Zoë.ÅNGSTRÖM@example.com": "zoë.ångström@example.com",
+		"ИВАН+λ@example.com":       "иван+λ@example.com",
+	} {
+		got, err := c.Email(sign(jwt.SigningMethodRS256, "first", firstKey, with("email", given)), Site)
+		if err != nil || got != want {
+			t.Errorf("%q: %q, %v, want %q", given, got, err, want)
+		}
+	}
 }
 
 func TestARefusalNeverRepeatsTheProofOrTheAddress(t *testing.T) {

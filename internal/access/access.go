@@ -51,7 +51,7 @@ type claims struct {
 	Email string `json:"email"`
 }
 
-// Email gives the address, trimmed and in lower case, of whoever the proof in these headers was made for.
+// Email gives the address, without surrounding spaces and in lower case, of whoever the proof in these headers was made for.
 // Any error is a refusal. Its text holds no address, proof or key, so it may be logged.
 func (c *Checker) Email(h http.Header, part Part) (string, error) {
 	audience := c.audiences[part]
@@ -80,20 +80,21 @@ func (c *Checker) Email(h http.Header, part Part) (string, error) {
 		return "", refusal{reason(err, keyErr), err}
 	}
 
-	email := strings.TrimSpace(got.Email)
+	if strings.ContainsFunc(got.Email, unaccepted) {
+		return "", errors.New("proof refused: its email address holds a character that is not accepted")
+	}
+	email := strings.Trim(got.Email, " ")
 	if email == "" {
 		return "", errors.New("proof refused: it names no email address")
-	}
-	if strings.ContainsFunc(email, ambiguous) {
-		return "", errors.New("proof refused: its email address holds a character that is not accepted")
 	}
 	return strings.ToLower(email), nil
 }
 
-// ambiguous reports a character that would let two different addresses name one account:
-// one that lower-cases into ASCII, or the one that stands for any text that could not be decoded.
-func ambiguous(r rune) bool {
-	return r == utf8.RuneError || r >= utf8.RuneSelf && unicode.ToLower(r) < utf8.RuneSelf
+// unaccepted reports a character an address may not hold: a space other than the ASCII one, text that could
+// not be decoded, or a capital that upper-casing its small letter does not give back.
+func unaccepted(r rune) bool {
+	l := unicode.ToLower(r)
+	return r == utf8.RuneError || r != ' ' && unicode.IsSpace(r) || l != r && unicode.ToUpper(l) != r
 }
 
 // refusal keeps the library's error for errors.Is, but not its text, which quotes the unverified proof.
