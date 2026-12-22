@@ -57,14 +57,14 @@ func (k *flakyStore) Update(id string, fn func(*accounts.Record) error) error {
 // shopSim is what the model knows about one store.
 type shopSim struct {
 	id         string
-	next       string // what the next purchase does
-	failEnd    bool   // the write that ends the next purchase's attempt fails
-	unsure     bool   // the latest purchase may have made an order the record does not show
-	blind      bool   // ... and the record cannot find it out by Wolt's id either
-	pending    string // the order Wolt named for the latest purchase
-	last       string // the order the latest purchase really made
-	addDuring  bool   // the person adds to the basket while the next purchase is sent
-	lastBasket string // the id of the basket the store had last
+	next       string            // what the next purchase does
+	failEnd    bool              // the write that ends the next purchase's attempt fails
+	unsure     bool              // the latest purchase may have made an order the record does not show
+	blind      bool              // ... and the record cannot find it out by Wolt's id either
+	pending    string            // the order Wolt named for the latest purchase
+	last       string            // the order the latest purchase really made
+	addDuring  bool              // the person adds to the basket while the next purchase is sent
+	lastBasket map[string]string // by login, the id of the basket the store had last
 }
 
 type basketKey struct {
@@ -78,6 +78,7 @@ type orderRec struct {
 	lag    time.Duration // how long Wolt takes to list it in the history
 	status string
 	basket basketKey // zero for an order not made by a purchase of ours
+	login  string
 }
 
 // sim is Wolt and the account store in memory, scripted step by step, with a model of what Wolt
@@ -91,6 +92,11 @@ type sim struct {
 	now time.Time
 	p   *Placer
 	alt *Placer // another process on the same record, with codes of its own
+
+	// login is the Wolt login linked now, whose access token is its name. Each has its own baskets, by
+	// whose, and its own orders.
+	login string
+	whose map[string]string
 
 	shops       []*shopSim
 	lookup      string // how an order is answered by id: normal, error or not found
@@ -114,9 +120,9 @@ func newSim() *sim {
 	f.baskets = nil
 	acc := &memAccounts{rec: accounts.Record{Settings: f.set}}
 	s := &sim{fake: f, acc: acc, end: &flakyStore{memAccounts: acc}, now: noon.Add(-time.Minute), lookup: "normal",
-		orders: map[string]*orderRec{}, gen: map[string]int{}, sent: map[basketKey]int{}, quoted: map[string]int{}, elsewhere: map[string]bool{}}
+		orders: map[string]*orderRec{}, login: "one", whose: map[string]string{}, gen: map[string]int{}, sent: map[basketKey]int{}, quoted: map[string]int{}, elsewhere: map[string]bool{}}
 	for _, id := range []string{"v1", "v2"} {
-		st := &shopSim{id: id, next: "ok"}
+		st := &shopSim{id: id, next: "ok", lastBasket: map[string]string{}}
 		s.shops = append(s.shops, st)
 		s.refill(st, false)
 	}
@@ -161,32 +167,59 @@ func (s *sim) otherShop(st *shopSim) *shopSim {
 	return s.shops[0]
 }
 
-func (s *sim) basketAt(store string) (wolt.Basket, bool) {
-	return shop.FindBasket(s.baskets, store)
+// basketsOf are the login's baskets. The caller holds the lock.
+func (s *sim) basketsOf(login string) []wolt.Basket {
+	return slices.DeleteFunc(slices.Clone(s.baskets), func(b wolt.Basket) bool { return s.whose[b.ID] != login })
+}
+
+func (s *sim) basketAt(store, login string) (wolt.Basket, bool) {
+	return shop.FindBasket(s.basketsOf(login), store)
+}
+
+// drop is the linked login's basket at the store going away. The caller holds the lock.
+func (s *sim) drop(st *shopSim) {
+	s.baskets = slices.DeleteFunc(s.baskets, func(b wolt.Basket) bool { return b.VenueID == st.id && s.whose[b.ID] == s.login })
+}
+
+func (s *sim) WithSession(ctx context.Context, _ string, fn func(context.Context, string) error) error {
+	s.mu.Lock()
+	tok := s.login
+	s.mu.Unlock()
+	return fn(ctx, tok)
+}
+
+func (s *sim) DeliveryInfo(_ context.Context, tok string) ([]wolt.Address, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	addrs := slices.Clone(s.addrs)
+	for i := range addrs {
+		addrs[i].UserID = tok
+	}
+	return addrs, nil
 }
 
 // refill puts a basket back at the store if it has none, with the id of the last one when same.
 func (s *sim) refill(st *shopSim, same bool) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	if _, ok := s.basketAt(st.id); ok {
+	if _, ok := s.basketAt(st.id, s.login); ok {
 		return
 	}
-	id := st.lastBasket
+	id := st.lastBasket[s.login]
 	if id == "" || !same {
 		s.basketSeq++
 		id = fmt.Sprintf("b%023x", s.basketSeq)
 	}
-	st.lastBasket = id
+	st.lastBasket[s.login], s.whose[id] = id, s.login
 	s.gen[id]++
 	s.baskets = append(s.baskets, wolt.Basket{ID: id, VenueID: st.id, Slug: "shop", Currency: "EUR", Updated: s.now.Unix(),
 		Items: []wolt.BasketItem{{ID: "i1", Name: "Milk", Count: 1, Price: 900, Available: true}}})
 }
 
-// add is the person adding to the store's basket, if it has one. The caller holds the lock.
-func (s *sim) add(st *shopSim) {
+// add is the person adding to the login's basket at the store, if it has one. The caller holds the lock.
+func (s *sim) add(st *shopSim, login string) {
 	for i := range s.baskets {
-		if b := &s.baskets[i]; b.VenueID == st.id {
+		if b := &s.baskets[i]; b.VenueID == st.id && s.whose[b.ID] == login {
 			b.Items = append(slices.Clone(b.Items), wolt.BasketItem{ID: "i2", Name: "Bread", Count: 1, Price: 300, Available: true})
 			b.Updated = s.now.Unix()
 		}
@@ -204,10 +237,10 @@ func (s *sim) pass(d time.Duration) {
 	s.now = s.now.Add(d)
 }
 
-func (s *sim) Baskets(context.Context, string) ([]wolt.Basket, error) {
+func (s *sim) Baskets(_ context.Context, tok string) ([]wolt.Basket, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	return slices.Clone(s.baskets), nil
+	return s.basketsOf(tok), nil
 }
 
 func (s *sim) Quote(ctx context.Context, tok string, b wolt.Basket, addr wolt.Address) (shop.Bill, error) {
@@ -217,27 +250,27 @@ func (s *sim) Quote(ctx context.Context, tok string, b wolt.Basket, addr wolt.Ad
 }
 
 // newOrder makes an order at the store that really exists, from the basket when given.
-func (s *sim) newOrder(store string, basket basketKey) string {
+func (s *sim) newOrder(store, login string, basket basketKey) string {
 	s.seq++
 	id := fmt.Sprintf("%024x", s.seq)
-	s.orders[id] = &orderRec{store: store, at: s.now, lag: time.Duration(s.seq%10) * maxHistoryLag / 9, status: "received", basket: basket}
+	s.orders[id] = &orderRec{store: store, at: s.now, lag: time.Duration(s.seq%10) * maxHistoryLag / 9, status: "received", basket: basket, login: login}
 	s.order = append(s.order, id)
 	return id
 }
 
-func (s *sim) Purchase(_ context.Context, _ string, r wolt.PurchaseRequest) wolt.Outcome {
+func (s *sim) Purchase(_ context.Context, tok string, r wolt.PurchaseRequest) wolt.Outcome {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	st := s.shop(r.VenueID)
 	s.purchases++
 	var from basketKey
-	if b, ok := s.basketAt(st.id); ok {
+	if b, ok := s.basketAt(st.id, tok); ok {
 		from = basketKey{b.ID, s.gen[b.ID]}
 		s.sent[from] = len(b.Items)
 	}
 	if st.addDuring {
 		st.addDuring = false
-		s.add(st)
+		s.add(st, tok)
 	}
 	if st.unsure {
 		s.flag("purchase %d at %s went out while an earlier one may stand", s.purchases, st.id)
@@ -249,7 +282,7 @@ func (s *sim) Purchase(_ context.Context, _ string, r wolt.PurchaseRequest) wolt
 	}
 	st.last, st.pending = "", ""
 	made := func() string {
-		st.last = s.newOrder(st.id, from)
+		st.last = s.newOrder(st.id, tok, from)
 		return st.last
 	}
 	var out wolt.Outcome
@@ -273,14 +306,14 @@ func (s *sim) Purchase(_ context.Context, _ string, r wolt.PurchaseRequest) wolt
 		other := s.otherShop(st)
 		if len(s.order) > 0 {
 			for _, id := range slices.Backward(s.order) {
-				if s.orders[id].store == other.id {
+				if o := s.orders[id]; o.store == other.id && o.login == tok {
 					st.pending = id
 					break
 				}
 			}
 		}
 		if st.pending == "" {
-			st.pending = s.newOrder(other.id, basketKey{})
+			st.pending = s.newOrder(other.id, tok, basketKey{})
 		}
 		out = wolt.Outcome{Kind: wolt.OutcomeUnknown, OrderID: st.pending}
 	default:
@@ -295,7 +328,7 @@ func (s *sim) Purchase(_ context.Context, _ string, r wolt.PurchaseRequest) wolt
 	return out
 }
 
-func (s *sim) OrderByID(_ context.Context, _, id string) (*wolt.Tracking, error) {
+func (s *sim) OrderByID(_ context.Context, tok, id string) (*wolt.Tracking, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	switch s.lookup {
@@ -305,7 +338,7 @@ func (s *sim) OrderByID(_ context.Context, _, id string) (*wolt.Tracking, error)
 		return nil, &wolt.StatusError{Status: 404}
 	}
 	o := s.orders[id]
-	if o == nil {
+	if o == nil || o.login != tok {
 		return nil, &wolt.StatusError{Status: 404}
 	}
 	// An order Wolt named, found at its own store, settles the attempt.
@@ -317,26 +350,26 @@ func (s *sim) OrderByID(_ context.Context, _, id string) (*wolt.Tracking, error)
 	return &wolt.Tracking{OrderID: id, StoreID: o.store, StatusCode: o.status, PlacedAt: o.at}, nil
 }
 
-func (s *sim) HistoryPage(context.Context, string, int) ([]wolt.Order, bool, error) {
+func (s *sim) HistoryPage(_ context.Context, tok string, _ int) ([]wolt.Order, bool, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	var out []wolt.Order
 	for _, id := range slices.Backward(s.order) {
-		if o := s.orders[id]; !s.now.Before(o.at.Add(o.lag)) {
+		if o := s.orders[id]; o.login == tok && !s.now.Before(o.at.Add(o.lag)) {
 			out = append(out, wolt.Order{ID: id, StoreID: o.store})
 		}
 	}
 	return out, false, nil
 }
 
-func (s *sim) DeleteBaskets(_ context.Context, _ string, ids []string) error {
+func (s *sim) DeleteBaskets(_ context.Context, tok string, ids []string) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if s.deleteFails {
 		return &wolt.TransientError{Reason: "status 503"}
 	}
 	s.baskets = slices.DeleteFunc(s.baskets, func(b wolt.Basket) bool {
-		if !slices.Contains(ids, b.ID) {
+		if !slices.Contains(ids, b.ID) || s.whose[b.ID] != tok {
 			return false
 		}
 		// The person only ever adds, so as many lines are the same lines.
@@ -354,7 +387,7 @@ var simSteps = []string{
 	"next ok", "next lost", "next cut", "next named", "next named-not", "next named-other", "next refused",
 	"lookup normal", "lookup cancelled", "lookup not found", "lookup error",
 	"delete fails", "delete works", "resolve ordered", "resolve not ordered", "resolve not ordered",
-	"refill new", "refill same", "refill same", "add now", "add while sending", "clear", "new id", "new id", "new id", "cancel",
+	"refill new", "refill same", "refill same", "add now", "add while sending", "clear", "new id", "new id", "new id", "cancel", "link one", "link two",
 	"restart", "write fails",
 }
 
@@ -444,7 +477,7 @@ func (s *sim) step(ctx context.Context, op string, st *shopSim, codes *[]Quote, 
 	case "add":
 		s.mu.Lock()
 		if arg == "now" {
-			s.add(st)
+			s.add(st, s.login)
 		} else {
 			st.addDuring = true
 		}
@@ -452,13 +485,17 @@ func (s *sim) step(ctx context.Context, op string, st *shopSim, codes *[]Quote, 
 		s.pass(time.Second)
 	case "new": // Wolt gives the basket another id, with the same things in it
 		s.mu.Lock()
-		s.baskets = slices.DeleteFunc(s.baskets, func(b wolt.Basket) bool { return b.VenueID == st.id })
+		s.drop(st)
 		s.mu.Unlock()
 		s.refill(st, false)
 		s.pass(time.Second)
+	case "link":
+		s.mu.Lock()
+		s.login = arg
+		s.mu.Unlock()
 	case "clear":
 		s.mu.Lock()
-		s.baskets = slices.DeleteFunc(s.baskets, func(b wolt.Basket) bool { return b.VenueID == st.id })
+		s.drop(st)
 		s.mu.Unlock()
 	case "resolve":
 		ordered := arg == "ordered"

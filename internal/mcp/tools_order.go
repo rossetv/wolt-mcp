@@ -45,7 +45,8 @@ func registerOrder(r *registry) {
 			"(wait and try again); while Wolt still shows the order it named for it as neither rejected nor cancelled, or does not answer about it "+
 			"(until the 10 minutes are over it is also refused while Wolt cannot find that order; after them that does not refuse it); "+
 			"and when Wolt gives only the newest orders and they do not reach back to before this order was started, which proves nothing. "+
-			"not_ordered is also refused, whatever the person checked, while the history lists an order at that store without details or without a date.",
+			"not_ordered is also refused, whatever the person checked, while the history lists an order at that store without details or without a date, "+
+			"and while the Wolt login that made this order is not the one linked, or that cannot be told: then ask the person to link that one.",
 		true, resolveOrder)
 	writeTool(r, "set_order_limit",
 		"Set the most the person allows for one order. This changes how much Claude can spend: only use it when the person says the amount "+

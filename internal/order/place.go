@@ -198,6 +198,9 @@ const (
 		"you have, such as an order confirmation or receipt email from Wolt, or a card transaction for about that total around " +
 		"that time. An order missing from order_history is not proof that nothing was ordered: Wolt can take a while to list a new one. "
 	unsettled = "If nothing settles it, ask the person to look in the Wolt app."
+	// whoseHistory goes with an attempt that knows its login, where Wolt is not asked which one is linked.
+	whoseHistory = " order_history shows only the orders of the Wolt login linked now: if the person has linked another one since, " +
+		"the one that made that order has to be linked for it."
 )
 
 // Prepare prices the person's basket at the store and, when the order can be placed safely, keeps
@@ -320,6 +323,9 @@ func (p *Placer) Unclear(_ context.Context, account string, ids ...string) (map[
 	for _, a := range rec.Attempts {
 		if (a.State == accounts.AttemptSending || a.State == accounts.AttemptUnknown) && slices.Contains(ids, a.Store) {
 			out[a.Store] = "A" + strings.TrimPrefix(mayHaveGone(a), "a") + ". " + settle
+			if a.Login != "" {
+				out[a.Store] += whoseHistory
+			}
 		}
 		if a.State == accounts.AttemptPlaced && a.BasketPending && slices.Contains(ids, a.BasketID) {
 			as := ""
@@ -540,6 +546,10 @@ func (p *Placer) Resolve(ctx context.Context, account, storeID string, ordered b
 	case errors.Is(err, errBasketChanged):
 		res.BasketLeft = true
 		res.Notes = append(res.Notes, basketKept)
+	case errors.Is(err, errOtherLogin):
+		res.BasketLeft = true
+		res.Notes = append(res.Notes, "It was made with another Wolt login than the one linked now, so its basket was not looked at and may still be there: "+
+			"do not pay for that one. Once that login is linked again, ordering at this store stays blocked for it until that basket is gone.")
 	case err != nil:
 		res.BasketLeft = true
 		res.Notes = append(res.Notes, "The basket at this store could not be cleared; it can be cleared in the Wolt app. Ordering at this store stays blocked until it is gone.")
@@ -554,7 +564,8 @@ func (p *Placer) Resolve(ctx context.Context, account, storeID string, ordered b
 }
 
 // gate settles what it can of the earlier attempts at the store and refuses while any may still
-// stand for an order: one whose outcome is not known, or a placed one whose basket is still there.
+// stand for an order: one whose outcome is not known, or a placed one whose basket is still there,
+// unless that basket is another Wolt login's.
 // It never sends an order. It gives the placed attempt that it settled, if it did: one it recorded as
 // placed or whose basket was pending, and whose basket is now gone. The store's unused codes are then
 // dropped. The caller holds shop.Lock for the store.
@@ -584,6 +595,9 @@ func (p *Placer) gate(ctx context.Context, account, storeID, verb string) (settl
 			}
 		case a.State == accounts.AttemptPlaced && a.BasketPending:
 			end, err := p.removeBasket(ctx, account, a, unchangedSince(a))
+			if errors.Is(err, errOtherLogin) {
+				continue // it stays pending for its own login, and is not among the baskets this one can order
+			}
 			if err != nil {
 				return settled, basketLeft(verb, a, err)
 			}
@@ -626,6 +640,11 @@ const basketKept = "The basket it was made from is still there and was, or may h
 
 // basketLeft refuses while the basket of a placed order is still there; err is why it was not removed.
 func basketLeft(verb string, a accounts.Attempt, err error) error {
+	if errors.Is(err, errLoginUntold) {
+		return &Refusal{Verb: verb, Reason: named("order", a.OrderID) + " is placed, and it cannot be told whether the Wolt login linked now is the one " +
+			"that made it, so whether its basket at this store is gone is not known",
+			Advice: "Ask the person to make sure that the Wolt login that made that order is linked and has a delivery address saved, then try again."}
+	}
 	reason := named("order", a.OrderID) + " is placed and its basket at this store is still there"
 	if errors.Is(err, errBasketChanged) {
 		return &Refusal{Verb: verb, Reason: reason + " and was, or may have been, changed since", Advice: basketWayOut}
@@ -644,24 +663,31 @@ func basketLeft(verb string, a accounts.Attempt, err error) error {
 // failed. Anything else refuses. It gives the attempt when it made it placed and removed its basket.
 func (p *Placer) settleOpen(ctx context.Context, account string, a accounts.Attempt, verb string) (*settledAttempt, error) {
 	blocked := &Refusal{Verb: verb, Advice: findOut, Reason: mayHaveGone(a)}
-	if a.OrderID == "" {
-		return nil, blocked
-	}
 	rec, err := p.Attempts.Get(account)
 	if err != nil {
 		return nil, unreadable(verb, err)
 	}
+	tells := a.OrderID != ""
 	for _, o := range rec.Attempts {
 		if o.Key != a.Key && o.OrderID == a.OrderID {
-			return nil, blocked
+			tells = false
 		}
 	}
+	if !tells && a.Login == "" {
+		return nil, blocked
+	}
 	var t *wolt.Tracking
-	err = p.session(ctx, account, func(ctx context.Context, tok string) error {
+	err = p.sessionOf(ctx, account, a, func(ctx context.Context, tok string) error {
+		if !tells {
+			return nil
+		}
 		var err error
 		t, err = p.Wolt.OrderByID(ctx, tok, a.OrderID)
 		return err
 	})
+	if ref := wrongLogin(verb, mayHaveGone(a), err); ref != nil {
+		return nil, ref
+	}
 	if err != nil || t == nil || t.OrderID != a.OrderID || t.StoreID != a.Store {
 		return nil, blocked
 	}
@@ -739,11 +765,14 @@ func (p *Placer) namedOrderGone(ctx context.Context, account string, a accounts.
 		return nil
 	}
 	var t *wolt.Tracking
-	err := p.session(ctx, account, func(ctx context.Context, tok string) error {
+	err := p.sessionOf(ctx, account, a, func(ctx context.Context, tok string) error {
 		var err error
 		t, err = p.Wolt.OrderByID(ctx, tok, a.OrderID)
 		return err
 	})
+	if ref := wrongLogin(VerbResolve, mayHaveGone(a), err); ref != nil {
+		return ref
+	}
 	var status *wolt.StatusError
 	switch {
 	case errors.As(err, &status) && status.Status == http.StatusNotFound:
@@ -803,7 +832,7 @@ func (p *Placer) noLaterOrder(ctx context.Context, account string, a accounts.At
 	// where says of the order named what the history and its details tell of its store.
 	where := ""
 	before := a.StartedAt.Add(-clockSkew)
-	err = p.session(ctx, account, func(ctx context.Context, tok string) error {
+	err = p.sessionOf(ctx, account, a, func(ctx context.Context, tok string) error {
 		hist, more, err := p.Wolt.HistoryPage(ctx, tok, historyChecked)
 		if err != nil {
 			return err
@@ -868,6 +897,9 @@ func (p *Placer) noLaterOrder(ctx context.Context, account string, a accounts.At
 		}
 		return nil
 	})
+	if ref := wrongLogin(VerbResolve, mayHaveGone(a), err); ref != nil {
+		return ref
+	}
 	if err != nil {
 		return &Refusal{Verb: VerbResolve, Reason: "the order history could not be checked for that order",
 			Advice: "Try again shortly, or call resolve_order with ordered: that never sends anything, and it is the safe choice when unsure."}
@@ -917,7 +949,7 @@ func (p *Placer) send(ctx context.Context, account, code string, q Quote, seen a
 			return err
 		}
 		// Another process may have ordered this basket, and removed it, since it was priced.
-		if !overWhenSeen(r, &seen, q.StoreID) {
+		if !overWhenSeen(r, &seen, q.StoreID, q.login) {
 			return accounts.ErrStoreUnsettled
 		}
 		// Another process keeps its own codes, so an order placed there does not drop this one.
@@ -933,7 +965,7 @@ func (p *Placer) send(ctx context.Context, account, code string, q Quote, seen a
 		default:
 		}
 		return accounts.BeginAttempt(r, accounts.Attempt{
-			Key: key, Store: q.StoreID, Total: q.Total, StoreName: q.StoreName, BasketID: q.Bill.Basket.ID, StartedAt: started})
+			Key: key, Store: q.StoreID, Total: q.Total, StoreName: q.StoreName, BasketID: q.Bill.Basket.ID, StartedAt: started, Login: q.login})
 	})
 	if ref, ok := IsRefusal(err); ok {
 		ref.Verb = VerbPlace
@@ -957,10 +989,18 @@ func (p *Placer) send(ctx context.Context, account, code string, q Quote, seen a
 	sent := false
 	req := p.purchaseRequest(q)
 	err = p.session(dctx, account, func(ctx context.Context, tok string) error {
+		// The person can link another login after the order was priced and recorded as this one's.
+		if err := p.sameLogin(ctx, account, tok, q.login); err != nil {
+			return err
+		}
 		sent = true
 		out = p.Wolt.Purchase(ctx, tok, req)
 		return nil
 	})
+	if errors.Is(err, errOtherLogin) {
+		p.finish(account, key, accounts.AttemptFailed, "", "another login, nothing sent")
+		return Result{Status: StatusNeedsApp, Reason: "another Wolt login was linked while this order was being placed, so nothing was ordered"}, nil
+	}
 	if !sent {
 		p.finish(account, key, accounts.AttemptFailed, "", "no session, nothing sent")
 		return Result{Status: StatusNeedsApp, Reason: "Wolt could not be reached with the sign-in, so nothing was ordered"}, nil
@@ -973,7 +1013,7 @@ func (p *Placer) send(ctx context.Context, account, code string, q Quote, seen a
 	switch out.Kind {
 	case wolt.OutcomeSuccess:
 		p.finish(account, key, accounts.AttemptPlaced, id, "")
-		return p.placed(dctx, account, q, accounts.Attempt{Key: key, Store: q.StoreID, BasketID: q.Bill.Basket.ID, OrderID: id}, out), nil
+		return p.placed(dctx, account, q, accounts.Attempt{Key: key, Store: q.StoreID, BasketID: q.Bill.Basket.ID, OrderID: id, Login: q.login}, out), nil
 	case wolt.OutcomeUnknown:
 		slog.Warn("order: an order was sent and its outcome is not known", "account", accounts.ShortID(account))
 		if a := p.finish(account, key, accounts.AttemptUnknown, id, out.Reason); a.State == accounts.AttemptPlaced {
@@ -997,14 +1037,18 @@ func (p *Placer) settledAsPlaced(a accounts.Attempt) Result {
 }
 
 // overWhenSeen reports whether every attempt on r at the store was already over, and its basket
-// gone, on seen, and has not changed state since.
-func overWhenSeen(r, seen *accounts.Record, storeID string) bool {
+// gone or another login's, on seen, and has not changed state since.
+func overWhenSeen(r, seen *accounts.Record, storeID, login string) bool {
 	for _, a := range r.Attempts {
 		if a.Store != storeID {
 			continue
 		}
 		old := accounts.FindAttempt(seen, a.Key)
-		if old == nil || old.State != a.State || (old.State != accounts.AttemptFailed && (old.State != accounts.AttemptPlaced || old.BasketPending)) {
+		if old == nil || old.State != a.State || (old.State != accounts.AttemptFailed && old.State != accounts.AttemptPlaced) {
+			return false
+		}
+		elsewhere := old.Login != "" && login != "" && old.Login != login
+		if old.BasketPending && !elsewhere {
 			return false
 		}
 	}
@@ -1024,6 +1068,58 @@ const unknownNote = "The order may or may not have gone through. Do not place it
 
 func (p *Placer) session(ctx context.Context, account string, fn func(context.Context, string) error) error {
 	return p.Preparer.Accounts.WithSession(ctx, account, fn)
+}
+
+var (
+	errOtherLogin  = errors.New("order: the Wolt login linked now is not the one that made the order")
+	errLoginUntold = errors.New("order: it cannot be told which Wolt login is linked now")
+)
+
+// sameLogin fails unless tok is for the Wolt login with this key. An empty key, as records from before
+// logins were kept have, passes.
+func (p *Placer) sameLogin(ctx context.Context, account, tok, login string) error {
+	if login == "" {
+		return nil
+	}
+	now, err := p.Preparer.loginOf(ctx, account, tok)
+	switch {
+	case err != nil:
+		return err
+	case now == "":
+		return errLoginUntold
+	case now != login:
+		return errOtherLogin
+	}
+	return nil
+}
+
+// sessionOf is session for asking Wolt about an attempt: under another login than the one that made
+// it, Wolt's answers prove nothing, so fn does not run. The check is on the very token fn gets, as
+// another login can be linked at any time.
+func (p *Placer) sessionOf(ctx context.Context, account string, a accounts.Attempt, fn func(context.Context, string) error) error {
+	return p.session(ctx, account, func(ctx context.Context, tok string) error {
+		if err := p.sameLogin(ctx, account, tok, a.Login); err != nil {
+			return err
+		}
+		return fn(ctx, tok)
+	})
+}
+
+// wrongLogin refuses to settle an attempt of unclear outcome when err is that sessionOf did not find
+// the login that made it linked; else it is nil. reason says which order it is.
+func wrongLogin(verb, reason string, err error) error {
+	const settled = "check order_history and call resolve_order. Once you know that the order went through, resolve_order with ordered works under any login."
+	switch {
+	case errors.Is(err, errOtherLogin):
+		return &Refusal{Verb: verb, Reason: reason + ", and it was made with another Wolt login than the one linked now, whose orders prove nothing about it",
+			Advice: "Do not order the same things here again. Ask the person to link the Wolt login that made that order, then " + settled +
+				" If that login cannot be linked again and nobody can tell, this server keeps ordering at this store blocked, and the person can order in the Wolt app."}
+	case errors.Is(err, errLoginUntold):
+		return &Refusal{Verb: verb, Reason: reason + ", and it cannot be told whether the Wolt login linked now is the one that made it",
+			Advice: "Do not order the same things here again. Ask the person to make sure that the Wolt login that made that order is linked " +
+				"and has a delivery address saved, then " + settled}
+	}
+	return nil
 }
 
 // purchaseRequest is the order for a quote, in the one currency, to the one card and address shown.
@@ -1139,13 +1235,13 @@ func holdsDetails(b wolt.Basket, items []wolt.OrderItem) bool {
 
 // removeBasket removes the basket a placed attempt was made from, if Wolt still lists it, and then
 // records that it is gone. One that onlyOrdered does not vouch for, as holding nothing but what was
-// ordered, stays, as errBasketChanged.
+// ordered, stays, as errBasketChanged. Another login's baskets do not show that it is gone.
 func (p *Placer) removeBasket(ctx context.Context, account string, a accounts.Attempt, onlyOrdered func(wolt.Basket) bool) (basketEnd, error) {
 	var end basketEnd
 	if a.BasketID == "" {
 		return end, nil
 	}
-	err := p.session(ctx, account, func(ctx context.Context, tok string) error {
+	err := p.sessionOf(ctx, account, a, func(ctx context.Context, tok string) error {
 		bs, err := p.Preparer.Wolt.Baskets(ctx, tok)
 		if err != nil {
 			return &StepError{"the baskets", err}

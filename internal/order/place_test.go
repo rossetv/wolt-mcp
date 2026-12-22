@@ -2407,8 +2407,11 @@ func TestPricingAnOrderAsksForNothingTwice(t *testing.T) {
 		call()
 		mu.Lock()
 		defer mu.Unlock()
-		page, items := 0, 0
+		page, items, addresses := 0, 0, 0
 		for _, path := range asked {
+			if path == "/v2/delivery/info" {
+				addresses++
+			}
 			if strings.HasSuffix(path, "/dynamic/") {
 				page++
 			}
@@ -2417,8 +2420,8 @@ func TestPricingAnOrderAsksForNothingTwice(t *testing.T) {
 			}
 		}
 		t.Logf("%s: %d requests", what, len(asked))
-		if page != 1 || items != 1 {
-			t.Errorf("%s asked for the store page %d times and the items %d times: %q", what, page, items, asked)
+		if page != 1 || items != 1 || addresses != 1 {
+			t.Errorf("%s asked for the store page %d times, the items %d times and the addresses %d times: %q", what, page, items, addresses, asked)
 		}
 	}
 	var q Quote

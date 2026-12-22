@@ -2,11 +2,13 @@ package order
 
 import (
 	"context"
+	"crypto/sha256"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"regexp"
 	"strings"
+	"sync"
 
 	"github.com/rossetv/wolt-mcp/internal/accounts"
 	"github.com/rossetv/wolt-mcp/internal/shop"
@@ -121,6 +123,61 @@ type Preparer struct {
 	Wolt     Wolt
 	Shop     Pricer
 	Quotes   *Quotes
+
+	logins logins
+}
+
+// logins remembers whose access token each account used last: a token is only ever one login's, so
+// Wolt has to be asked again only when the token is another one.
+type logins struct {
+	mu   sync.Mutex
+	last map[string]tokenLogin // by account
+}
+
+type tokenLogin struct {
+	tok   [sha256.Size]byte
+	login string
+}
+
+// keep works out the login from the addresses that Wolt gave for the token, and remembers it. It is
+// empty when they do not say, or name more than one.
+func (l *logins) keep(account, tok string, addrs []wolt.Address) string {
+	user := ""
+	for _, a := range addrs {
+		if a.UserID == "" {
+			continue
+		}
+		if user != "" && a.UserID != user {
+			return ""
+		}
+		user = a.UserID
+	}
+	login := accounts.LoginKey(user)
+	if login == "" {
+		return ""
+	}
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	if l.last == nil {
+		l.last = map[string]tokenLogin{}
+	}
+	l.last[account] = tokenLogin{sha256.Sum256([]byte(tok)), login}
+	return login
+}
+
+// loginOf is the accounts.LoginKey of the Wolt login the token is for, or "" when Wolt does not say.
+func (p *Preparer) loginOf(ctx context.Context, account, tok string) (string, error) {
+	p.logins.mu.Lock()
+	known, ok := p.logins.last[account]
+	p.logins.mu.Unlock()
+	if ok && known.tok == sha256.Sum256([]byte(tok)) {
+		return known.login, nil
+	}
+	addrs, err := p.Wolt.DeliveryInfo(ctx, tok)
+	if err != nil {
+		return "", &StepError{"the delivery addresses", err}
+	}
+	return p.logins.keep(account, tok, addrs), nil
 }
 
 // Preview is the quote as the basket stands now, with item names in the store's menu language (lang
@@ -172,6 +229,7 @@ func (p *Preparer) build(ctx context.Context, tok, account string, v shop.Venue,
 	if err != nil {
 		return Quote{}, &StepError{"the delivery addresses", err}
 	}
+	login := p.logins.keep(account, tok, addrs)
 	addr, ok := findAddress(addrs, set.AddressID)
 	if !ok {
 		return Quote{}, &Refusal{Reason: "no delivery address is chosen, or it is no longer saved", Setting: SettingAddress,
@@ -269,7 +327,7 @@ func (p *Preparer) build(ctx context.Context, tok, account string, v shop.Venue,
 		Card: card, CardLabel: card.Label(), Address: addr, AddressName: addr.Name,
 		Expected: expected, Acknowledgments: acks,
 		Items: lines, DeliveryPrice: deliveryPrice(co, info.DeliveryFee.Amount), PreEstimate: preEstimate(info.EstimateLabel),
-		Fingerprint: Fingerprint(bill, card.ID, addr, acks),
+		Fingerprint: Fingerprint(bill, card.ID, addr, acks), login: login,
 	}, nil
 }
 
