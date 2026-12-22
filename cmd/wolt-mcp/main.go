@@ -79,7 +79,7 @@ func run(ctx context.Context, args []string, in io.Reader, out io.Writer, log *s
 	case args[0] == "health" && len(args) == 1:
 		return health(ctx, healthURL(os.Getenv("WOLT_MCP_HEALTH_LISTEN")))
 	case args[0] == "stdio" && len(args) == 1:
-		return local(ctx, log, func(app *wire.App) error { return mcp.RunStdio(ctx, app.Deps) })
+		return local(ctx, log, func(app *wire.App) error { return stdio(ctx, app) })
 	case args[0] == "link" && len(args) == 1:
 		return link(ctx, in, out, log)
 	case args[0] == "set" && len(args) >= 2:
@@ -215,13 +215,6 @@ func local(ctx context.Context, log *slog.Logger, fn func(*wire.App) error) erro
 	if err := app.Store.Create(accounts.LocalID, time.Now()); err != nil {
 		return err
 	}
-	// Local mode has no site: the operator's own setting is the person's opt-in.
-	if err := app.Store.Update(accounts.LocalID, func(r *accounts.Record) error {
-		r.Settings.Ordering = cfg.Ordering
-		return nil
-	}); err != nil {
-		return err
-	}
 	defer func() {
 		ctx, done := context.WithTimeout(context.WithoutCancel(ctx), shutdownWait)
 		defer done()
@@ -254,6 +247,18 @@ func keyLost(cfg config.Config) error {
 	return cannotOpen(cfg)
 }
 
+// stdio serves the tools. Local mode has no site, so the server's own setting is the person's opt-in,
+// and only the server writes it: another command's environment must not change it under a running one.
+func stdio(ctx context.Context, app *wire.App) error {
+	if err := app.Store.Update(accounts.LocalID, func(r *accounts.Record) error {
+		r.Settings.Ordering = app.Config.Ordering
+		return nil
+	}); err != nil {
+		return err
+	}
+	return mcp.RunStdio(ctx, app.Deps)
+}
+
 // link reads one sign-in link or refresh cookie from in, never from the arguments, which others can see.
 func link(ctx context.Context, in io.Reader, out io.Writer, log *slog.Logger) error {
 	cfg, err := config.Load(config.Local)
@@ -281,6 +286,10 @@ func link(ctx context.Context, in io.Reader, out io.Writer, log *slog.Logger) er
 		if strings.HasPrefix(pasted, "https://") {
 			do = app.Sessions.LinkWithSignInLink
 		}
+		was, err := app.Store.Get(accounts.LocalID)
+		if err != nil {
+			return err
+		}
 		msg := "linked"
 		switch err := do(ctx, accounts.LocalID, pasted); {
 		case errors.Is(err, accounts.ErrLinkUnchecked):
@@ -288,7 +297,14 @@ func link(ctx context.Context, in io.Reader, out io.Writer, log *slog.Logger) er
 		case err != nil:
 			return err
 		}
-		_, err := fmt.Fprintln(out, msg)
+		// A new link turns ordering off, as a site visitor must opt in again; here only stdio's setting counts.
+		if err := app.Store.Update(accounts.LocalID, func(r *accounts.Record) error {
+			r.Settings.Ordering = was.Settings.Ordering
+			return nil
+		}); err != nil {
+			return err
+		}
+		_, err = fmt.Fprintln(out, msg)
 		return err
 	})
 }

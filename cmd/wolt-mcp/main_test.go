@@ -144,35 +144,66 @@ func TestHealthURLReachesTheLoopbackWhateverTheListenerSays(t *testing.T) {
 	}
 }
 
-func TestTheLocalOrderingSettingIsTheOnePersonsOptIn(t *testing.T) {
-	for _, on := range []string{"on", "off"} {
-		dir := localEnv(t)
-		t.Setenv("WOLT_MCP_ORDERING", on)
-		in := strings.NewReader("https://wolt.com/en/me/magic_login?token=" + devwolt.DevSignInToken + "\n")
-		if err := run(t.Context(), []string{"link"}, in, io.Discard, quiet); err != nil {
-			t.Fatal(err)
-		}
-		var got bool
-		err := local(t.Context(), quiet, func(app *wire.App) error {
-			s, err := app.Deps.Accounts.Settings(t.Context(), accounts.LocalID)
-			got = s.Ordering
-			if app.Deps.Ordering != (on == "on") || (app.Deps.Orders != nil) != (on == "on") {
-				t.Errorf("%s: ordering %v, orders wired %v", on, app.Deps.Ordering, app.Deps.Orders != nil)
-			}
-			return err
-		})
-		if err != nil || got != (on == "on") {
-			t.Errorf("%s in %s: person's ordering %v, err %v", on, dir, got, err)
-		}
-	}
-}
-
 // linkLocal links the local account to the pretend Wolt.
 func linkLocal(t *testing.T) {
 	t.Helper()
 	in := strings.NewReader("https://wolt.com/en/me/magic_login?token=" + devwolt.DevSignInToken + "\n")
 	if err := run(t.Context(), []string{"link"}, in, io.Discard, quiet); err != nil {
 		t.Fatal(err)
+	}
+}
+
+// serveNobody runs stdio with a client that has already gone.
+func serveNobody(t *testing.T) {
+	t.Helper()
+	null, err := os.Open(os.DevNull)
+	if err != nil {
+		t.Fatal(err)
+	}
+	was := os.Stdin
+	os.Stdin = null
+	defer func() { os.Stdin = was; _ = null.Close() }()
+	if err := run(t.Context(), []string{"stdio"}, nil, io.Discard, quiet); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestOnlyStdioWritesTheLocalOrderingSetting(t *testing.T) {
+	localEnv(t)
+	stored := func() (on bool) {
+		t.Helper()
+		if err := local(t.Context(), quiet, func(app *wire.App) error {
+			s, err := app.Deps.Accounts.Settings(t.Context(), accounts.LocalID)
+			on = s.Ordering
+			if app.Deps.Ordering != app.Config.Ordering || (app.Deps.Orders != nil) != app.Config.Ordering {
+				t.Errorf("ordering %v, orders wired %v", app.Deps.Ordering, app.Deps.Orders != nil)
+			}
+			return err
+		}); err != nil {
+			t.Fatal(err)
+		}
+		return on
+	}
+	others := func() {
+		t.Helper()
+		linkLocal(t)
+		if err := run(t.Context(), []string{"set", "limit", "20", "EUR"}, nil, io.Discard, quiet); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for _, on := range []bool{true, false} {
+		value, other := "on", "off"
+		if !on {
+			value, other = other, value
+		}
+		t.Setenv("WOLT_MCP_ORDERING", value)
+		linkLocal(t)
+		serveNobody(t)
+		t.Setenv("WOLT_MCP_ORDERING", other)
+		others()
+		if got := stored(); got != on {
+			t.Errorf("stdio said %s, then other commands said %s: stored %v", value, other, got)
+		}
 	}
 }
 
