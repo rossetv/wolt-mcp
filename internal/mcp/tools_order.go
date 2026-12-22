@@ -237,7 +237,8 @@ func placeOrder(ctx context.Context, c *Call, in placeIn) (_ any, said string, _
 		}
 		said += " Loose items and substitutions can change the final charge slightly. Cancelling and refunds happen in the Wolt app."
 		if res.BasketLeft {
-			said += " The basket could not be removed: it can be cleared in the Wolt app, and ordering at this store stays blocked until it is gone."
+			said += " The basket was not removed, so do not pay for it, and ordering at this store stays blocked until it is gone: clear it with clear_baskets " +
+				"once the person agrees, call prepare_order once while the store has no basket, and only then add what is still wanted."
 		}
 		return out, said, nil
 	case order.StatusNeedsApp:

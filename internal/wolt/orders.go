@@ -107,9 +107,10 @@ func (c *Client) HistoryPage(ctx context.Context, tok string, limit int) ([]Orde
 	if err != nil {
 		return nil, false, err
 	}
-	// A full page counts as cut off even when Wolt names no next one.
+	// A full page counts as cut off even when Wolt names no next one, and an answer without its list
+	// says nothing about older orders.
 	next := string(out.Next)
-	more := len(out.Orders) >= limit || (next != "" && next != "null" && next != `""`)
+	more := out.Orders == nil || len(out.Orders) >= limit || (next != "" && next != "null" && next != `""`)
 	res := make([]Order, 0, min(limit, len(out.Orders)))
 	for _, w := range out.Orders[:min(limit, len(out.Orders))] {
 		o := Order{ID: w.ID, StoreID: w.Venue.ID, StoreSlug: w.Venue.Slug, StoreName: w.Venue.Name,
@@ -170,8 +171,12 @@ func (c *Client) details(ctx context.Context, tok, id string) (*Tracking, error)
 	if err != nil {
 		return nil, err
 	}
+	// Without a list, or with an entry that does not say which order it is, Wolt has not said that it
+	// does not know this one.
+	unclear := out.Details == nil
 	for _, d := range out.Details {
 		if d.ID != id {
+			unclear = unclear || d.ID == ""
 			continue
 		}
 		t := &Tracking{OrderID: d.ID, StoreID: d.VenueID, StoreName: d.Venue, StatusCode: d.Status,
@@ -184,6 +189,9 @@ func (c *Client) details(ctx context.Context, tok, id string) (*Tracking, error)
 			t.Items = append(t.Items, OrderItem{ID: i.ID, Name: i.Name, Count: i.Count, Amount: i.Amount})
 		}
 		return t, nil
+	}
+	if unclear {
+		return nil, &shapeError{"the answer has an unexpected shape"}
 	}
 	return nil, &StatusError{Status: http.StatusNotFound}
 }

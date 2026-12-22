@@ -201,7 +201,15 @@ func (p *Preparer) build(ctx context.Context, tok, account string, v shop.Venue,
 			return Quote{}, refuse("the currency of this basket is unknown, as neither Wolt nor the store gave one")
 		}
 		if bill.Unlisted {
-			return Quote{}, &Refusal{Reason: "the store no longer sells an item in this basket", Advice: changeBasket}
+			what := "an item"
+			var ids []string
+			for _, l := range bill.UnlistedLines {
+				ids = append(ids, named("item", l.ID))
+			}
+			if len(ids) > 0 {
+				what = strings.Join(ids, " and ") + " (see view_baskets)"
+			}
+			return Quote{}, &Refusal{Reason: "the store no longer sells " + what + " in this basket", Advice: changeBasket}
 		}
 		return Quote{}, refuse("Wolt did not give a bill for this basket")
 	}

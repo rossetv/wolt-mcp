@@ -87,6 +87,27 @@ func TestHistoryPageSaysWhenThereMayBeOlderOrders(t *testing.T) {
 	}
 }
 
+// Read as an empty history, an answer without its list would prove that nothing was ordered.
+func TestAHistoryAnswerWithoutItsListDoesNotReachBack(t *testing.T) {
+	for answer, more := range map[string]bool{`{}`: true, `{"orders":null}`: true, `null`: true, `{"orders":[]}`: false} {
+		c := testClient(t, func(w http.ResponseWriter, _ *http.Request) { _, _ = w.Write([]byte(answer)) })
+		if _, got, err := c.HistoryPage(context.Background(), "tok", 50); err != nil || got != more {
+			t.Errorf("%s: more = %v, %v, want %v", answer, got, err, more)
+		}
+	}
+}
+
+func TestDetailsThatDoNotSayWhichOrdersTheyHoldAreNotAnUnknownOrder(t *testing.T) {
+	for _, answer := range []string{`{}`, `{"order_details":null}`, `{"order_details":[{"status":"received"}]}`} {
+		c := testClient(t, func(w http.ResponseWriter, _ *http.Request) { _, _ = w.Write([]byte(answer)) })
+		_, err := c.OrderByID(context.Background(), "tok", activeID)
+		var shape *shapeError
+		if !errors.As(err, &shape) {
+			t.Errorf("%s: err = %v", answer, err)
+		}
+	}
+}
+
 func TestTrackOrderGivesStatusEstimateAndCodeButNothingPersonal(t *testing.T) {
 	var n int
 	c := testClient(t, ordersServer(t, &n))

@@ -295,7 +295,7 @@ func TestPlaceOrderSaysWhenTheCodeWasUsedAndWhenTheBasketStays(t *testing.T) {
 		"placed again":  {order.Result{Status: order.StatusPlaced, OrderID: id, Charged: wolt.Money{Amount: 1250, Currency: "EUR"}, Reused: true}, []string{"already used", "nothing new was sent"}},
 		"refused again": {order.Result{Status: order.StatusNeedsApp, Reused: true}, []string{"already used", "nothing new was sent"}},
 		"unknown again": {order.Result{Status: order.StatusUnknown, Reused: true}, []string{"already used", "nothing new was sent", "UNKNOWN"}},
-		"basket stays":  {order.Result{Status: order.StatusPlaced, OrderID: id, Charged: wolt.Money{Amount: 1250, Currency: "EUR"}, BasketLeft: true}, []string{"basket could not be removed", "Wolt app"}},
+		"basket stays":  {order.Result{Status: order.StatusPlaced, OrderID: id, Charged: wolt.Money{Amount: 1250, Currency: "EUR"}, BasketLeft: true}, []string{"basket was not removed", "clear_baskets", "prepare_order once while the store has no basket"}},
 		"unknown":       {order.Result{Status: order.StatusUnknown}, []string{"check the Wolt app", "card confirmation", "finish the order there"}},
 	} {
 		d := newDeps(t, &accountsFake{})

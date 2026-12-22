@@ -62,8 +62,12 @@ type Quote struct {
 	PreEstimate     string // the delivery estimate Wolt showed, such as "30-40"
 	Expires         time.Time
 	Fingerprint     string
-	// Earlier says that this call recorded an earlier order at the store as placed; it is not kept.
+	// Earlier names an order that this call settled as placed at the store, or that was placed there
+	// within the last day; it is not kept.
 	Earlier string
+	// placed holds the keys of the attempts at the store that the record showed as placed before the
+	// order was priced: an order it does not name went through without the person knowing of it.
+	placed []string
 }
 
 // Fingerprint summarises what a person is agreeing to: the lines, every fee and total, the card

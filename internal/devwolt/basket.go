@@ -5,13 +5,14 @@ import (
 	"fmt"
 	"net/http"
 	"sort"
+	"time"
 )
 
 type basket struct {
 	id      string
 	venue   *store
 	lines   []line
-	updated int64
+	updated int64 // unix seconds
 }
 
 type line struct {
@@ -95,8 +96,17 @@ func (s *Server) writeBasket(w http.ResponseWriter, r *http.Request) {
 		b = &basket{id: fmt.Sprintf("%024x", s.basketSeq), venue: st}
 		s.baskets[st.id] = b
 	}
-	b.lines, b.updated = in.Items, b.updated+1
+	b.lines, b.updated = in.Items, time.Now().Unix()
 	writeJSON(w, 200, map[string]any{})
+}
+
+// SetBasketTime makes the basket at the store say that it was last changed at at.
+func (s *Server) SetBasketTime(storeID string, at time.Time) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if b := s.baskets[storeID]; b != nil {
+		b.updated = at.Unix()
+	}
 }
 
 func (s *Server) deleteBaskets(w http.ResponseWriter, r *http.Request) {
