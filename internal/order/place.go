@@ -650,6 +650,7 @@ func (p *Placer) settledAsPlaced(a accounts.Attempt) Result {
 	id := checked(a.OrderID)
 	return Result{Status: StatusPlaced, OrderID: id, Agreed: a.Total, Tracking: wolt.OrderLink(p.lang(), id), Notes: []string{
 		"This order was recorded as placed while it was being sent. Do not place it again. Cancelling and refunds are done in the Wolt app.",
+		"Wolt's answer to this call was unclear: ask the person to look in the Wolt app that the order is there and needs nothing more, such as a card confirmation.",
 		agreedTotalNote(a.Total)}}
 }
 

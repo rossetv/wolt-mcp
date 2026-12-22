@@ -1006,6 +1006,9 @@ func TestAnOrderSettledAsPlacedDuringItsSendIsNotMadeUnclearAgain(t *testing.T) 
 	if err != nil || res.Status != StatusPlaced || res.OrderID != id || res.Charged != (wolt.Money{}) || res.Agreed != q.Total {
 		t.Fatalf("result = %+v, %v", res, err)
 	}
+	if said := strings.Join(res.Notes, " "); !strings.Contains(said, "was unclear") || !strings.Contains(said, "needs nothing more") {
+		t.Fatalf("notes = %q", res.Notes)
+	}
 	if a := w.acc.attempts(); a[0].State != accounts.AttemptPlaced || !a[0].BasketPending || a[0].OrderID != id {
 		t.Fatalf("attempts = %+v", a)
 	}
