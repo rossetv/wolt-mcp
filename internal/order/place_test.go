@@ -1511,9 +1511,13 @@ func TestACallThatSettlesAnEarlierOrderAsPlacedSaysSoWhateverComesNext(t *testin
 		_, err := prepare(w)
 		refusedAs(t, err, VerbPrepare, "no basket")
 		says(t, err.Error(), id)
-		// Only the call that settled it says so.
-		if _, err := prepare(w); strings.Contains(err.Error(), id) {
-			t.Errorf("err = %v", err)
+		// Later calls go on naming it, from the record.
+		for range 2 {
+			_, err := prepare(w)
+			refusedAs(t, err, VerbPrepare, "no basket", "order "+id)
+			if strings.Contains(err.Error(), "Add items with update_basket first") {
+				t.Errorf("err = %v", err)
+			}
 		}
 	})
 	t.Run("then a new basket", func(t *testing.T) {
