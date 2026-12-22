@@ -20,6 +20,8 @@ type Refusal struct {
 	// Verb says what was not done; VerbPrepare when empty.
 	Verb   string
 	Advice string
+	// final is what no change the person can make undoes: a spent code is answered with all of it.
+	final bool
 }
 
 // What a refusal says was not done.
@@ -28,6 +30,8 @@ const (
 	VerbPlace   = "not placed"
 	VerbResolve = "not recorded"
 )
+
+const noBasket = "there is no basket at this store"
 
 func (r *Refusal) Error() string {
 	verb, advice := r.Verb, r.Advice
@@ -86,12 +90,8 @@ func (p *Preparer) Preview(ctx context.Context, account string, v shop.Venue, la
 	if err != nil {
 		return Quote{}, err
 	}
-	if !set.Ordering {
-		return Quote{}, &Refusal{Reason: "ordering is turned off for this person",
-			Advice: "The person turns ordering on at this server's site, or finishes this order in the Wolt app."}
-	}
-	if set.Limit == nil || set.Limit.Amount <= 0 {
-		return Quote{}, refuse("no spending limit is set")
+	if err := mayOrder(set); err != nil {
+		return Quote{}, err
 	}
 
 	var q Quote
@@ -110,7 +110,7 @@ func (p *Preparer) build(ctx context.Context, tok, account string, v shop.Venue,
 	}
 	b, ok := shop.FindBasket(baskets, v.ID)
 	if !ok || len(b.Items) == 0 {
-		return Quote{}, refuse("there is no basket at this store")
+		return Quote{}, &Refusal{Reason: noBasket, Advice: "Add items with update_basket first, then prepare the order."}
 	}
 	// The basket is removed by its id once ordered; one that cannot be removed could be ordered twice.
 	if wolt.CheckID(b.ID) != nil {
@@ -207,7 +207,7 @@ func (p *Preparer) build(ctx context.Context, tok, account string, v shop.Venue,
 		Card: card, CardLabel: card.Label(), Address: addr, AddressName: addr.Name,
 		Expected: expected, Acknowledgments: acks,
 		Items: lines, DeliveryPrice: deliveryPrice(co, info.DeliveryFee.Amount), PreEstimate: preEstimate(info.EstimateLabel),
-		Fingerprint: Fingerprint(bill, card.ID, addr.ID, acks),
+		Fingerprint: Fingerprint(bill, card.ID, addr, acks),
 	}, nil
 }
 
@@ -322,6 +322,18 @@ func restrictionWords(name []wolt.LocalName, raw json.RawMessage) string {
 		return item + ": a restriction"
 	}
 	return item + ": " + strings.ReplaceAll(r.Type, "_", " ") + age
+}
+
+// mayOrder refuses a person who has ordering off or no spending limit.
+func mayOrder(set accounts.Settings) error {
+	if !set.Ordering {
+		return &Refusal{Reason: "ordering is turned off for this person",
+			Advice: "The person turns ordering on at this server's site, or finishes this order in the Wolt app."}
+	}
+	if set.Limit == nil || set.Limit.Amount <= 0 {
+		return refuse("no spending limit is set")
+	}
+	return nil
 }
 
 func withinLimit(total, limit wolt.Money) error {

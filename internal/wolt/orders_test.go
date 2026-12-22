@@ -65,6 +65,28 @@ func TestOrderHistoryReadsOrdersAndHonoursLimit(t *testing.T) {
 	}
 }
 
+func TestHistoryPageSaysWhenThereMayBeOlderOrders(t *testing.T) {
+	for name, tc := range map[string]struct {
+		next  string
+		limit int
+		more  bool
+	}{
+		"Wolt names no next page": {"null", 10, false},
+		"Wolt names a next page":  {`"abc"`, 10, true},
+		"the page is full":        {"null", 1, true},
+	} {
+		t.Run(name, func(t *testing.T) {
+			c := testClient(t, func(w http.ResponseWriter, _ *http.Request) {
+				_, _ = w.Write([]byte(`{"orders":[{"purchase_id":"` + activeID + `"}],"next_page_token":` + tc.next + `}`))
+			})
+			_, more, err := c.HistoryPage(context.Background(), "tok", tc.limit)
+			if err != nil || more != tc.more {
+				t.Fatalf("more = %v, %v", more, err)
+			}
+		})
+	}
+}
+
 func TestTrackOrderGivesStatusEstimateAndCodeButNothingPersonal(t *testing.T) {
 	var n int
 	c := testClient(t, ordersServer(t, &n))

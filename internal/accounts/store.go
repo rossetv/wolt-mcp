@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"log/slog"
 	"os"
 	"path/filepath"
 	"strings"
@@ -22,8 +23,8 @@ var (
 	ErrTooManyAccounts = errors.New("accounts: too many accounts")
 	ErrBadID           = errors.New("accounts: bad account id")
 
-	// errUnreadable marks a record that exists but cannot be opened: another key, or a damaged file.
-	errUnreadable = errors.New("accounts: record cannot be opened")
+	// ErrUnreadable marks a record that exists but cannot be opened: another key, or a damaged file.
+	ErrUnreadable = errors.New("accounts: record cannot be opened")
 )
 
 // ShortID is the part of an account id that logs and error texts may hold.
@@ -110,7 +111,17 @@ func (s *Store) LockRefresh(id string) (func(), error) {
 	if !validID(id) {
 		return nil, ErrBadID
 	}
-	return vault.Lock(s.refreshPath(id))
+	// Callers in this process queue here, so only one of them waits on the file.
+	release := s.lockID(id + ".refresh")
+	unlock, err := vault.Lock(s.refreshPath(id))
+	if err != nil {
+		release()
+		return nil, err
+	}
+	return func() {
+		unlock()
+		release()
+	}, nil
 }
 
 // lockID takes the in-process lock for id and returns the function that frees it.
@@ -145,10 +156,10 @@ func (s *Store) read(id string) (Record, error) {
 	}
 	plain, err := s.v.Open(b, []byte(id))
 	if err != nil {
-		return rec, fmt.Errorf("%w: record %s: %w", errUnreadable, ShortID(id), err)
+		return rec, fmt.Errorf("%w: record %s: %w", ErrUnreadable, ShortID(id), err)
 	}
 	if err := json.Unmarshal(plain, &rec); err != nil {
-		return rec, fmt.Errorf("%w: record %s: %w", errUnreadable, ShortID(id), err)
+		return rec, fmt.Errorf("%w: record %s: %w", ErrUnreadable, ShortID(id), err)
 	}
 	return rec, nil
 }
@@ -200,23 +211,29 @@ func (s *Store) Get(id string) (Record, error) {
 	return s.read(id)
 }
 
-// Create makes an empty, not-linked record. It does nothing if a readable one exists, replaces one that
-// cannot be opened, and fails with ErrTooManyAccounts when the maximum number of readable records exist.
+// Create makes an empty, not-linked record. It does nothing if a readable one exists, sets aside one that
+// cannot be opened before replacing it, and fails with ErrTooManyAccounts when the maximum number of readable records exist.
 func (s *Store) Create(id string, now time.Time) error {
 	if !validID(id) {
 		return ErrBadID
 	}
+	// Records are replaced atomically, so finding a readable one needs no lock.
+	if _, err := s.read(id); err == nil {
+		return nil
+	}
+	defer s.lockID("_dir")()
 	unlockDir, err := vault.Lock(filepath.Join(s.dir, "_dir"))
 	if err != nil {
 		return err
 	}
 	defer unlockDir()
 	defer s.lockID(id)()
-	switch _, err := s.read(id); {
-	case err == nil:
+	_, found := s.read(id)
+	switch {
+	case found == nil:
 		return nil
-	case !errors.Is(err, ErrNotFound) && !errors.Is(err, errUnreadable):
-		return err
+	case !errors.Is(found, ErrNotFound) && !errors.Is(found, ErrUnreadable):
+		return found
 	}
 	// Records that cannot be opened do not count: nothing else can use them, and their owner may start again.
 	n := 0
@@ -231,7 +248,33 @@ func (s *Store) Create(id string, now time.Time) error {
 		return err
 	}
 	defer unlock()
+	if errors.Is(found, ErrUnreadable) {
+		if err := s.setAside(id); err != nil {
+			return err
+		}
+	}
 	return s.write(Record{ID: id, Created: now, LastUsed: now, State: NotLinked})
+}
+
+// setAside renames a record that cannot be opened, so the right key or a repair can still bring it back.
+// The new name does not end in .json, so it is not listed. The caller holds the record's locks.
+func (s *Store) setAside(id string) error {
+	kept := s.path(id) + ".unreadable"
+	for n := 2; ; n++ {
+		_, err := os.Lstat(kept)
+		if errors.Is(err, os.ErrNotExist) {
+			break
+		}
+		if err != nil {
+			return err
+		}
+		kept = fmt.Sprintf("%s.unreadable.%d", s.path(id), n)
+	}
+	if err := os.Rename(s.path(id), kept); err != nil {
+		return err
+	}
+	slog.Warn("an account record cannot be opened; it is kept aside and a new one is made", "account", ShortID(id))
+	return nil
 }
 
 // Unreadable lists the records that exist but cannot be opened.
@@ -242,7 +285,7 @@ func (s *Store) Unreadable() ([]string, error) {
 	}
 	var bad []string
 	for _, id := range ids {
-		if _, err := s.read(id); errors.Is(err, errUnreadable) {
+		if _, err := s.read(id); errors.Is(err, ErrUnreadable) {
 			bad = append(bad, id)
 		}
 	}

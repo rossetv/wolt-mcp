@@ -3,17 +3,23 @@ package main
 import (
 	"bytes"
 	"context"
+	"errors"
 	"io"
 	"log/slog"
+	"maps"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/rossetv/wolt-mcp/internal/accounts"
+	"github.com/rossetv/wolt-mcp/internal/config"
 	"github.com/rossetv/wolt-mcp/internal/devwolt"
+	"github.com/rossetv/wolt-mcp/internal/vault"
 	"github.com/rossetv/wolt-mcp/internal/wire"
 	"github.com/rossetv/wolt-mcp/internal/wolt"
 )
@@ -23,10 +29,18 @@ var quiet = slog.New(slog.NewTextHandler(io.Discard, nil))
 // localEnv points the local mode at a fresh folder and a pretend Wolt.
 func localEnv(t *testing.T) string {
 	t.Helper()
+	dir, _ := localWolt(t)
+	return dir
+}
+
+// localWolt is localEnv that also gives the pretend Wolt.
+func localWolt(t *testing.T) (string, *devwolt.Server) {
+	t.Helper()
 	dir := t.TempDir()
 	t.Setenv("WOLT_MCP_DATA_DIR", dir)
 	t.Setenv("WOLT_MCP_KEY_FILE", filepath.Join(t.TempDir(), "key")) // beside the data, never inside it
-	fake := httptest.NewServer(devwolt.New(devwolt.Options{}))
+	pretend := devwolt.New(devwolt.Options{})
+	fake := httptest.NewServer(pretend)
 	t.Cleanup(fake.Close)
 	var opts []wolt.Option
 	for _, h := range []wolt.Host{wolt.HostRestaurant, wolt.HostConsumer, wolt.HostAuth, wolt.HostPayment} {
@@ -34,7 +48,7 @@ func localEnv(t *testing.T) string {
 	}
 	woltOptions = opts
 	t.Cleanup(func() { woltOptions = nil })
-	return dir
+	return dir, pretend
 }
 
 func TestLinkReadsStandardInputAndMakesTheKeyFile(t *testing.T) {
@@ -130,26 +144,302 @@ func TestHealthURLReachesTheLoopbackWhateverTheListenerSays(t *testing.T) {
 	}
 }
 
-func TestTheLocalOrderingSettingIsTheOnePersonsOptIn(t *testing.T) {
-	for _, on := range []string{"on", "off"} {
-		dir := localEnv(t)
-		t.Setenv("WOLT_MCP_ORDERING", on)
-		in := strings.NewReader("https://wolt.com/en/me/magic_login?token=" + devwolt.DevSignInToken + "\n")
-		if err := run(t.Context(), []string{"link"}, in, io.Discard, quiet); err != nil {
-			t.Fatal(err)
-		}
-		var got bool
-		err := local(t.Context(), quiet, func(app *wire.App) error {
+// linkLocal links the local account to the pretend Wolt.
+func linkLocal(t *testing.T) {
+	t.Helper()
+	in := strings.NewReader("https://wolt.com/en/me/magic_login?token=" + devwolt.DevSignInToken + "\n")
+	if err := run(t.Context(), []string{"link"}, in, io.Discard, quiet); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// serveNobody runs stdio with a client that has already gone.
+func serveNobody(t *testing.T) {
+	t.Helper()
+	null, err := os.Open(os.DevNull)
+	if err != nil {
+		t.Fatal(err)
+	}
+	was := os.Stdin
+	os.Stdin = null
+	defer func() { os.Stdin = was; _ = null.Close() }()
+	if err := run(t.Context(), []string{"stdio"}, nil, io.Discard, quiet); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestOnlyStdioWritesTheLocalOrderingSetting(t *testing.T) {
+	localEnv(t)
+	stored := func() (on bool) {
+		t.Helper()
+		if err := local(t.Context(), quiet, func(app *wire.App) error {
 			s, err := app.Deps.Accounts.Settings(t.Context(), accounts.LocalID)
-			got = s.Ordering
-			if app.Deps.Ordering != (on == "on") || (app.Deps.Orders != nil) != (on == "on") {
-				t.Errorf("%s: ordering %v, orders wired %v", on, app.Deps.Ordering, app.Deps.Orders != nil)
+			on = s.Ordering
+			if app.Deps.Ordering != app.Config.Ordering || (app.Deps.Orders != nil) != app.Config.Ordering {
+				t.Errorf("ordering %v, orders wired %v", app.Deps.Ordering, app.Deps.Orders != nil)
 			}
 			return err
-		})
-		if err != nil || got != (on == "on") {
-			t.Errorf("%s in %s: person's ordering %v, err %v", on, dir, got, err)
+		}); err != nil {
+			t.Fatal(err)
 		}
+		return on
+	}
+	others := func() {
+		t.Helper()
+		linkLocal(t)
+		if err := run(t.Context(), []string{"set", "limit", "20", "EUR"}, nil, io.Discard, quiet); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for _, on := range []bool{true, false} {
+		value, other := "on", "off"
+		if !on {
+			value, other = other, value
+		}
+		t.Setenv("WOLT_MCP_ORDERING", value)
+		linkLocal(t)
+		serveNobody(t)
+		t.Setenv("WOLT_MCP_ORDERING", other)
+		others()
+		if got := stored(); got != on {
+			t.Errorf("stdio said %s, then other commands said %s: stored %v", value, other, got)
+		}
+	}
+}
+
+func TestALinkKeepsWhatStdioSaidWhileItWasAtWolt(t *testing.T) {
+	_, pretend := localWolt(t)
+	t.Setenv("WOLT_MCP_ORDERING", "on")
+	linkLocal(t)
+	serveNobody(t)
+	pretend.Delay(200 * time.Millisecond)
+	asked := len(pretend.Calls())
+	linked := make(chan error, 1)
+	in := strings.NewReader("https://wolt.com/en/me/magic_login?token=" + devwolt.DevSignInToken + "\n")
+	go func() { linked <- run(t.Context(), []string{"link"}, in, io.Discard, quiet) }()
+	renewal(t, pretend, asked)
+	t.Setenv("WOLT_MCP_ORDERING", "off")
+	serveNobody(t)
+	if err := <-linked; err != nil {
+		t.Fatal(err)
+	}
+	if err := local(t.Context(), quiet, func(app *wire.App) error {
+		s, err := app.Deps.Accounts.Settings(t.Context(), accounts.LocalID)
+		if s.Ordering {
+			t.Error("the link put back the ordering stdio had turned off meanwhile")
+		}
+		return err
+	}); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// snapshot reads every file of the local account's folder.
+func snapshot(t *testing.T, dir string) map[string]string {
+	t.Helper()
+	entries, err := os.ReadDir(filepath.Join(dir, "accounts"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	files := map[string]string{}
+	for _, e := range entries {
+		b, err := os.ReadFile(filepath.Join(dir, "accounts", e.Name()))
+		if err != nil {
+			t.Fatal(err)
+		}
+		files[e.Name()] = string(b)
+	}
+	return files
+}
+
+func TestASavedAccountTheKeyCannotOpenIsRefusedAndLeftAlone(t *testing.T) {
+	for name, spoil := range map[string]func(t *testing.T, key string){
+		"another key": func(t *testing.T, key string) {
+			if err := os.Remove(key); err != nil {
+				t.Fatal(err)
+			}
+			if err := vault.GenerateKeyFile(key); err != nil {
+				t.Fatal(err)
+			}
+		},
+		"no key": func(t *testing.T, key string) {
+			if err := os.Remove(key); err != nil {
+				t.Fatal(err)
+			}
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			dir := localEnv(t)
+			linkLocal(t)
+			key := os.Getenv("WOLT_MCP_KEY_FILE")
+			spoil(t, key)
+			before := snapshot(t, dir)
+			keyBefore, _ := os.ReadFile(key)
+			for _, args := range [][]string{{"link"}, {"stdio"}, {"set", "limit", "20", "EUR"}} {
+				in := strings.NewReader("https://wolt.com/en/me/magic_login?token=" + devwolt.DevSignInToken + "\n")
+				err := run(t.Context(), args, in, io.Discard, quiet)
+				want := "does not match"
+				if name == "no key" {
+					want = "is missing"
+				}
+				if err == nil || !strings.Contains(err.Error(), want) || !strings.Contains(err.Error(), "check the Wolt app") {
+					t.Errorf("%v: got %v", args, err)
+				}
+			}
+			if !maps.Equal(before, snapshot(t, dir)) {
+				t.Error("the account folder was written to")
+			}
+			if keyAfter, _ := os.ReadFile(key); !bytes.Equal(keyBefore, keyAfter) {
+				t.Error("a key was made")
+			}
+		})
+	}
+}
+
+// renewal waits until the pretend Wolt is asked for new tokens.
+func renewal(t *testing.T, pretend *devwolt.Server, after int) {
+	t.Helper()
+	for deadline := time.Now().Add(5 * time.Second); len(pretend.Calls()) <= after; time.Sleep(time.Millisecond) {
+		if time.Now().After(deadline) {
+			t.Error("no renewal was asked for")
+			return
+		}
+	}
+}
+
+// stale makes the stored session due for renewal and gives its refresh token.
+func stale(t *testing.T, store *accounts.Store, id string) (refresh string) {
+	t.Helper()
+	if err := store.Update(id, func(r *accounts.Record) error {
+		r.Session.RefreshedAt = time.Now().Add(-48 * time.Hour)
+		r.Session.ExpiresAt = time.Now().Add(-47 * time.Hour)
+		refresh = r.Session.Refresh
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	return refresh
+}
+
+func TestALocalCommandStoresARenewalUnderWayBeforeItEnds(t *testing.T) {
+	_, pretend := localWolt(t)
+	linkLocal(t)
+	var old string
+	var store *accounts.Store
+	err := local(t.Context(), quiet, func(app *wire.App) error {
+		store = app.Store
+		old = stale(t, store, accounts.LocalID)
+		pretend.Delay(200 * time.Millisecond)
+		ctx, stop := context.WithCancel(t.Context())
+		defer stop()
+		asked := len(pretend.Calls())
+		go func() { defer stop(); renewal(t, pretend, asked) }()
+		return app.Sessions.WithSession(ctx, accounts.LocalID, func(context.Context, string) error { return nil })
+	})
+	if !errors.Is(err, context.Canceled) {
+		t.Fatalf("got %v", err)
+	}
+	if r, err := store.Get(accounts.LocalID); err != nil || r.Session.Refresh == old {
+		t.Fatalf("the new session was not stored: %v", err)
+	}
+}
+
+// webApp is the web server's parts over a fresh folder and a pretend Wolt.
+func webApp(t *testing.T) (*wire.App, *devwolt.Server) {
+	t.Helper()
+	dir, pretend := localWolt(t)
+	key := os.Getenv("WOLT_MCP_KEY_FILE")
+	if err := vault.GenerateKeyFile(key); err != nil {
+		t.Fatal(err)
+	}
+	app, err := wire.New(config.Config{Mode: config.Web, Site: "https://wolt.example.test", Team: "example.cloudflareaccess.com",
+		AudienceSite: strings.Repeat("a", 64), AudienceMCP: strings.Repeat("c", 64), Language: "en", MaxAccounts: 5,
+		IdleAfter: time.Hour, PurgeAfter: 2 * time.Hour, DataDir: dir, KeyFile: key}, wire.Options{Log: quiet, Wolt: woltOptions})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return app, pretend
+}
+
+// loopback gives two listeners for serve, which closes them.
+func loopback(t *testing.T) (site, well net.Listener) {
+	t.Helper()
+	var listeners [2]net.Listener
+	for i := range listeners {
+		var err error
+		if listeners[i], err = (&net.ListenConfig{}).Listen(t.Context(), "tcp", "127.0.0.1:0"); err != nil {
+			t.Fatal(err)
+		}
+	}
+	return listeners[0], listeners[1]
+}
+
+func TestStoppingTheServerStoresARenewalUnderWay(t *testing.T) {
+	app, pretend := webApp(t)
+	const id = "0123456789abcdef"
+	if err := app.Store.Create(id, time.Now()); err != nil {
+		t.Fatal(err)
+	}
+	if err := app.Sessions.LinkWithCookie(t.Context(), id, devwolt.DevRefreshToken); err != nil {
+		t.Fatal(err)
+	}
+	old := stale(t, app.Store, id)
+	pretend.Delay(200 * time.Millisecond)
+	asked := len(pretend.Calls())
+	siteLn, healthLn := loopback(t)
+	ctx, stop := context.WithCancel(t.Context())
+	defer stop()
+	go func() { defer stop(); renewal(t, pretend, asked) }()
+	if err := serve(ctx, app, siteLn, healthLn); err != nil {
+		t.Fatal(err)
+	}
+	if r, err := app.Store.Get(id); err != nil || r.Session.Refresh == old {
+		t.Fatalf("the new session was not stored: %v", err)
+	}
+}
+
+func TestAStopDoesNotWaitPastItsDeadlineForTheSweep(t *testing.T) {
+	app, _ := webApp(t)
+	was := [2]time.Duration{requestWait, drainWait}
+	requestWait, drainWait = 100*time.Millisecond, 200*time.Millisecond
+	t.Cleanup(func() { requestWait, drainWait = was[0], was[1] })
+	// An account due to be purged, whose record is held: the first sweep cannot get past it.
+	const id = "0123456789abcdef"
+	if err := app.Store.Create(id, time.Now().Add(-24*time.Hour)); err != nil {
+		t.Fatal(err)
+	}
+	held, release := make(chan struct{}), make(chan struct{})
+	t.Cleanup(func() {
+		close(release)
+		// The freed sweep writes in the data folder, which is removed next: wait until it is done with the account.
+		for range 500 {
+			if _, err := app.Store.Get(id); errors.Is(err, accounts.ErrNotFound) {
+				return
+			}
+			time.Sleep(10 * time.Millisecond)
+		}
+		t.Error("the sweep did not purge the account once it was released")
+	})
+	go func() {
+		_ = app.Store.Update(id, func(*accounts.Record) error {
+			close(held)
+			<-release
+			return errors.New("leave it as it is")
+		})
+	}()
+	<-held
+	siteLn, healthLn := loopback(t)
+	ctx, stop := context.WithCancel(t.Context())
+	stop()
+	served := make(chan error, 1)
+	go func() { served <- serve(ctx, app, siteLn, healthLn) }()
+	select {
+	case err := <-served:
+		if err != nil {
+			t.Fatal(err)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("the server waited for the sweep past its deadline")
 	}
 }
 

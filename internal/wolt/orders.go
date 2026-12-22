@@ -2,6 +2,7 @@ package wolt
 
 import (
 	"context"
+	"encoding/json"
 	"net/http"
 	"net/url"
 	"strings"
@@ -88,17 +89,27 @@ type wireOrder struct {
 
 // OrderHistory lists the person's latest orders, newest first, at most limit of them.
 func (c *Client) OrderHistory(ctx context.Context, tok string, limit int) ([]Order, error) {
+	orders, _, err := c.HistoryPage(ctx, tok, limit)
+	return orders, err
+}
+
+// HistoryPage is OrderHistory, and whether there may be older orders than those it lists.
+func (c *Client) HistoryPage(ctx context.Context, tok string, limit int) ([]Order, bool, error) {
 	if limit < 1 {
 		limit = defaultHistory
 	}
 	limit = min(limit, maxHistory)
 	var out struct {
-		Orders []wireOrder `json:"orders"`
+		Orders []wireOrder     `json:"orders"`
+		Next   json.RawMessage `json:"next_page_token"`
 	}
 	err := c.Do(ctx, Request{Method: http.MethodGet, Host: HostConsumer, Path: "/order-xp/web/v1/pages/orders", Token: tok}, &out)
 	if err != nil {
-		return nil, err
+		return nil, false, err
 	}
+	// A full page counts as cut off even when Wolt names no next one.
+	next := string(out.Next)
+	more := len(out.Orders) >= limit || (next != "" && next != "null" && next != `""`)
 	res := make([]Order, 0, min(limit, len(out.Orders)))
 	for _, w := range out.Orders[:min(limit, len(out.Orders))] {
 		o := Order{ID: w.ID, StoreID: w.Venue.ID, StoreSlug: w.Venue.Slug, StoreName: w.Venue.Name,
@@ -114,7 +125,7 @@ func (c *Client) OrderHistory(ctx context.Context, tok string, limit int) ([]Ord
 		}
 		res = append(res, o)
 	}
-	return res, nil
+	return res, more, nil
 }
 
 // currencyOf reads the currency code a formatted total starts with, such as "EUR" in "EUR12.50".

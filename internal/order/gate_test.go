@@ -103,7 +103,7 @@ func newSim() *sim {
 	f := happy()
 	f.bill.Checkout.Toasts = nil
 	f.baskets = nil
-	acc := &memAccounts{}
+	acc := &memAccounts{rec: accounts.Record{Settings: f.set}}
 	s := &sim{fake: f, acc: acc, end: &flakyStore{memAccounts: acc}, now: noon, lookup: "normal",
 		orders: map[string]*orderRec{}, gen: map[string]int{}}
 	for _, id := range []string{"v1", "v2"} {
@@ -280,7 +280,7 @@ func (s *sim) OrderByID(_ context.Context, _, id string) (*wolt.Tracking, error)
 	return &wolt.Tracking{OrderID: id, StoreID: o.store, StatusCode: o.status, PlacedAt: o.at}, nil
 }
 
-func (s *sim) OrderHistory(context.Context, string, int) ([]wolt.Order, error) {
+func (s *sim) HistoryPage(context.Context, string, int) ([]wolt.Order, bool, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	var out []wolt.Order
@@ -289,7 +289,7 @@ func (s *sim) OrderHistory(context.Context, string, int) ([]wolt.Order, error) {
 			out = append(out, wolt.Order{ID: id, StoreID: o.store})
 		}
 	}
-	return out, nil
+	return out, false, nil
 }
 
 func (s *sim) DeleteBaskets(_ context.Context, _ string, ids []string) error {

@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"net/http"
 	"strconv"
 	"strings"
 	"time"
@@ -22,7 +23,9 @@ const (
 	attemptsKeptFor = 7 * 24 * time.Hour
 	// clockSkew allows for this server's clock running ahead of Wolt's when the history is read for
 	// an order made after an attempt started.
-	clockSkew = time.Minute
+	clockSkew = 10 * time.Minute
+	// sendGrace is allowed past the send timeout before the sending of an order counts as over.
+	sendGrace = 30 * time.Second
 	// maxEvidence caps, in characters, what is kept of the evidence an outcome was settled on.
 	maxEvidence = 200
 	// notOrderedAfter is how long after an attempt started that it may be recorded as not ordered:
@@ -30,6 +33,8 @@ const (
 	notOrderedAfter = 10 * time.Minute
 	// historyChecked is how many of the latest orders are read for one made after an attempt started.
 	historyChecked = 50
+	// proofLookups is how many of the oldest orders of a cut-off history are looked up for a date.
+	proofLookups = 5
 )
 
 // Placement statuses.
@@ -51,7 +56,9 @@ type Result struct {
 	// OrderID is empty unless it is shaped like a Wolt id.
 	OrderID string
 	Charged wolt.Money
-	ETA     string
+	// Agreed is the total the person agreed to, set instead of Charged when what Wolt charged is not known.
+	Agreed wolt.Money
+	ETA    string
 	// Tracking is the Wolt page that follows the order.
 	Tracking string
 	// Reason is in Wolt's words when Wolt gave any.
@@ -81,7 +88,7 @@ func PersonChecked(ctx context.Context) bool {
 type Purchaser interface {
 	Purchase(ctx context.Context, tok string, r wolt.PurchaseRequest) wolt.Outcome
 	OrderByID(ctx context.Context, tok, id string) (*wolt.Tracking, error)
-	OrderHistory(ctx context.Context, tok string, limit int) ([]wolt.Order, error)
+	HistoryPage(ctx context.Context, tok string, limit int) ([]wolt.Order, bool, error)
 	DeleteBaskets(ctx context.Context, tok string, ids []string) error
 }
 
@@ -135,7 +142,7 @@ const prepareAgain = "Prepare the order again."
 
 // basketOrdered refuses an order from a basket that an order was already placed from.
 func basketOrdered(verb string) *Refusal {
-	return &Refusal{Verb: verb, Reason: "an order was already placed from this basket",
+	return &Refusal{Verb: verb, final: true, Reason: "an order was already placed from this basket",
 		Advice: "That order is placed; clear that basket in the Wolt app."}
 }
 
@@ -212,6 +219,11 @@ func (p *Placer) Place(ctx context.Context, account, code, storeID string, total
 		var ref *Refusal
 		if errors.As(err, &ref) {
 			ref.Verb = VerbPlace
+			// A code was prepared for a basket, so one that is gone may have been ordered.
+			if ref.Reason == noBasket {
+				ref.Reason = "the basket at this store is no longer there, and it may already have been ordered"
+				ref.Advice = "Look at order_history before anything else, and tell the person."
+			}
 		}
 		return Result{}, err
 	}
@@ -223,9 +235,13 @@ func (p *Placer) Place(ctx context.Context, account, code, storeID string, total
 	if taken.Used {
 		return usedAnswer(taken.Prior)
 	}
-	res, ref := p.send(ctx, account, code, fresh)
+	res, ref := p.send(ctx, account, code, fresh, rec)
 	if ref != nil {
-		taken.Record(ref.Reason)
+		if ref.final {
+			taken.Record(ref)
+		} else {
+			taken.Record(ref.Reason)
+		}
 		return Result{}, ref
 	}
 	taken.Record(res)
@@ -238,6 +254,9 @@ func usedAnswer(prior any) (Result, error) {
 	case Result:
 		r.Reused = true
 		return r, nil
+	case *Refusal:
+		again := *r
+		return Result{}, &again
 	case string:
 		return Result{}, refusePlace(prepareAgain, "%s", r)
 	}
@@ -246,10 +265,11 @@ func usedAnswer(prior any) (Result, error) {
 
 // Resolve records whether the order of unclear outcome at the store went through, as the caller
 // found out, and never sends anything. Ordered, the attempt is placed and its basket removed; not
-// ordered, it is failed and ordering at the store opens again, unless the history shows an order
-// there made after the attempt started, or it is less than ten minutes since the attempt started
-// (unless ctx is marked with WithPersonChecked, which skips that wait only, never the history
-// check). Not ordered needs evidence. The store's unused codes are dropped. evidence is kept,
+// ordered, it is failed and ordering at the store opens again. That is refused while the order may
+// still be being sent; for ten minutes from the start of the attempt, unless ctx is marked with
+// WithPersonChecked, which skips that wait only, and not when Wolt does not know the order it named; while the order Wolt named for the attempt stands
+// or cannot be looked up; and unless the history reaches back to the attempt and shows no order
+// there made since. Not ordered needs evidence. The store's unused codes are dropped. evidence is kept,
 // shortened, on the attempt.
 func (p *Placer) Resolve(ctx context.Context, account, storeID string, ordered bool, evidence string) (Result, error) {
 	defer shop.Lock(account, storeID)()
@@ -274,11 +294,18 @@ func (p *Placer) Resolve(ctx context.Context, account, storeID string, ordered b
 			return Result{}, &Refusal{Verb: VerbResolve, Reason: "no evidence was given that nothing was ordered",
 				Advice: "Say what shows it, such as what the person saw in the Wolt app, and call resolve_order again."}
 		}
+		sent := open.StartedAt.Add(p.sendTimeout() + sendGrace)
+		if wait := sent.Sub(p.now()); wait > 0 {
+			return Result{}, stillSending(ctx, *open, sent, wait)
+		}
 		if until := open.StartedAt.Add(notOrderedAfter); !PersonChecked(ctx) && p.now().Before(until) {
 			return Result{}, &Refusal{Verb: VerbResolve, Reason: "that order was started less than 10 minutes ago, and Wolt may not list a new order yet, " +
 				"so an order missing from order_history proves nothing",
 				Advice: "Look again, and call resolve_order with not_ordered no earlier than " + until.UTC().Format("15:04 UTC") +
 					", or now if the person has looked in the Wolt app themselves (person_checked_app). Call it with ordered at any time, once you know the order went through."}
+		}
+		if err := p.namedOrderGone(ctx, account, *open); err != nil {
+			return Result{}, err
 		}
 		if err := p.noLaterOrder(ctx, account, *open); err != nil {
 			return Result{}, err
@@ -297,8 +324,8 @@ func (p *Placer) Resolve(ctx context.Context, account, storeID string, ordered b
 	}
 	p.Preparer.Quotes.DropStore(account, storeID)
 	id := checked(a.OrderID)
-	res := Result{Status: StatusPlaced, OrderID: id, Charged: a.Total, Tracking: wolt.OrderLink(p.lang(), id),
-		Notes: []string{"Recorded that the order went through. Nothing new was sent."}}
+	res := Result{Status: StatusPlaced, OrderID: id, Agreed: a.Total, Tracking: wolt.OrderLink(p.lang(), id),
+		Notes: []string{"Recorded that the order went through. Nothing new was sent.", agreedTotalNote(a.Total)}}
 	if err := p.removeBasket(ctx, account, a); err != nil {
 		res.BasketLeft = true
 		res.Notes = append(res.Notes, "The basket at this store could not be cleared; it can be cleared in the Wolt app. Ordering at this store stays blocked until it is gone.")
@@ -399,10 +426,57 @@ func (p *Placer) settle(account, key string, ordered bool, outcome, evidence str
 	return out, err
 }
 
+// stillSending refuses to record as not ordered an order that may still be on its way out.
+func stillSending(ctx context.Context, a accounts.Attempt, sent time.Time, wait time.Duration) error {
+	const clock = "15:04:05 UTC"
+	advice := fmt.Sprintf("Look again, then wait %s (until %s) and call resolve_order again.",
+		(wait + time.Second - 1).Truncate(time.Second), sent.UTC().Format(clock))
+	// Leading with the earlier time would invite setting person_checked_app when nobody looked.
+	if !PersonChecked(ctx) {
+		advice = fmt.Sprintf("Look again, then call resolve_order again no earlier than %s. Earlier, from %s, only if the person has looked in "+
+			"the Wolt app themselves (person_checked_app).", a.StartedAt.Add(notOrderedAfter).UTC().Format(clock), sent.UTC().Format(clock))
+	}
+	return &Refusal{Verb: VerbResolve, Reason: "that order may still be on its way to Wolt", Advice: advice}
+}
+
+// namedOrderGone refuses while the order Wolt named for the attempt stands at its store, or when
+// that cannot be told: a new order can be missing from the history, and for a while from its details.
+func (p *Placer) namedOrderGone(ctx context.Context, account string, a accounts.Attempt) error {
+	if a.OrderID == "" {
+		return nil
+	}
+	var t *wolt.Tracking
+	err := p.session(ctx, account, func(ctx context.Context, tok string) error {
+		var err error
+		t, err = p.Wolt.OrderByID(ctx, tok, a.OrderID)
+		return err
+	})
+	var status *wolt.StatusError
+	switch {
+	case errors.As(err, &status) && status.Status == http.StatusNotFound:
+		until := a.StartedAt.Add(notOrderedAfter)
+		if !p.now().Before(until) {
+			return nil
+		}
+		return &Refusal{Verb: VerbResolve, Reason: "Wolt does not show " + named("order", a.OrderID) + ", which it named for the unclear order, " +
+			"and a brand new order may not be readable yet",
+			Advice: "Call resolve_order with not_ordered again no earlier than " + until.UTC().Format("15:04:05 UTC") +
+				", or with ordered once you know the order went through."}
+	case err != nil || t == nil || t.OrderID != a.OrderID:
+		return &Refusal{Verb: VerbResolve, Reason: named("order", a.OrderID) + ", which Wolt named for the unclear order, could not be looked up",
+			Advice: "Try again shortly, or call resolve_order with ordered: that never sends anything, and it is the safe choice when unsure."}
+	case (t.StoreID == a.Store || t.StoreID == "") && t.StatusCode != "rejected" && t.StatusCode != "cancelled":
+		return &Refusal{Verb: VerbResolve, Reason: "Wolt has " + named("order", a.OrderID) + ", which it named for the unclear order",
+			Advice: "Check it with track_order, and call resolve_order with ordered: that never sends anything."}
+	}
+	return nil
+}
+
 // noLaterOrder refuses when the history shows an order at the attempt's store made after the
 // attempt started that is not known to be rejected or cancelled, or when that cannot be told. The
 // history is newest first, so it is read from the newest order at the store back to the first one
-// made before the attempt started.
+// made before the attempt started. Only one page is read: one that was cut off must reach back that far,
+// as shown by the date of one of its oldest orders.
 func (p *Placer) noLaterOrder(ctx context.Context, account string, a accounts.Attempt) error {
 	rec, err := p.Attempts.Get(account)
 	if err != nil {
@@ -416,9 +490,12 @@ func (p *Placer) noLaterOrder(ctx context.Context, account string, a accounts.At
 			others[o.OrderID] = true
 		}
 	}
-	later := ""
+	later, short := "", false
+	// untold is an order at the store that cannot be placed in time, and lacking says what Wolt keeps back.
+	untold, lacking := "", ""
+	before := a.StartedAt.Add(-clockSkew)
 	err = p.session(ctx, account, func(ctx context.Context, tok string) error {
-		hist, err := p.Wolt.OrderHistory(ctx, tok, historyChecked)
+		hist, more, err := p.Wolt.HistoryPage(ctx, tok, historyChecked)
 		if err != nil {
 			return err
 		}
@@ -427,14 +504,42 @@ func (p *Placer) noLaterOrder(ctx context.Context, account string, a accounts.At
 				continue
 			}
 			t, err := p.Wolt.OrderByID(ctx, tok, o.ID)
+			var status *wolt.StatusError
+			if errors.As(err, &status) && status.Status == http.StatusNotFound {
+				untold, lacking = o.ID, "details"
+				return nil
+			}
 			if err != nil {
 				return err
 			}
-			if !t.PlacedAt.IsZero() && t.PlacedAt.Before(a.StartedAt.Add(-clockSkew)) {
+			if !t.PlacedAt.IsZero() && t.PlacedAt.Before(before) {
 				return nil
 			}
 			if t.StatusCode != "rejected" && t.StatusCode != "cancelled" {
-				later = o.ID
+				if t.PlacedAt.IsZero() {
+					untold, lacking = o.ID, "a date"
+				} else {
+					later = o.ID
+				}
+				return nil
+			}
+		}
+		if !more {
+			return nil
+		}
+		// No order at the store was old enough to stop at. The orders there are judged above, so here
+		// any order on the page only has to show how far back it reaches.
+		short = true
+		for i := len(hist) - 1; i >= 0 && i >= len(hist)-proofLookups; i-- {
+			t, err := p.Wolt.OrderByID(ctx, tok, hist[i].ID)
+			var status *wolt.StatusError
+			switch {
+			case errors.As(err, &status) && status.Status == http.StatusNotFound:
+			case err != nil:
+				return err
+			case !t.PlacedAt.IsZero():
+				// The list is newest first: none above a dated order that is too new can be older.
+				short = !t.PlacedAt.Before(before)
 				return nil
 			}
 		}
@@ -444,33 +549,68 @@ func (p *Placer) noLaterOrder(ctx context.Context, account string, a accounts.At
 		return &Refusal{Verb: VerbResolve, Reason: "the order history could not be checked for that order",
 			Advice: "Try again shortly, or call resolve_order with ordered: that never sends anything, and it is the safe choice when unsure."}
 	}
+	if untold != "" {
+		return &Refusal{Verb: VerbResolve, Reason: fmt.Sprintf(
+			"the order history lists %s at this store without %s, so it cannot be told whether it was made since the unclear order was started",
+			named("order", untold), lacking),
+			Advice: "Ask the person to look in the Wolt app. If the unclear order is there, or you cannot tell, call resolve_order with ordered: " +
+				"that never sends anything, and ordering here opens again once the basket at this store is gone. If they find no such order, " +
+				"do not record it as ordered: it cannot be recorded as not ordered here while that order is listed without " + lacking +
+				", so this server keeps ordering at this store blocked, and the person can order in the Wolt app."}
+	}
 	if later != "" {
 		return &Refusal{Verb: VerbResolve, Reason: fmt.Sprintf(
-			"the order history shows %s at this store placed after the unclear order was started, so it may be that order", named("order", later)),
+			"the order history shows %s at this store placed after, or shortly before, the unclear order was started, so it may be that order", named("order", later)),
 			Advice: "Check it with track_order. It may be a different order: ask the person, or look for an order email from Wolt or a " +
 				"card transaction for about that total. If it is the unclear order, or you cannot tell, call resolve_order with ordered: " +
-				"recording ordered never sends anything, and it is the safe choice when unsure."}
+				"recording ordered never sends anything, and it is the safe choice when unsure. If it is certainly another order and they find " +
+				"no other, do not record this one as ordered: it still cannot be recorded as not ordered while that order is listed, so this " +
+				"server keeps ordering at this store blocked, and the person can order in the Wolt app."}
+	}
+	if short {
+		return &Refusal{Verb: VerbResolve, Reason: "the order history Wolt gave does not go back to when the unclear order was started, so it proves nothing",
+			Advice: "Ask the person to look in the Wolt app. If the order is there, or you cannot tell, call resolve_order with ordered: " +
+				"that never sends anything, and ordering here opens again once the basket at this store is gone. If they find no order, " +
+				"do not record it as ordered: it cannot be recorded as not ordered while the history does not reach back, so this server " +
+				"keeps ordering at this store blocked, and the person can order in the Wolt app."}
 	}
 	return nil
 }
 
 // send records the attempt, sends the order once and records what came of it. The attempt is
 // recorded through accounts.BeginAttempt, which refuses a second unsettled order at the store. The
-// request runs on a context of its own so a caller who gives up cannot cut it short.
-func (p *Placer) send(ctx context.Context, account, code string, q Quote) (Result, *Refusal) {
+// request runs on a context of its own so a caller who gives up cannot cut it short. seen is the
+// record as read before the order was priced.
+func (p *Placer) send(ctx context.Context, account, code string, q Quote, seen accounts.Record) (Result, *Refusal) {
 	started := p.now()
 	key := accounts.AttemptKey(code)
 	err := p.Attempts.Update(account, func(r *accounts.Record) error {
 		accounts.PruneAttempts(r, started, attemptsKeptFor)
+		// The person can switch ordering off or lower the limit while the order is priced.
+		if err := mayOrder(r.Settings); err != nil {
+			return err
+		}
+		if err := withinLimit(q.Total, *r.Settings.Limit); err != nil {
+			return err
+		}
+		// Another process may have ordered this basket, and removed it, since it was priced.
+		if !overWhenSeen(r, &seen, q.StoreID) {
+			return accounts.ErrStoreUnsettled
+		}
 		return accounts.BeginAttempt(r, accounts.Attempt{
 			Key: key, Store: q.StoreID, Total: q.Total, StoreName: q.StoreName, BasketID: q.Bill.Basket.ID, StartedAt: started})
 	})
+	if ref, ok := IsRefusal(err); ok {
+		ref.Verb = VerbPlace
+		return Result{}, ref
+	}
 	switch {
 	case errors.Is(err, accounts.ErrBasketOrdered):
 		return Result{}, basketOrdered(VerbPlace)
 	case errors.Is(err, accounts.ErrStoreUnsettled), errors.Is(err, accounts.ErrCodeUsed):
-		return Result{}, &Refusal{Verb: VerbPlace, Advice: prepareAgain,
-			Reason: "an earlier order at this store stands in the way, so nothing was sent"}
+		return Result{}, &Refusal{Verb: VerbPlace, final: true,
+			Reason: "another order at this store was made or settled while this one was being priced, so nothing was sent by this call",
+			Advice: "Look at order_history and tell the person before preparing anything again: a new order could buy the same things twice."}
 	case err != nil:
 		return Result{Status: StatusNeedsApp, Reason: "the order could not be recorded, so nothing was ordered"}, nil
 	}
@@ -499,13 +639,44 @@ func (p *Placer) send(ctx context.Context, account, code string, q Quote) (Resul
 		p.finish(account, key, accounts.AttemptPlaced, id, "")
 		return p.placed(dctx, account, q, accounts.Attempt{Key: key, BasketID: q.Bill.Basket.ID, OrderID: id}, out), nil
 	case wolt.OutcomeUnknown:
-		p.finish(account, key, accounts.AttemptUnknown, id, out.Reason)
+		if a := p.finish(account, key, accounts.AttemptUnknown, id, out.Reason); a.State == accounts.AttemptPlaced {
+			return p.settledAsPlaced(a), nil
+		}
 		return Result{Status: StatusUnknown, OrderID: id, Reason: out.Reason, Notes: []string{unknownNote}}, nil
 	default:
 		p.finish(account, key, accounts.AttemptFailed, "", out.Reason)
 		return Result{Status: StatusNeedsApp, Reason: out.Reason, Notes: []string{
 			"Nothing was ordered. Finish this order in the Wolt app."}}, nil
 	}
+}
+
+// settledAsPlaced answers a send that ended unclear for an order already recorded as placed.
+func (p *Placer) settledAsPlaced(a accounts.Attempt) Result {
+	id := checked(a.OrderID)
+	return Result{Status: StatusPlaced, OrderID: id, Agreed: a.Total, Tracking: wolt.OrderLink(p.lang(), id), Notes: []string{
+		"This order was recorded as placed while it was being sent. Do not place it again. Cancelling and refunds are done in the Wolt app.",
+		"Wolt's answer to this call was unclear: ask the person to look in the Wolt app that the order is there and needs nothing more, such as a card confirmation.",
+		agreedTotalNote(a.Total)}}
+}
+
+// overWhenSeen reports whether every attempt on r at the store was already over, and its basket
+// gone, on seen, and has not changed state since.
+func overWhenSeen(r, seen *accounts.Record, storeID string) bool {
+	for _, a := range r.Attempts {
+		if a.Store != storeID {
+			continue
+		}
+		old := accounts.FindAttempt(seen, a.Key)
+		if old == nil || old.State != a.State || (old.State != accounts.AttemptFailed && (old.State != accounts.AttemptPlaced || old.BasketPending)) {
+			return false
+		}
+	}
+	return true
+}
+
+// agreedTotalNote goes with an answer for which what Wolt charged is not known; the record does not keep it.
+func agreedTotalNote(total wolt.Money) string {
+	return "The agreed total was " + moneyText(total) + ". Wolt may have charged another amount: the Wolt app or the card statement shows the charge."
 }
 
 const unknownNote = "The order may or may not have gone through. Do not place it again: ordering at this store stays blocked until it is settled. " +
@@ -539,12 +710,19 @@ func (p *Placer) placed(ctx context.Context, account string, q Quote, a accounts
 	res := Result{Status: StatusPlaced, OrderID: a.OrderID, Charged: out.Charged, ETA: out.ETA,
 		Tracking: wolt.OrderLink(p.lang(), a.OrderID)}
 	if res.Charged.Amount == 0 {
-		res.Charged = q.Total
+		res.Agreed = q.Total
 	}
 	if res.ETA == "" {
 		res.ETA = q.Expected
 	}
 	res.Notes = []string{"Loose items and substitutions can change the final charge slightly. Cancelling and refunds are done in the Wolt app."}
+	if c := out.Charged; c.Currency == q.Total.Currency && c.Amount > q.Total.Amount {
+		res.Notes = append([]string{fmt.Sprintf("Wolt charged %s, which is more than the agreed total of %s. Tell the person.",
+			moneyText(c), moneyText(q.Total))}, res.Notes...)
+	}
+	if res.Agreed.Amount != 0 {
+		res.Notes = append(res.Notes, agreedTotalNote(res.Agreed))
+	}
 	if err := p.removeBasket(ctx, account, a); err != nil {
 		res.BasketLeft = true
 		res.Notes = append(res.Notes, "The order is placed, but the basket could not be removed; it can be cleared in the Wolt app. "+
@@ -591,8 +769,9 @@ func (p *Placer) fromAttempt(a accounts.Attempt) Result {
 	id := checked(a.OrderID)
 	switch a.State {
 	case accounts.AttemptPlaced:
-		return Result{Status: StatusPlaced, OrderID: id, Charged: a.Total, Tracking: wolt.OrderLink(p.lang(), id), Notes: []string{
-			"This code was used already: the order was placed then, and nothing new was sent. Cancelling and refunds are done in the Wolt app."}, Reused: true}
+		return Result{Status: StatusPlaced, OrderID: id, Agreed: a.Total, Tracking: wolt.OrderLink(p.lang(), id), Notes: []string{
+			"This code was used already: the order was placed then, and nothing new was sent. Cancelling and refunds are done in the Wolt app.",
+			agreedTotalNote(a.Total)}, Reused: true}
 	case accounts.AttemptFailed:
 		return Result{Status: StatusNeedsApp, Reason: a.Outcome, Notes: []string{
 			"This code was used already, and nothing was ordered with it. Prepare the order again, or finish it in the Wolt app."}, Reused: true}
@@ -607,20 +786,31 @@ func (p *Placer) lang() string {
 	return "en"
 }
 
-// finish records how an attempt ended. A failure to write is logged only: the attempt stays
+// finish records how an attempt ended and returns it as recorded, or nothing when it could not be. A failure to write is logged only: the attempt stays
 // "sending", which a restart turns into unknown, which blocks the store until it is settled.
-func (p *Placer) finish(account, key string, state accounts.AttemptState, orderID, outcome string) {
+func (p *Placer) finish(account, key string, state accounts.AttemptState, orderID, outcome string) accounts.Attempt {
 	now := p.now()
+	var kept accounts.Attempt
 	err := p.Attempts.Update(account, func(r *accounts.Record) error {
-		if a := accounts.FindAttempt(r, key); a != nil {
+		// An order already settled as placed stays placed when the send cannot tell.
+		a := accounts.FindAttempt(r, key)
+		if a == nil {
+			return nil
+		}
+		if state != accounts.AttemptUnknown || a.State != accounts.AttemptPlaced {
 			a.State, a.FinishedAt, a.OrderID, a.Outcome = state, now, orderID, outcome
 			a.BasketPending = state == accounts.AttemptPlaced && a.BasketID != ""
+		} else if a.OrderID == "" {
+			a.OrderID = orderID
 		}
+		kept = *a
 		return nil
 	})
 	if err != nil {
 		slog.Error("order: could not record the end of an attempt", "account", accounts.ShortID(account), "error", err)
+		return accounts.Attempt{}
 	}
+	return kept
 }
 
 // checked is id when it is shaped like a Wolt id, else "".

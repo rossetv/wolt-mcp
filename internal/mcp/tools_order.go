@@ -153,13 +153,15 @@ type placeIn struct {
 }
 
 type placeOut struct {
-	Status   string     `json:"status"`
-	OrderID  string     `json:"order_id,omitempty"`
-	Charged  *Money     `json:"charged,omitempty"`
-	ETA      *Untrusted `json:"expected_arrival,omitempty"` // in Wolt's words
-	Tracking string     `json:"tracking_link,omitempty"`
-	Reason   *Untrusted `json:"untrusted,omitempty"` // Wolt's words
-	Notes    []string   `json:"notes,omitempty"`
+	Status  string `json:"status"`
+	OrderID string `json:"order_id,omitempty"`
+	Charged *Money `json:"charged,omitempty"`
+	// AgreedTotal stands in for Charged when what Wolt charged is not known.
+	AgreedTotal *Money     `json:"agreed_total,omitempty"`
+	ETA         *Untrusted `json:"expected_arrival,omitempty"` // in Wolt's words
+	Tracking    string     `json:"tracking_link,omitempty"`
+	Reason      *Untrusted `json:"untrusted,omitempty"` // Wolt's words
+	Notes       []string   `json:"notes,omitempty"`
 }
 
 func placeOrder(ctx context.Context, c *Call, in placeIn) (any, string, error) {
@@ -185,17 +187,24 @@ func placeOrder(ctx context.Context, c *Call, in placeIn) (any, string, error) {
 	}
 	switch res.Status {
 	case order.StatusPlaced:
-		// The order exists now, so an unreadable charge falls back to the total the person agreed to.
-		m, err := money(res.Charged)
-		if err != nil {
-			m, _ = money(wolt.Money{Amount: amount, Currency: cur})
+		// The order exists now, so a charge that is missing or unreadable is answered with the agreed total.
+		var charged string
+		if m, err := money(res.Charged); err == nil && res.Charged.Amount > 0 {
+			out.Charged, charged = &m, ", charged "+m.String()+"."
+		} else {
+			agreed := res.Agreed
+			if agreed.Amount == 0 {
+				agreed = wolt.Money{Amount: amount, Currency: cur}
+			}
+			m, _ := money(agreed)
+			out.AgreedTotal = &m
+			charged = ", agreed total " + m.String() + ". Wolt may have charged another amount: the Wolt app or the card statement shows the charge."
 		}
-		out.Charged = &m
 		said := reused + "The order is placed"
 		if wolt.CheckID(res.OrderID) == nil {
 			said += ": order id " + res.OrderID
 		}
-		said += ", charged " + m.String() + "."
+		said += charged
 		if out.ETA != nil {
 			said += " Wolt's arrival estimate is in the untrusted part."
 		}

@@ -132,8 +132,12 @@ func TestPrepareRefuses(t *testing.T) {
 			p, qs := prep(f)
 			_, err := p.Prepare(context.Background(), "acc", venue)
 			r, ok := IsRefusal(err)
-			if !ok || !strings.Contains(r.Error(), "Wolt app") {
-				t.Fatalf("want a refusal, got %v", err)
+			next := "Wolt app"
+			if name == "no basket" || name == "empty basket" {
+				next = "update_basket"
+			}
+			if !ok || !strings.Contains(r.Error(), next) {
+				t.Fatalf("want a refusal saying %q, got %v", next, err)
 			}
 			if strings.Contains(r.Error(), "Milk") {
 				t.Fatalf("a refusal carries a Wolt item name: %v", r)
@@ -386,23 +390,24 @@ func TestFingerprintSeesWhatIsShown(t *testing.T) {
 	b := happy().bill
 	b.Basket = happy().baskets[0]
 	acks := []string{"Order must be received in person"}
-	base := Fingerprint(b, "c1", "a1", acks)
-	if base != Fingerprint(b, "c1", "a1", acks) {
+	a1 := wolt.Address{ID: "a1"}
+	base := Fingerprint(b, "c1", a1, acks)
+	if base != Fingerprint(b, "c1", a1, acks) {
 		t.Fatal("not stable")
 	}
-	if Fingerprint(b, "c1", "a1", append(acks, "Beer: Age-restricted item (18+)")) == base {
+	if Fingerprint(b, "c1", a1, append(acks, "Beer: Age-restricted item (18+)")) == base {
 		t.Error("a new acknowledgement is not seen")
 	}
-	changes := map[string]func(*shop.Bill) (string, string){
-		"card":    func(*shop.Bill) (string, string) { return "c2", "a1" },
-		"address": func(*shop.Bill) (string, string) { return "c1", "a2" },
-		"fee": func(b *shop.Bill) (string, string) {
+	changes := map[string]func(*shop.Bill) (string, wolt.Address){
+		"card":    func(*shop.Bill) (string, wolt.Address) { return "c2", a1 },
+		"address": func(*shop.Bill) (string, wolt.Address) { return "c1", wolt.Address{ID: "a2"} },
+		"fee": func(b *shop.Bill) (string, wolt.Address) {
 			b.Checkout.Rows = []wolt.Row{{Label: "Delivery", Amount: eur(150)}}
-			return "c1", "a1"
+			return "c1", a1
 		},
-		"line": func(b *shop.Bill) (string, string) {
+		"line": func(b *shop.Bill) (string, wolt.Address) {
 			b.Basket.Items = []wolt.BasketItem{{ID: "i1", Count: 2, Price: 1800}}
-			return "c1", "a1"
+			return "c1", a1
 		},
 	}
 	for name, ch := range changes {
@@ -438,5 +443,40 @@ func TestARefusalNamesAnItemOnlyByAnIDShapedLikeWolts(t *testing.T) {
 		if r, ok := IsRefusal(err); !ok || strings.Contains(r.Error(), id) != shown {
 			t.Errorf("%q: %v", id, err)
 		}
+	}
+}
+
+func TestAnAddressRenamedOrMovedUnderTheSameIDNeedsANewQuote(t *testing.T) {
+	for name, change := range map[string]func(*wolt.Address){
+		"renamed":     func(a *wolt.Address) { a.Name = "Office" },
+		"moved north": func(a *wolt.Address) { a.Lat += 0.01 },
+		"moved east":  func(a *wolt.Address) { a.Lon += 0.01 },
+	} {
+		t.Run(name, func(t *testing.T) {
+			f := happy()
+			p, _ := prep(f)
+			before, err := p.Preparer.Preview(context.Background(), "acc", venue, "en")
+			if err != nil {
+				t.Fatal(err)
+			}
+			change(&f.addrs[0])
+			after, err := p.Preparer.Preview(context.Background(), "acc", venue, "en")
+			if err != nil || after.Fingerprint == before.Fingerprint {
+				t.Fatalf("the change is not seen: %v", err)
+			}
+		})
+	}
+}
+
+func TestAUsedCodeIsUnknownToAnotherAccount(t *testing.T) {
+	qs := &Quotes{Now: func() time.Time { return noon }}
+	q, _ := qs.Add(newQuote("acc"))
+	taken, err := qs.Take("acc", q.Code, "v1", eur(1000), "fp")
+	if err != nil {
+		t.Fatal(err)
+	}
+	taken.Record(Result{Status: StatusPlaced})
+	if prior, used, err := qs.Prior("other", q.Code, "v1"); used || prior != nil || err != nil {
+		t.Fatalf("prior: %v %v %v", prior, used, err)
 	}
 }

@@ -21,6 +21,7 @@ import (
 	"net/http"
 	"os"
 	"os/signal"
+	"path/filepath"
 	"runtime/debug"
 	"strings"
 	"syscall"
@@ -35,8 +36,13 @@ import (
 	"github.com/rossetv/wolt-mcp/internal/wolt"
 )
 
-// shutdownWait lets requests under way finish; it stays under the 10 seconds docker stop allows.
-const shutdownWait = 8 * time.Second
+// Both count from the stop, and docker stop kills after 10 seconds: requests under way get requestWait
+// to be answered and recorded, and sign-ins being renewed have until drainWait to be stored.
+// Variables so that a test need not wait that long.
+var (
+	requestWait = 8 * time.Second
+	drainWait   = 9500 * time.Millisecond
+)
 
 // maxInput bounds what link reads: a pasted link or cookie is far smaller.
 // softMemoryLimit makes the collector work harder before the heap grows past it.
@@ -74,7 +80,7 @@ func run(ctx context.Context, args []string, in io.Reader, out io.Writer, log *s
 	case args[0] == "health" && len(args) == 1:
 		return health(ctx, healthURL(os.Getenv("WOLT_MCP_HEALTH_LISTEN")))
 	case args[0] == "stdio" && len(args) == 1:
-		return local(ctx, log, func(app *wire.App) error { return mcp.RunStdio(ctx, app.Deps) })
+		return local(ctx, log, func(app *wire.App) error { return stdio(ctx, app) })
 	case args[0] == "link" && len(args) == 1:
 		return link(ctx, in, out, log)
 	case args[0] == "set" && len(args) >= 2:
@@ -115,8 +121,7 @@ func serve(ctx context.Context, app *wire.App, siteLn, healthLn net.Listener) er
 	well := &http.Server{Handler: app.Health(), ReadHeaderTimeout: 5 * time.Second, WriteTimeout: 5 * time.Second,
 		IdleTimeout: 10 * time.Second, MaxHeaderBytes: 4 << 10}
 
-	// The keep-alive outlives the servers, as a request under way may still refresh a session.
-	background, stopBackground := context.WithCancel(context.WithoutCancel(ctx))
+	background, stopBackground := context.WithCancel(ctx)
 	defer stopBackground()
 	kept := make(chan struct{})
 	go func() { app.Run(background); close(kept) }()
@@ -131,18 +136,32 @@ func serve(ctx context.Context, app *wire.App, siteLn, healthLn net.Listener) er
 	case err = <-served:
 		err = fmt.Errorf("a server stopped: %w", err)
 	}
-	closing, done := context.WithTimeout(context.Background(), shutdownWait)
+	stopBackground()
+	closing, done := context.WithTimeout(context.Background(), requestWait)
 	defer done()
+	draining, over := context.WithTimeout(context.Background(), drainWait)
+	defer over()
 	if web.Shutdown(closing) != nil {
 		_ = web.Close()
 	}
 	if well.Shutdown(closing) != nil {
 		_ = well.Close()
 	}
-	stopBackground()
-	<-kept
+	// The sweep may be stuck on a record: drain first, and give up on the sweep at the same deadline.
+	drain(draining, app)
+	select {
+	case <-kept:
+	case <-draining.Done():
+	}
 	app.Log.Info("stopped")
 	return err
+}
+
+// drain waits for sign-ins being renewed to be stored: Wolt may already have retired the old one.
+func drain(ctx context.Context, app *wire.App) {
+	if err := app.Sessions.Drain(ctx); err != nil {
+		app.Log.Error("stopping while a sign-in is still being renewed: that account may need linking again", "err", err)
+	}
 }
 
 // health asks the running server, for the image's health check, which has no shell to do it with.
@@ -180,26 +199,69 @@ func healthURL(listen string) string {
 }
 
 // local wires the one-account mode and runs fn. The key file must already exist.
+// A saved account that will not open is refused, and nothing is written.
 func local(ctx context.Context, log *slog.Logger, fn func(*wire.App) error) error {
 	cfg, err := config.Load(config.Local)
 	if err != nil {
 		return fmt.Errorf("the settings are not all right:\n%w", err)
 	}
+	if err := keyLost(cfg); err != nil {
+		return err
+	}
 	app, err := wire.New(cfg, wire.Options{Log: log, Wolt: woltOptions})
 	if err != nil {
 		return fmt.Errorf("%w: run wolt-mcp link first", err)
 	}
+	// Create would set an unreadable record aside and start an empty one, losing the orders it remembers.
+	if _, err := app.Store.Get(accounts.LocalID); errors.Is(err, accounts.ErrUnreadable) {
+		return cannotOpen(cfg, "the key file does not match the saved account, or the account file is damaged: put the right key back")
+	}
 	if err := app.Store.Create(accounts.LocalID, time.Now()); err != nil {
 		return err
 	}
-	// Local mode has no site: the operator's own setting is the person's opt-in.
+	defer func() {
+		ctx, done := context.WithTimeout(context.WithoutCancel(ctx), drainWait)
+		defer done()
+		drain(ctx, app)
+	}()
+	return fn(app)
+}
+
+// recordFile is where the store keeps the local account.
+func recordFile(cfg config.Config) string {
+	return filepath.Join(cfg.DataDir, "accounts", accounts.LocalID+".json")
+}
+
+// cannotOpen says why the saved account is unusable and what starting again costs.
+func cannotOpen(cfg config.Config, why string) error {
+	return fmt.Errorf("%s. Moving %s away starts again, but also forgets any order whose outcome is unclear, "+
+		"so you could pay twice: check the Wolt app first", why, recordFile(cfg))
+}
+
+// keyLost refuses a missing key file while an account saved with it is still there.
+func keyLost(cfg config.Config) error {
+	if _, err := os.Stat(cfg.KeyFile); !errors.Is(err, os.ErrNotExist) {
+		return nil
+	}
+	switch _, err := os.Stat(recordFile(cfg)); {
+	case errors.Is(err, os.ErrNotExist):
+		return nil
+	case err != nil:
+		return err
+	}
+	return cannotOpen(cfg, "the key file "+cfg.KeyFile+" is missing and there is a saved account: put the key file back")
+}
+
+// stdio serves the tools. Local mode has no site, so the server's own setting is the person's opt-in,
+// and only the server writes it: another command's environment must not change it under a running one.
+func stdio(ctx context.Context, app *wire.App) error {
 	if err := app.Store.Update(accounts.LocalID, func(r *accounts.Record) error {
-		r.Settings.Ordering = cfg.Ordering
+		r.Settings.Ordering = app.Config.Ordering
 		return nil
 	}); err != nil {
 		return err
 	}
-	return fn(app)
+	return mcp.RunStdio(ctx, app.Deps)
 }
 
 // link reads one sign-in link or refresh cookie from in, never from the arguments, which others can see.
@@ -207,6 +269,9 @@ func link(ctx context.Context, in io.Reader, out io.Writer, log *slog.Logger) er
 	cfg, err := config.Load(config.Local)
 	if err != nil {
 		return fmt.Errorf("the settings are not all right:\n%w", err)
+	}
+	if err := keyLost(cfg); err != nil {
+		return err
 	}
 	if _, err := os.Stat(cfg.KeyFile); errors.Is(err, os.ErrNotExist) {
 		if err := vault.GenerateKeyFile(cfg.KeyFile); err != nil {

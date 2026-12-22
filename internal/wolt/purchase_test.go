@@ -133,12 +133,17 @@ func TestPurchaseKeepsTheOrderIdOfAnUnconfirmedOrder(t *testing.T) {
 	}
 }
 
-func TestPurchaseChargesTheQuotedTotalWhenTheAnswerCurrencyDiffers(t *testing.T) {
-	for name, cur := range map[string]string{"another currency": `"USD"`, "no currency": `null`} {
+func TestPurchaseGivesNoChargeWhenTheAnswerHasNoUsableAmount(t *testing.T) {
+	for name, charge := range map[string]string{
+		"another currency": `"amount": 5, "currency": "USD"`,
+		"no currency":      `"amount": 5`,
+		"no amount":        `"currency": "EUR"`,
+		"zero amount":      `"amount": 0, "currency": "EUR"`,
+	} {
 		t.Run(name, func(t *testing.T) {
-			c, _, _ := buyer(t, 200, `{"results": {"id": {"$oid": "abcdef012345678901234567"}, "status": "received", "amount": 5, "currency": `+cur+`}}`)
+			c, _, _ := buyer(t, 200, `{"results": {"id": {"$oid": "abcdef012345678901234567"}, "status": "received", `+charge+`}}`)
 			o := c.Purchase(context.Background(), "tok", goldenRequest(t))
-			if o.Kind != OutcomeSuccess || o.Charged != (Money{3190, "EUR"}) {
+			if o.Kind != OutcomeSuccess || o.OrderID != "abcdef012345678901234567" || o.Charged != (Money{}) {
 				t.Fatalf("outcome = %+v", o)
 			}
 		})
