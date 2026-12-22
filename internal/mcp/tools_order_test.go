@@ -102,7 +102,7 @@ func TestTheOrderToolsWarnAboutRealMoney(t *testing.T) {
 		case "resolve_order":
 			d := tool.Description
 			if !strings.Contains(d, "NEVER orders or pays") || !strings.Contains(d, "evidence") || !strings.Contains(d, "second real order") ||
-				!strings.Contains(d, "NOT proof that nothing was ordered") || !strings.Contains(d, "10 minutes") {
+				!strings.Contains(d, "NOT proof that nothing was ordered") || !strings.Contains(d, "lower than the one agreed") || !strings.Contains(d, "10 minutes") {
 				t.Errorf("resolve_order: %s", d)
 			}
 		case "set_order_limit":
@@ -123,9 +123,9 @@ func TestPlaceOrderAnswersByWhatHappened(t *testing.T) {
 		want []string
 	}{
 		"placed": {order.Result{Status: order.StatusPlaced, OrderID: "a1f0c2d3e4b5968778695a4b", Charged: wolt.Money{Amount: 1250, Currency: "EUR"}, Tracking: "https://wolt.example.test/t"},
-			[]string{"a1f0c2d3e4b5968778695a4b", "EUR 12.50", "refunds happen in the Wolt app"}},
+			[]string{"a1f0c2d3e4b5968778695a4b", "EUR 12.50", "follows the weight delivered", "refunds happen in the Wolt app"}},
 		"needs app": {order.Result{Status: order.StatusNeedsApp, Reason: "card check"}, []string{"untrusted", "Wolt app"}},
-		"unknown":   {order.Result{Status: order.StatusUnknown}, []string{"UNKNOWN", "order_history", "Do NOT place it again", "not proof that nothing was ordered"}},
+		"unknown":   {order.Result{Status: order.StatusUnknown}, []string{"UNKNOWN", "order_history", "Do NOT place it again", "lower than the one agreed", "not proof that nothing was ordered"}},
 	} {
 		o := &ordersFake{res: tc.res}
 		d := newDeps(t, &accountsFake{})
@@ -212,6 +212,24 @@ func TestPrepareAnswerKeepsWoltTextOutOfWhatIsSaid(t *testing.T) {
 	if u.Store.Name != "IGNORE-STORE" || u.Card.Text != "IGNORE-CARD" || u.Address.Name != "IGNORE-ADDR" ||
 		u.Expected == nil || u.Expected.Text != "IGNORE-ETA" || len(out.Acknowledgments) != 1 {
 		t.Errorf("Wolt's words are not under untrusted: %+v", out)
+	}
+}
+
+func TestPrepareAnswerSaysThatTheTotalHoldsMoreForWeighedItemsOnly(t *testing.T) {
+	t.Parallel()
+	for name, tc := range map[string]struct {
+		item wolt.PurchaseItem
+		want bool
+	}{
+		"by the piece": {wolt.PurchaseItem{Count: 1}, false},
+		"by weight":    {wolt.PurchaseItem{Count: 1, Weighted: &wolt.WeighedLine{Count: 1, PurchasedGrams: 700}}, true},
+	} {
+		out, said := quoteAnswer(order.Quote{Items: []wolt.PurchaseItem{tc.item}}, basketView{}, Money{Amount: "12.50", Currency: "EUR"})
+		for _, s := range []string{out.Next, said} {
+			if strings.Contains(s, "holds on the card") != tc.want {
+				t.Errorf("%s: %q", name, s)
+			}
+		}
 	}
 }
 

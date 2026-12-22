@@ -252,8 +252,9 @@ type rawItem struct {
 }
 
 type weightConfig struct {
-	GramsPerStep int   `json:"grams_per_step"`
-	PricePerKg   int64 `json:"price_per_kg"`
+	InputType    string `json:"input_type"`
+	GramsPerStep int    `json:"grams_per_step"`
+	PricePerKg   int64  `json:"price_per_kg"`
 }
 
 func (r rawItem) item(cur string, cats []string) Item {
@@ -274,7 +275,7 @@ func (r rawItem) item(cur string, cats []string) Item {
 		it.MaxQuantity = *r.MaxQty
 	}
 	if w := r.Weight; w != nil {
-		it.ByWeight, it.GramsPerStep, it.PricePerKg = true, w.GramsPerStep, &Money{w.PricePerKg, cur}
+		it.ByWeight, it.WeightInput, it.GramsPerStep, it.PricePerKg = true, w.InputType, w.GramsPerStep, &Money{w.PricePerKg, cur}
 	}
 	if !jsonEmpty(r.Restrict) && string(r.Restrict) != "[]" {
 		it.Restrictions = r.Restrict

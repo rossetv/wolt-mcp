@@ -48,6 +48,28 @@ type WeightedInfo struct {
 	PurchasedGrams int `json:"purchased_weight_in_grams"`
 }
 
+// ByGrams is the WeightInput of an item bought in grams.
+const ByGrams = "grams"
+
+// WeighedLine is a line's weight as a bill request and an order carry it, which is more than a basket says.
+type WeighedLine struct {
+	Count          int    `json:"count"`
+	PurchasedGrams int    `json:"purchased_weight_in_grams"`
+	InputType      string `json:"weighted_item_input_type"`
+	PricePerKg     int64  `json:"price_per_kg"`
+	GramsPerStep   int    `json:"grams_per_step"`
+}
+
+// Weigh joins the weight of the item's basket line with how the item is sold; nil when either is not by weight, or
+// Wolt gave no weight or no price for it.
+func (it Item) Weigh(w *WeightedInfo) *WeighedLine {
+	if w == nil || w.PurchasedGrams <= 0 || it.WeightInput == "" || it.PricePerKg == nil || it.PricePerKg.Amount <= 0 {
+		return nil
+	}
+	return &WeighedLine{Count: w.Count, PurchasedGrams: w.PurchasedGrams, InputType: it.WeightInput,
+		PricePerKg: it.PricePerKg.Amount, GramsPerStep: it.GramsPerStep}
+}
+
 // WriteLine is a basket line as Wolt takes it. Price is the whole line's price in minor units, from
 // Wolt's current item data.
 type WriteLine struct {

@@ -195,9 +195,15 @@ const (
 	findOutOff = "This warning stays until ordering is turned on for this server and the outcome is recorded; once the person has looked " +
 		"in the Wolt app, go by what they found there. " + howToFindOut + "Tell the person what you found. " + unsettled
 
+	// LowerTotal goes wherever an order is to be recognised by its total.
+	LowerTotal = "If items were sold by weight, the total found can be lower than the one agreed, which included what Wolt held for them. "
+	// FinalCharge goes with what a placed order was charged.
+	FinalCharge = "If items are sold by weight, this total includes what Wolt holds in case they weigh more, and the final charge follows the weight " +
+		"delivered. Substitutions can change it too. "
+
 	howToFindOut = "Find out whether it went through before ordering here again: check order_history first, and any other tools " +
 		"you have, such as an order confirmation or receipt email from Wolt, or a card transaction for about that total around " +
-		"that time. An order missing from order_history is not proof that nothing was ordered: Wolt can take a while to list a new one. "
+		"that time. " + LowerTotal + "An order missing from order_history is not proof that nothing was ordered: Wolt can take a while to list a new one. "
 	unsettled = "If nothing settles it, ask the person to look in the Wolt app."
 	// whoseHistory goes with an attempt that knows its login, where Wolt is not asked which one is linked.
 	whoseHistory = " order_history shows only the orders of the Wolt login linked now: if the person has linked another one since, " +
@@ -977,7 +983,7 @@ func (p *Placer) noLaterOrder(ctx context.Context, account string, a accounts.At
 		return &Refusal{Verb: VerbResolve, Reason: fmt.Sprintf(
 			"the order history shows %s%s placed after, or shortly before, the unclear order was started, so it may be that order", named("order", later), where),
 			Advice: "Check it with track_order. It may be a different order: ask the person, or look for an order email from Wolt or a " +
-				"card transaction for about that total. If it is the unclear order, or you cannot tell, call resolve_order with ordered: " +
+				"card transaction for about that total. " + LowerTotal + "If it is the unclear order, or you cannot tell, call resolve_order with ordered: " +
 				"recording ordered never sends anything, and it is the safe choice when unsure. If it is certainly another order and they find " +
 				"no other, do not record this one as ordered: it still cannot be recorded as not ordered while that order is listed, so this " +
 				"server keeps ordering at this store blocked, and the person can order in the Wolt app."}
@@ -1147,7 +1153,7 @@ func agreedTotalNote(total wolt.Money) string {
 
 const unknownNote = "The order may or may not have gone through. Do not place it again: ordering at this store stays blocked until it is settled. " +
 	"Find out whether it went through (order_history, and any other tools you have, such as an order email from Wolt or a card " +
-	"transaction for about this total), tell the person what you found, and call resolve_order with it. An order missing from " +
+	"transaction for about this total), tell the person what you found, and call resolve_order with it. " + LowerTotal + "An order missing from " +
 	"order_history is not proof that nothing was ordered: Wolt can take a while to list a new one. " +
 	"Also ask the person to check the Wolt app: it may be waiting for something, such as a card confirmation, and the person finishes it there."
 
@@ -1218,7 +1224,7 @@ func (p *Placer) purchaseRequest(q Quote) wolt.PurchaseRequest {
 		VenueID: b.VenueID, Country: b.Country, Currency: q.Total.Currency,
 		ReturnURL: ret + "/checkout", PreEstimate: q.PreEstimate,
 		Items: q.Items, CardID: q.Card.ID, DeliveryInfoID: q.Address.ID,
-		Total: q.Total.Amount, DeliveryPrice: q.DeliveryPrice, CheckoutID: q.Bill.Checkout.ID, Stop: p.Stop,
+		Total: q.Total.Amount, DeliveryPrice: q.DeliveryPrice, BagFee: q.BagFee, CheckoutID: q.Bill.Checkout.ID, Stop: p.Stop,
 	}
 }
 
@@ -1233,7 +1239,7 @@ func (p *Placer) placed(ctx context.Context, account string, q Quote, a accounts
 	if res.ETA == "" {
 		res.ETA = q.Expected
 	}
-	res.Notes = []string{"Loose items and substitutions can change the final charge slightly. Cancelling and refunds are done in the Wolt app."}
+	res.Notes = []string{FinalCharge + "Cancelling and refunds are done in the Wolt app."}
 	if c := out.Charged; c.Currency == q.Total.Currency && c.Amount > q.Total.Amount {
 		res.Notes = append([]string{fmt.Sprintf("Wolt charged %s, which is more than the agreed total of %s. Tell the person.",
 			moneyText(c), moneyText(q.Total))}, res.Notes...)

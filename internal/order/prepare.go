@@ -220,9 +220,6 @@ func (p *Preparer) build(ctx context.Context, tok, account string, v shop.Venue,
 		if !l.Available {
 			return Quote{}, &Refusal{Reason: named("item", l.ID) + " is not available", Advice: changeBasket}
 		}
-		if l.Weighted != nil {
-			return Quote{}, byWeight(l.ID)
-		}
 	}
 
 	addrs, err := p.Wolt.DeliveryInfo(ctx, tok)
@@ -279,6 +276,10 @@ func (p *Preparer) build(ctx context.Context, tok, account string, v shop.Venue,
 	}
 	// The bill's basket has the store's currency where Wolt's baskets page gives none.
 	b = bill.Basket
+	lines, err := purchaseItems(b, bill.Items, lang)
+	if err != nil {
+		return Quote{}, err
+	}
 	if bill.MinKnown && bill.Short.Amount > 0 {
 		return Quote{}, &Refusal{Reason: "the basket is below the store's minimum order",
 			Advice: "Add items with update_basket first, then prepare the order again."}
@@ -309,10 +310,6 @@ func (p *Preparer) build(ctx context.Context, tok, account string, v shop.Venue,
 			acks = append(acks, s)
 		}
 	}
-	lines, err := purchaseItems(b, bill.Items, lang)
-	if err != nil {
-		return Quote{}, err
-	}
 	for _, it := range lines {
 		for _, r := range it.Restrictions {
 			acks = append(acks, restrictionWords(it.Name, r))
@@ -322,11 +319,15 @@ func (p *Preparer) build(ctx context.Context, tok, account string, v shop.Venue,
 	if expected == "" && info.EstimateMinutes > 0 {
 		expected = fmt.Sprintf("about %d minutes", info.EstimateMinutes)
 	}
+	bag, err := bagFee(co)
+	if err != nil {
+		return Quote{}, err
+	}
 	return Quote{
 		Account: account, StoreID: v.ID, StoreName: b.Name, Bill: bill, Total: co.Total,
 		Card: card, CardLabel: card.Label(), Address: addr, AddressName: addr.Name,
 		Expected: expected, Acknowledgments: acks,
-		Items: lines, DeliveryPrice: deliveryPrice(co, info.DeliveryFee.Amount), PreEstimate: preEstimate(info.EstimateLabel),
+		Items: lines, DeliveryPrice: deliveryPrice(co, info.DeliveryFee.Amount), BagFee: bag, PreEstimate: preEstimate(info.EstimateLabel),
 		Fingerprint: Fingerprint(bill, card.ID, addr, acks), login: login,
 	}, nil
 }
@@ -344,8 +345,8 @@ func purchaseItems(b wolt.Basket, items []wolt.Item, lang string) ([]wolt.Purcha
 		if !ok {
 			return nil, &Refusal{Reason: "Wolt no longer lists " + named("item", l.ID), Advice: changeBasket}
 		}
-		if it.ByWeight {
-			return nil, byWeight(l.ID)
+		if err := weighable(l, it); err != nil {
+			return nil, err
 		}
 		pi := wolt.PurchaseItem{
 			ID: l.ID, Count: l.Count, Name: []wolt.LocalName{{Value: l.Name, Lang: lang}},
@@ -357,6 +358,9 @@ func purchaseItems(b wolt.Basket, items []wolt.Item, lang string) ([]wolt.Purcha
 		}
 		if it.OriginalPrice != nil {
 			pi.OriginalPrice = it.OriginalPrice.Amount
+		}
+		if w := it.Weigh(l.Weighted); w != nil {
+			pi.Weighted, pi.BasePrice = w, w.PricePerKg
 		}
 		if len(it.Restrictions) > 0 {
 			if err := json.Unmarshal(it.Restrictions, &pi.Restrictions); err != nil {
@@ -385,9 +389,37 @@ func deliveryPrice(co wolt.Checkout, fallback int64) int64 {
 	return fallback
 }
 
-// byWeight refuses a basket with a line sold by weight: how such a line is ordered has not been seen.
-func byWeight(id string) error {
-	return &Refusal{Reason: "this basket has items sold by weight (" + named("item", id) + ", see view_baskets)"}
+// bagFee is the bag fee in the bill Wolt gave, which the order has to carry too; nil without one.
+func bagFee(co wolt.Checkout) (fee *int64, err error) {
+	var v struct {
+		BagFee json.RawMessage `json:"bag_fee"`
+	}
+	if json.Unmarshal(co.PurchaseValidation, &v) != nil || len(v.BagFee) == 0 {
+		return nil, nil
+	}
+	if json.Unmarshal(v.BagFee, &fee) != nil {
+		return nil, refuse("the bag fee of this bill could not be read")
+	}
+	return fee, nil
+}
+
+// weighable refuses a line whose weight cannot be ordered as it stands in the basket.
+func weighable(l wolt.BasketItem, it wolt.Item) error {
+	switch {
+	case it.ByWeight != (l.Weighted != nil):
+		return &Refusal{Reason: "the store changed whether " + named("item", l.ID) + " is sold by weight", Advice: changeBasket}
+	case l.Weighted == nil:
+		return nil
+	// update_basket sets grams, which is not how Wolt counts these.
+	case it.WeightInput != wolt.ByGrams:
+		return refuse("%s is priced by weight but not bought in grams, which cannot be ordered here", named("item", l.ID))
+	case it.Weigh(l.Weighted) == nil, it.GramsPerStep <= 0, l.Count != 1, l.Weighted.Count != 1:
+		return refuse("the weight or the price per kg of %s could not be read", named("item", l.ID))
+	case l.Weighted.PurchasedGrams%it.GramsPerStep != 0:
+		return &Refusal{Reason: fmt.Sprintf("%s is sold in steps of %d g, and the basket has %d g", named("item", l.ID), it.GramsPerStep, l.Weighted.PurchasedGrams),
+			Advice: "Set its grams to a multiple of that with update_basket, then prepare the order again."}
+	}
+	return nil
 }
 
 // preEstimate is the bare range of a delivery estimate label, such as "30-40" from "30-40 min", as

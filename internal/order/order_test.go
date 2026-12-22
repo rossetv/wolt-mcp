@@ -63,6 +63,19 @@ func (f *fake) Quote(_ context.Context, _ string, b wolt.Basket, _ wolt.Address)
 	return f.bill, nil
 }
 
+// byWeight makes an item one that the store sells by weight, chosen as input says.
+func byWeight(input string) func(*wolt.Item) {
+	return func(it *wolt.Item) {
+		perKg := eur(1800)
+		it.ByWeight, it.WeightInput, it.GramsPerStep, it.PricePerKg = true, input, 100, &perKg
+	}
+}
+
+// weigh makes the basket's line one of an item sold by weight.
+func (f *fake) weigh(input string, w wolt.WeightedInfo) {
+	f.item, f.baskets[0].Items[0].Weighted = byWeight(input), &w
+}
+
 var venue = shop.Venue{ID: "v1", Slug: "shop", Currency: "EUR"}
 
 // happy is a world where an order can be prepared, with a 10.00 total and a 10.00 limit.
@@ -126,10 +139,28 @@ func TestPrepareRefuses(t *testing.T) {
 			f.set.AddressID = ""
 			f.addrs = append(f.addrs, wolt.Address{ID: "a2", Name: "Work"})
 		},
-		"chosen address gone":     func(f *fake) { f.set.AddressID = "a9" },
-		"item sold by weight":     func(f *fake) { f.baskets[0].Items[0].Weighted = &wolt.WeightedInfo{Count: 1, PurchasedGrams: 500} },
-		"item now sold by weight": func(f *fake) { f.item = func(it *wolt.Item) { it.ByWeight = true } },
-		"no card":                 func(f *fake) { f.cards[0].Enabled = false },
+		"chosen address gone":       func(f *fake) { f.set.AddressID = "a9" },
+		"no longer sold by weight":  func(f *fake) { f.baskets[0].Items[0].Weighted = &wolt.WeightedInfo{Count: 1, PurchasedGrams: 500} },
+		"now sold by weight":        func(f *fake) { f.item = byWeight(wolt.ByGrams) },
+		"weighed by the piece":      func(f *fake) { f.weigh("number_of_items", wolt.WeightedInfo{Count: 1, PurchasedGrams: 500}) },
+		"weighed in an unknown way": func(f *fake) { f.weigh("", wolt.WeightedInfo{Count: 1, PurchasedGrams: 500}) },
+		"between two weights":       func(f *fake) { f.weigh(wolt.ByGrams, wolt.WeightedInfo{Count: 1, PurchasedGrams: 550}) },
+		"no price per kg": func(f *fake) {
+			f.weigh(wolt.ByGrams, wolt.WeightedInfo{Count: 1, PurchasedGrams: 500})
+			sold := f.item
+			f.item = func(it *wolt.Item) { sold(it); it.PricePerKg.Amount = 0 }
+		},
+		"no weight steps": func(f *fake) {
+			f.weigh(wolt.ByGrams, wolt.WeightedInfo{Count: 1, PurchasedGrams: 500})
+			sold := f.item
+			f.item = func(it *wolt.Item) { sold(it); it.GramsPerStep = 0 }
+		},
+		"a bag fee of another kind": func(f *fake) {
+			f.bill.Checkout.PurchaseValidation = json.RawMessage(`{"delivery_price":249,"bag_fee":"0.10"}`)
+		},
+		"no weight given":        func(f *fake) { f.weigh(wolt.ByGrams, wolt.WeightedInfo{Count: 1}) },
+		"weighed more than once": func(f *fake) { f.weigh(wolt.ByGrams, wolt.WeightedInfo{Count: 2, PurchasedGrams: 500}) },
+		"no card":                func(f *fake) { f.cards[0].Enabled = false },
 	}
 	for name, mutate := range cases {
 		t.Run(name, func(t *testing.T) {
@@ -140,7 +171,7 @@ func TestPrepareRefuses(t *testing.T) {
 			r, ok := IsRefusal(err)
 			next := "Wolt app"
 			switch name {
-			case "no basket", "empty basket", "below minimum", "line gone", "no longer sold":
+			case "no basket", "empty basket", "below minimum", "line gone", "no longer sold", "no longer sold by weight", "now sold by weight", "between two weights":
 				next = "update_basket"
 			case "no limit":
 				next = "set_order_limit"
@@ -184,16 +215,33 @@ func TestTheOnlySavedAddressIsUsedWhenNoneIsChosen(t *testing.T) {
 	}
 }
 
-func TestAWeightedBasketIsRefusedNamingTheLineByItsCheckedID(t *testing.T) {
+func TestAWeightThatCannotBeOrderedIsRefusedNamingTheLineByItsCheckedID(t *testing.T) {
 	f := happy()
 	f.baskets[0].Items[0].ID = "8d3adf81d8bd50a1bfaf646f"
 	f.baskets[0].Items[0].Name = "Bananas"
-	f.baskets[0].Items[0].Weighted = &wolt.WeightedInfo{Count: 1, PurchasedGrams: 500}
+	f.weigh("number_of_items", wolt.WeightedInfo{Count: 3, PurchasedGrams: 500})
 	p, _ := prep(f)
 	_, err := p.Prepare(context.Background(), "acc", venue)
 	r, ok := IsRefusal(err)
-	if !ok || !strings.Contains(r.Error(), "sold by weight") || strings.Contains(r.Error(), "Bananas") || !strings.Contains(r.Error(), "8d3adf81d8bd50a1bfaf646f") || !strings.Contains(r.Error(), "Wolt app") {
+	if !ok || !strings.Contains(r.Error(), "priced by weight") || strings.Contains(r.Error(), "Bananas") || !strings.Contains(r.Error(), "8d3adf81d8bd50a1bfaf646f") || !strings.Contains(r.Error(), "Wolt app") {
 		t.Fatalf("err = %v", err)
+	}
+}
+
+// Raising the limit or adding items does not help a basket that cannot be ordered here.
+func TestALineThatCannotBeOrderedIsRefusedBeforeTheLimitAndTheMinimum(t *testing.T) {
+	for name, also := range map[string]func(*fake){
+		"above the limit":   func(f *fake) { f.bill.Checkout.Total, f.bill.Checkout.Payable = eur(1001), eur(1001) },
+		"below the minimum": func(f *fake) { f.bill.MinKnown, f.bill.Short = true, eur(50) },
+	} {
+		f := happy()
+		f.weigh("number_of_items", wolt.WeightedInfo{Count: 3, PurchasedGrams: 500})
+		also(f)
+		p, _ := prep(f)
+		_, err := p.Prepare(context.Background(), "acc", venue)
+		if r, ok := IsRefusal(err); !ok || !strings.Contains(r.Error(), "priced by weight") {
+			t.Errorf("%s: %v", name, err)
+		}
 	}
 }
 
@@ -289,6 +337,30 @@ func TestLimitEdge(t *testing.T) {
 	f.set.Limit = &wolt.Money{Amount: 999, Currency: "EUR"}
 	if _, err := p.Prepare(context.Background(), "acc", venue); err == nil {
 		t.Fatal("one minor unit over the limit passed")
+	}
+}
+
+func TestTheFeesOfTheBillAreReadApart(t *testing.T) {
+	bag := int64(10)
+	for name, tc := range map[string]struct {
+		bill     string
+		delivery int64
+		bag      *int64
+	}{
+		"both":             {`{"delivery_price":249,"bag_fee":10}`, 249, &bag},
+		"no bag":           {`{"delivery_price":249,"bag_fee":null}`, 249, nil},
+		"no delivery":      {`{"bag_fee":10}`, 99, &bag},
+		"nothing":          {``, 99, nil},
+		"delivery is text": {`{"delivery_price":"2.49","bag_fee":10}`, 99, &bag},
+	} {
+		f := happy()
+		f.info.DeliveryFee = eur(99)
+		f.bill.Checkout.PurchaseValidation = json.RawMessage(tc.bill)
+		p, _ := prep(f)
+		q, err := p.Prepare(context.Background(), "acc", venue)
+		if err != nil || q.DeliveryPrice != tc.delivery || (q.BagFee == nil) != (tc.bag == nil) || (tc.bag != nil && *q.BagFee != *tc.bag) {
+			t.Errorf("%s: delivery %d, bag %v, %v", name, q.DeliveryPrice, q.BagFee, err)
+		}
 	}
 }
 

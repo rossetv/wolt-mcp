@@ -31,7 +31,7 @@ type CheckoutItem struct {
 	AlcoholPermille         int               `json:"alcohol_permille"`
 	Restrictions            []json.RawMessage `json:"restrictions"`
 	OriginalPrice           int64             `json:"original_price,omitempty"`
-	WeightedItemInfo        json.RawMessage   `json:"weighted_item_info,omitempty"` // by-weight lines only, as the item answer gives it
+	Weighted                *WeighedLine      `json:"weighted,omitempty"` // without it Wolt leaves what it holds for the weight out of the bill
 }
 
 // PaymentRef is a chosen payment method. A bill is asked with none.

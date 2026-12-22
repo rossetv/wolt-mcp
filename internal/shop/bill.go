@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"slices"
 
 	"github.com/rossetv/wolt-mcp/internal/wolt"
 )
@@ -32,6 +33,17 @@ type Bill struct {
 	Short    wolt.Money
 }
 
+// setPrices puts the lines in the basket and works out again what follows from their prices.
+func (b *Bill) setPrices(lines []wolt.BasketItem) {
+	b.Basket.Items, b.Subtotal.Amount = lines, 0
+	for _, l := range lines {
+		b.Subtotal.Amount += l.Price
+	}
+	if b.MinKnown {
+		b.Short.Amount = max(0, b.Minimum.Amount-b.Subtotal.Amount)
+	}
+}
+
 type storePageKey struct{}
 
 // WithStorePage has Quote price with a store page the caller has just read for the same address, and
@@ -41,15 +53,13 @@ func WithStorePage(ctx context.Context, info wolt.VenueInfo) context.Context {
 }
 
 // Quote prices the basket for delivery to addr, with no payment method. A basket with no currency
-// takes the store's, and the returned Bill carries it. A failure of Wolt to give
-// the bill or the minimum order leaves those parts unset and is not an error; a refused token or a
-// cancelled context is returned, so the caller can refresh and try again.
+// takes the store's, and a line sold by weight takes the store's current price; the returned Bill
+// carries both. A failure of Wolt to give the bill or the minimum order leaves those parts unset and
+// is not an error; a refused token or a cancelled context is returned, so the caller can refresh and
+// try again.
 func Quote(ctx context.Context, c *wolt.Client, tok string, b wolt.Basket, addr wolt.Address) (Bill, error) {
-	var sum int64
-	for _, l := range b.Items {
-		sum += l.Price
-	}
-	bill := Bill{Basket: b, Subtotal: wolt.Money{Amount: sum, Currency: b.Currency}}
+	bill := Bill{Basket: b, Subtotal: wolt.Money{Currency: b.Currency}}
+	bill.setPrices(b.Items)
 	if b.Slug == "" {
 		return bill, nil
 	}
@@ -76,10 +86,8 @@ func Quote(ctx context.Context, c *wolt.Client, tok string, b wolt.Basket, addr 
 	}
 	if err == nil && info.OrderMinimum.Currency == b.Currency {
 		bill.MinKnown, bill.Minimum = true, info.OrderMinimum
-		bill.Short = wolt.Money{Currency: b.Currency}
-		if gap := info.OrderMinimum.Amount - sum; gap > 0 {
-			bill.Short.Amount = gap
-		}
+		bill.Short.Currency = b.Currency
+		bill.setPrices(b.Items)
 	}
 
 	if len(b.Items) == 0 {
@@ -102,6 +110,14 @@ func Quote(ctx context.Context, c *wolt.Client, tok string, b wolt.Basket, addr 
 	for _, it := range items {
 		byID[it.ID] = it
 	}
+	// A basket keeps the price a line was added at, and Wolt bills whatever price it is sent.
+	b.Items = slices.Clone(b.Items)
+	for i, l := range b.Items {
+		if w := byID[l.ID].Weigh(l.Weighted); w != nil {
+			b.Items[i].Price = wolt.WeightedPrice(w.PricePerKg, w.PurchasedGrams)
+		}
+	}
+	bill.setPrices(b.Items)
 	req := wolt.CheckoutRequest{
 		Venue:          wolt.CheckoutVenue{ID: b.VenueID, Country: b.Country, Currency: b.Currency},
 		Lat:            addr.Lat,
@@ -163,8 +179,8 @@ func checkoutItem(l wolt.BasketItem, it wolt.Item) wolt.CheckoutItem {
 			ci.Options = os
 		}
 	}
-	if l.Weighted != nil {
-		ci.WeightedItemInfo, _ = json.Marshal(l.Weighted)
+	if w := it.Weigh(l.Weighted); w != nil {
+		ci.Weighted, ci.BasePrice = w, w.PricePerKg
 	}
 	return ci
 }
