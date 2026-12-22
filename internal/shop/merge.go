@@ -4,6 +4,7 @@ package shop
 
 import (
 	"encoding/json"
+	"slices"
 
 	"github.com/rossetv/wolt-mcp/internal/wolt"
 )
@@ -14,7 +15,7 @@ const (
 	MaxGrams    = 100_000
 )
 
-// Line is one requested change. Quantity is the count to set (0 removes the line). For an item sold
+// Line is one requested change. Quantity is the count to set (0 removes every line of the item). For an item sold
 // by weight, Grams is the weight to set; a Quantity alone is not read as a weight and gets NeedsGrams.
 type Line struct {
 	ItemID   string
@@ -42,6 +43,8 @@ const (
 type Outcome struct {
 	ItemID string `json:"item_id"`
 	Result Result `json:"result"`
+	// OptionsKept is true when a set left a line of the item with chosen options as it was.
+	OptionsKept bool `json:"options_kept,omitempty"`
 }
 
 // Changed reports whether the outcome changed the basket.
@@ -50,35 +53,27 @@ func (r Result) Changed() bool {
 }
 
 // Merge applies the requested lines to the basket's current lines and returns the lines to write
-// and one outcome per request. Lines not named are returned exactly as they are. Prices come only
+// and one outcome per request. A set leaves one line of the item without chosen options; lines with
+// chosen options, and lines not named, are returned exactly as they are. Prices come only
 // from items, Wolt's own data for the store. One bad request never stops the others.
 func Merge(current []wolt.BasketItem, items map[string]wolt.Item, req []Line) ([]wolt.WriteLine, []Outcome) {
 	lines := make([]wolt.WriteLine, len(current))
 	for i, c := range current {
 		lines[i] = c.WriteLine()
 	}
-	find := func(id string) int {
-		for i, l := range lines {
-			if l.ID == id {
-				return i
-			}
-		}
-		return -1
-	}
 	outcomes := make([]Outcome, 0, len(req))
 	for _, r := range req {
-		res := Invalid
-		at := find(r.ItemID)
+		res, kept := Invalid, false
 		it, known := items[r.ItemID]
 		switch {
 		case r.Quantity < 0 || r.Grams < 0:
 		case r.Quantity == 0 && r.Grams == 0:
 			// Removing needs no catalogue entry: a line Wolt no longer sells can still go.
-			if at >= 0 {
+			before := len(lines)
+			lines = slices.DeleteFunc(lines, func(l wolt.WriteLine) bool { return l.ID == r.ItemID })
+			res = NotFound
+			if len(lines) < before {
 				res = Removed
-				lines = append(lines[:at], lines[at+1:]...)
-			} else {
-				res = NotFound
 			}
 		case !known:
 			res = NotFound
@@ -92,9 +87,12 @@ func Merge(current []wolt.BasketItem, items map[string]wolt.Item, req []Line) ([
 			if res == Invalid || res == NeedsGrams {
 				break
 			}
-			if at >= 0 {
+			plain := func(l wolt.WriteLine) bool { return l.ID == r.ItemID && !hasOptions(l) }
+			kept = slices.ContainsFunc(lines, func(l wolt.WriteLine) bool { return l.ID == r.ItemID && hasOptions(l) })
+			if at := slices.IndexFunc(lines, plain); at >= 0 {
 				line.Substitution = lines[at].Substitution
 				lines[at] = line
+				lines = append(lines[:at+1], slices.DeleteFunc(lines[at+1:], plain)...)
 				if res != Capped {
 					res = Updated
 				}
@@ -105,9 +103,15 @@ func Merge(current []wolt.BasketItem, items map[string]wolt.Item, req []Line) ([
 				}
 			}
 		}
-		outcomes = append(outcomes, Outcome{ItemID: r.ItemID, Result: res})
+		outcomes = append(outcomes, Outcome{ItemID: r.ItemID, Result: res, OptionsKept: kept})
 	}
 	return lines, outcomes
+}
+
+// hasOptions reports whether a line carries chosen options; a value that cannot be read counts as one.
+func hasOptions(l wolt.WriteLine) bool {
+	var chosen []json.RawMessage
+	return len(l.Options) > 0 && (json.Unmarshal(l.Options, &chosen) != nil || len(chosen) > 0)
 }
 
 // build makes the line for an item at the requested amount. The result is Capped when the amount

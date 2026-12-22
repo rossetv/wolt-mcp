@@ -137,3 +137,31 @@ func TestMergeCapsAWeighedItemAtItsMaximumSteps(t *testing.T) {
 		t.Fatalf("%v %+v", out, lines)
 	}
 }
+
+func TestMergeRemovingAnItemRemovesEveryLineOfIt(t *testing.T) {
+	cur := []wolt.BasketItem{
+		{ID: "milk", Count: 1, Price: 149},
+		{ID: "bread", Count: 1, Price: 275},
+		{ID: "milk", Count: 2, Price: 298, Options: json.RawMessage(`[{"x":1}]`)},
+	}
+	lines, out := Merge(cur, catalogue, []Line{{ItemID: "milk"}})
+	if out[0].Result != Removed || len(lines) != 1 || lines[0].ID != "bread" {
+		t.Fatalf("%v %+v", out, lines)
+	}
+}
+
+func TestMergeSettingAQuantityLeavesOnePlainLineAndKeepsChosenOptions(t *testing.T) {
+	cur := []wolt.BasketItem{
+		{ID: "milk", Count: 2, Price: 300, Options: json.RawMessage(`[{"x":1}]`)},
+		{ID: "milk", Count: 1, Price: 149, Options: json.RawMessage(`[]`)},
+		{ID: "bread", Count: 1, Price: 275},
+		{ID: "milk", Count: 4, Price: 596},
+	}
+	lines, out := Merge(cur, catalogue, []Line{{ItemID: "milk", Quantity: 3}})
+	if out[0].Result != Updated || !out[0].OptionsKept || len(lines) != 3 {
+		t.Fatalf("%v %+v", out, lines)
+	}
+	if lines[0].Count != 2 || lines[0].Price != 300 || string(lines[0].Options) != `[{"x":1}]` || lines[1].Count != 3 || lines[2].ID != "bread" {
+		t.Fatalf("lines = %+v", lines)
+	}
+}
