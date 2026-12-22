@@ -48,7 +48,7 @@ type Deps struct {
 	Accounts Accounts
 	Wolt     *wolt.Client // search, baskets and history
 	Shop     Shop
-	Orders   Orders // used only when Ordering is on
+	Orders   Orders // with Ordering off only its Unclear is used
 	IDs      AccountIDs
 	Pictures Pictures        // the one shared picture fetcher
 	Check    *access.Checker // web mode

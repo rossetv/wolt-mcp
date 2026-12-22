@@ -15,6 +15,7 @@ import (
 
 	"github.com/rossetv/wolt-mcp/internal/accounts"
 	"github.com/rossetv/wolt-mcp/internal/devwolt"
+	"github.com/rossetv/wolt-mcp/internal/order"
 	"github.com/rossetv/wolt-mcp/internal/shop"
 	"github.com/rossetv/wolt-mcp/internal/wolt"
 )
@@ -651,7 +652,7 @@ func TestABasketAtAStoreWithAnUnclearOrderCarriesAWarning(t *testing.T) {
 	}{
 		"unclear":           {ordering: true, want: "may have gone through"},
 		"unreadable record": {ordering: true, err: errors.New("disk"), want: "could not be checked", corner: "could not be checked"},
-		"ordering off":      {},
+		"ordering off":      {want: "may have gone through"},
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
@@ -730,6 +731,28 @@ func (o *orderedFrom) Unclear(_ context.Context, _ string, ids ...string) (map[s
 		return nil, nil
 	}
 	return map[string]string{o.basketID: o.warning}, nil
+}
+
+type openAttempt struct{ noAttempts }
+
+func (openAttempt) Get(string) (accounts.Record, error) {
+	return accounts.Record{Attempts: []accounts.Attempt{{Store: northsideID, State: accounts.AttemptUnknown,
+		Total: wolt.Money{Amount: 1250, Currency: "EUR"}}}}, nil
+}
+
+// The order package's own words, as a warning with ordering off must name no tool that is not registered.
+func TestAWarningWithOrderingOffNamesNoOrderingTool(t *testing.T) {
+	t.Parallel()
+	e := newBasketEnv(t, false)
+	e.put(t, northsideID, milkID, "Whole milk 1 l", 1, 149)
+	e.c.d.Orders = &order.Placer{Attempts: openAttempt{}}
+	_, said, err := viewBaskets(t.Context(), e.c, viewIn{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(said, "may have gone through") || !strings.Contains(said, "order_history") || strings.Contains(said, "resolve_order") {
+		t.Errorf("said %q", said)
+	}
 }
 
 func TestABasketAlreadyOrderedCarriesItsOwnWarning(t *testing.T) {

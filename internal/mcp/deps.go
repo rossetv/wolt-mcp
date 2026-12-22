@@ -37,7 +37,7 @@ type Shop interface {
 	Quote(ctx context.Context, tok string, b wolt.Basket, addr wolt.Address) (shop.Bill, error)
 }
 
-// Orders prepares and places orders, and settles one of unclear outcome. It is used only when ordering is on, and it fetches its own tokens.
+// Orders prepares and places orders, and settles one of unclear outcome. With ordering off only Unclear is used. It fetches its own tokens.
 // Refusals come back as *order.Refusal, or order.ErrUnknown, ErrExpired, ErrMismatch or ErrChanged.
 type Orders interface {
 	Prepare(ctx context.Context, id string, v shop.Venue) (order.Quote, error)

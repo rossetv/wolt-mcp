@@ -352,7 +352,7 @@ func viewBaskets(ctx context.Context, c *Call, in viewIn) (any, string, error) {
 // so it is not paid for twice, and gives the same words for the answer's text.
 func markUnclear(ctx context.Context, c *Call, baskets []basketView) string {
 	d := c.Deps()
-	if !d.Ordering || len(baskets) == 0 {
+	if d.Orders == nil || len(baskets) == 0 {
 		return ""
 	}
 	ids := make([]string, 0, 2*len(baskets))
@@ -377,6 +377,10 @@ func markUnclear(ctx context.Context, c *Call, baskets []basketView) string {
 			warns = append(warns, w)
 		}
 		if w := warnings[b.StoreID]; w != "" {
+			if !d.Ordering {
+				// resolve_order is not registered then.
+				w = strings.Replace(w, ", then call resolve_order with it", "", 1)
+			}
 			warns = append(warns, w+" Do this before paying for this basket in the Wolt app or ordering it again.")
 		}
 		if len(warns) > 0 {
