@@ -151,6 +151,20 @@ func renderBill(lang string, b shop.Bill) (basketView, error) {
 	return v, nil
 }
 
+// refusedAt names what Wolt was asked for when it refused, for the person and the log; other errors pass.
+func refusedAt(step string, err error) error {
+	var st *wolt.StatusError
+	if !errors.As(err, &st) {
+		return err
+	}
+	at := &order.StepError{Step: step, Err: err}
+	said := fmt.Sprintf("Wolt refused the request for %s (status %d).", step, st.Status)
+	if woltReason(at) != "" {
+		said += " Wolt's own reason is in the untrusted part."
+	}
+	return errors.Join(refuse("%s", said), at)
+}
+
 // billFailure is b.Err with the request that failed: only the store page leaves a basket with no currency.
 func billFailure(b shop.Bill) *order.StepError {
 	if b.Basket.Currency == "" {
@@ -219,7 +233,7 @@ type viewOut struct {
 func viewBaskets(ctx context.Context, c *Call, in viewIn) (any, string, error) {
 	addr, haveAddr, err := deliveryAddress(ctx, c)
 	if err != nil {
-		return nil, "", err
+		return nil, "", refusedAt("the delivery addresses", err)
 	}
 	d := c.Deps()
 	out := viewOut{Baskets: []basketView{}}
@@ -229,7 +243,7 @@ func viewBaskets(ctx context.Context, c *Call, in viewIn) (any, string, error) {
 		priced, skipped = 0, 0
 		all, err := d.Wolt.Baskets(ctx, tok)
 		if err != nil {
-			return err
+			return refusedAt("the baskets", err)
 		}
 		for _, b := range all {
 			if in.Store != "" && !matchesStore(b, in.Store) || !plainBasket(b) {
@@ -327,7 +341,7 @@ func clearBaskets(ctx context.Context, c *Call, in clearIn) (any, string, error)
 		// so one made in between is not missed.
 		all, err := c.Deps().Wolt.Baskets(ctx, tok)
 		if err != nil {
-			return err
+			return refusedAt("the baskets", err)
 		}
 		var venues []string
 		for _, b := range all {
@@ -342,7 +356,7 @@ func clearBaskets(ctx context.Context, c *Call, in clearIn) (any, string, error)
 			defer shop.Lock(c.ID, v)()
 		}
 		if all, err = c.Deps().Wolt.Baskets(ctx, tok); err != nil {
-			return err
+			return refusedAt("the baskets", err)
 		}
 		var ids []string
 		for _, b := range all {

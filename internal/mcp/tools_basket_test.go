@@ -516,3 +516,44 @@ func TestViewBasketsNamesTheRefusedRequestBehindAnUnpricedBasket(t *testing.T) {
 		})
 	}
 }
+
+func TestARefusedBasketRequestIsNamedWithWoltsReason(t *testing.T) {
+	t.Parallel()
+	view := func(c *Call) error { _, _, err := viewBaskets(t.Context(), c, viewIn{}); return err }
+	for name, tc := range map[string]struct {
+		part, step string
+		run        func(*Call) error
+	}{
+		"view, the baskets":   {"/pages/baskets", "the baskets", view},
+		"view, the addresses": {"", "the delivery addresses", view},
+		"clear, the baskets": {"/pages/baskets", "the baskets", func(c *Call) error {
+			_, _, err := clearBaskets(t.Context(), c, clearIn{All: true})
+			return err
+		}},
+		"update, the store page": {"/dynamic", "the store page", func(c *Call) error {
+			_, _, err := updateBasket(t.Context(), c, UpdateIn{Store: "northside-market", Lines: []UpdateLine{{ItemID: milkID, Quantity: qty(1)}}})
+			return err
+		}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			var hook func(http.Handler) http.Handler
+			if tc.part != "" {
+				hook = refusing(tc.part, http.StatusBadRequest)
+			}
+			e := newBasketEnvVia(t, false, hook)
+			if tc.part == "" {
+				e.c.d.Accounts.(*basketAccounts).err = refusedByWolt(t, http.StatusBadRequest, "Closed for stocktaking")
+			}
+			err := tc.run(e.c)
+			if err == nil {
+				t.Fatal("no error")
+			}
+			said := problemText(err, site)
+			if !strings.Contains(said, tc.step) || !strings.Contains(said, "400") || strings.Contains(said, "stocktaking") ||
+				woltReason(err) != "Closed for stocktaking" || causeClass(err) != tc.step+": status 400" {
+				t.Errorf("said %q, reason %q, cause %q", said, woltReason(err), causeClass(err))
+			}
+		})
+	}
+}

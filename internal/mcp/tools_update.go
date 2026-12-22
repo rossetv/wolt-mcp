@@ -68,7 +68,7 @@ func updateBasket(ctx context.Context, c *Call, in UpdateIn) (any, string, error
 	d := c.Deps()
 	addr, ok, err := deliveryAddress(ctx, c)
 	if err != nil {
-		return nil, "", err
+		return nil, "", refusedAt("the delivery addresses", err)
 	}
 	if !ok {
 		return nil, "", refuse("There is no delivery address on the Wolt account yet. Add one in the Wolt app.")
@@ -97,7 +97,7 @@ func updateBasket(ctx context.Context, c *Call, in UpdateIn) (any, string, error
 	err = c.Session(ctx, func(ctx context.Context, tok string) error {
 		info, err := d.Wolt.VenueDynamic(ctx, tok, in.Store, addr.Lat, addr.Lon)
 		if err != nil {
-			return noSuchStore(err)
+			return refusedAt("the store page", noSuchStore(err))
 		}
 		v := shop.Venue{ID: info.ID, Slug: in.Store, Currency: info.Currency}
 		basket, outs, err := d.Shop.Update(ctx, tok, c.ID, v, req)
