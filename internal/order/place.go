@@ -77,7 +77,8 @@ type Result struct {
 	Reused bool
 	// BasketLeft is set on a placed order whose basket could not be removed.
 	BasketLeft bool
-	// Earlier says that this call settled an earlier order at the store as placed; it is not recorded.
+	// Earlier says that this call settled an earlier order at the store as placed or, when nothing was
+	// ordered, names one placed there within the last day; it is not recorded.
 	Earlier string
 }
 
@@ -202,23 +203,18 @@ const (
 // a quote under a new single-use code. It refuses while an earlier order at the store is not
 // settled. A refusal is a *Refusal, except that a record that is damaged or not there is given as its
 // accounts error, here and in Place and Resolve. When the call first recorded an earlier order there as placed, or
-// a placed one's basket as gone, the quote's Earlier says so, and a failure is a *SettledError. Earlier
-// also names an order placed there within the last day.
+// a placed one's basket as gone, the quote's Earlier says so, and a failure is a *SettledError. Both
+// also name an order placed there within the last day.
 func (p *Placer) Prepare(ctx context.Context, account string, v shop.Venue) (q Quote, err error) {
 	defer shop.Lock(account, v.ID)()
 	settled, err := p.gate(ctx, account, v.ID, VerbPrepare)
 	defer func() {
-		if settled == nil {
-			return
-		}
-		if err == nil {
+		switch {
+		case err != nil:
+			err = p.withPlaced(account, v.ID, settled, err)
+		case settled != nil:
 			q.Earlier = earlierPlaced(*settled)
-			return
 		}
-		if ref, ok := IsRefusal(err); ok && ref.Reason == noBasket {
-			ref.Advice = "Add items with update_basket only if the person wants to order something more."
-		}
-		err = &SettledError{Note: earlierPlaced(*settled), Err: err}
 	}()
 	if err != nil {
 		return Quote{}, err
@@ -229,9 +225,6 @@ func (p *Placer) Prepare(ctx context.Context, account string, v shop.Venue) (q Q
 	}
 	q, err = p.preview(ctx, account, v, VerbPrepare)
 	if err != nil {
-		if ref, ok := IsRefusal(err); ok && ref.Reason == noBasket {
-			p.namePlaced(account, v.ID, ref)
-		}
 		return Quote{}, err
 	}
 	for _, a := range rec.Attempts {
@@ -262,17 +255,45 @@ func placedHere(a accounts.Attempt) string {
 	return "An order was placed here: " + startedFor(a) + ". See it with order_history, and "
 }
 
-// namePlaced changes a no-basket refusal when an order was just placed at the store: its basket is
-// gone for that reason, and filling it again may buy things twice.
-func (p *Placer) namePlaced(account, storeID string, ref *Refusal) {
+// notAgain ends placedHere where nothing was ordered: the basket may hold what was just bought.
+const notAgain = "do not order the same things again, here or in the Wolt app, unless the person wants a second order."
+
+// lastPlaced is justPlacedAt on the record as it is now.
+func (p *Placer) lastPlaced(account, storeID string) (accounts.Attempt, bool) {
 	rec, err := p.Attempts.Get(account)
 	if err != nil {
-		return
+		return accounts.Attempt{}, false
 	}
-	if last, ok := p.justPlacedAt(rec, storeID); ok {
-		ref.Advice = placedHere(last) + "do not order the same things again unless the person wants a second order; " +
-			"only then add items with update_basket and prepare again."
+	return p.justPlacedAt(rec, storeID)
+}
+
+// withPlaced adds to the failure of a call the order that stands at the store: the one the call settled,
+// else one placed there within the last day. A refusal then no longer sends the person to the app to pay.
+func (p *Placer) withPlaced(account, storeID string, settled *settledAttempt, err error) error {
+	last, ok := p.lastPlaced(account, storeID)
+	if !ok && settled == nil {
+		return err
 	}
+	if ref, ok := IsRefusal(err); ok {
+		told := *ref // the first may be kept with its code
+		told.OrApp = false
+		switch {
+		case told.Reason == noBasket:
+			told.Advice = "Add items with update_basket only if the person wants to order something more."
+		case told.Advice == "":
+			told.Advice = "This call ordered nothing."
+		}
+		err = &told
+	}
+	if settled != nil {
+		return &SettledError{Note: earlierPlaced(*settled), Err: err}
+	}
+	// Some refusals are about that order and name it themselves.
+	id := checked(last.OrderID)
+	if strings.Contains(err.Error(), startedFor(last)) || (id != "" && strings.Contains(err.Error(), id)) {
+		return err
+	}
+	return &SettledError{Note: placedHere(last) + notAgain, Err: err}
 }
 
 // startedFor names the order of an attempt, with when it was started and its total.
@@ -331,7 +352,8 @@ func mayHaveGone(a accounts.Attempt) string {
 // and finishes even if ctx is cancelled. A code already used is answered from its attempt on the
 // record, even after a restart. A refusal is a *Refusal or one of the Err values of Quotes. When the
 // call first recorded an earlier code's order at the store as placed, or its basket as gone, it sends
-// nothing: a used code's result says so in Earlier, and a failure is a *SettledError. Nor does it send
+// nothing: a used code's result says so in Earlier, and a failure is a *SettledError. Both also name an
+// order placed there within the last day when this call ordered nothing. Nor does it send
 // anything when the record shows an order placed at the store that it did not show when the code was made.
 func (p *Placer) Place(ctx context.Context, account, code, storeID string, total wolt.Money) (res Result, err error) {
 	defer shop.Lock(account, storeID)()
@@ -344,11 +366,18 @@ func (p *Placer) Place(ctx context.Context, account, code, storeID string, total
 	}
 	defer func() {
 		switch {
-		case settled == nil:
 		case err != nil:
-			err = &SettledError{Note: earlierPlaced(*settled), Err: err}
-		default:
+			err = p.withPlaced(account, storeID, settled, err)
+			return
+		case settled != nil:
 			res.Earlier = earlierPlaced(*settled)
+		case res.Status == StatusNeedsApp:
+			if last, ok := p.lastPlaced(account, storeID); ok {
+				res.Earlier = placedHere(last) + notAgain
+			}
+		}
+		if res.Status == StatusNeedsApp && res.Earlier != "" {
+			res.Notes = []string{"Nothing was ordered with this code."}
 		}
 	}()
 	rec, err := p.Attempts.Get(account)

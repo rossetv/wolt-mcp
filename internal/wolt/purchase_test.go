@@ -195,7 +195,7 @@ func TestPurchaseOutcomes(t *testing.T) {
 		"a 2xx without results":         {200, `{"results": null, "message": "Confirm the payment with your bank"}`, OutcomeUnknown, ""},
 		"an order that is not received": {200, `{"results": {"id": {"$oid": "abcdef012345678901234567"}, "status": "pending", "amount": 1, "currency": "EUR"}}`, OutcomeUnknown, ""},
 		"results that cannot be read":   {200, `{"results": "x"}`, OutcomeUnknown, ""},
-		"a 4xx":                         {422, `{"message": "no"}`, OutcomeNeedsApp, "no "},
+		"a 4xx":                         {422, `{"message": "no"}`, OutcomeNeedsApp, "no"},
 		"a 4xx without words":           {400, ``, OutcomeNeedsApp, ""},
 		"a conflict":                    {409, ``, OutcomeUnknown, ""},
 		"a request timeout":             {408, ``, OutcomeUnknown, ""},
@@ -366,7 +366,7 @@ func TestPurchaseRefusalThatMayNameAnOrderIsUnknown(t *testing.T) {
 func TestPurchaseLongRefusalIsStillARefusalWithItsWords(t *testing.T) {
 	c, _, _ := buyer(t, 402, `{"pad": "`+strings.Repeat("x", 9000)+`", "msg": "Card declined"}`)
 	o := c.Purchase(context.Background(), "tok", goldenRequest(t))
-	if o.Kind != OutcomeNeedsApp || !strings.HasPrefix(o.Reason, "Card declined ") {
+	if o.Kind != OutcomeNeedsApp || o.Reason != "Card declined" {
 		t.Fatalf("outcome = %+v", o)
 	}
 }

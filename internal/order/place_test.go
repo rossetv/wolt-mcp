@@ -557,8 +557,8 @@ func refusedAs(t *testing.T, err error, verb string, words ...string) {
 		t.Fatalf("err = %v, want a refusal %q", err, verb)
 	}
 	for _, s := range words {
-		if !strings.Contains(ref.Error(), s) {
-			t.Fatalf("refusal %q lacks %q", ref.Error(), s)
+		if !strings.Contains(err.Error(), s) {
+			t.Fatalf("refusal %q lacks %q", err, s)
 		}
 	}
 }
@@ -2154,8 +2154,7 @@ func TestACallThatSettlesAnEarlierOrderAsPlacedSaysSoWhateverComesNext(t *testin
 			_, err := prepare(w)
 			refusedAs(t, err, VerbPrepare, "no basket", "order "+id)
 			// Only the call that settled the order may say that it did.
-			var settled *SettledError
-			if errors.As(err, &settled) || strings.Contains(err.Error(), "Add items with update_basket first") {
+			if strings.Contains(err.Error(), "This call first confirmed") || strings.Contains(err.Error(), "Add items with update_basket first") {
 				t.Errorf("err = %v", err)
 			}
 		}
@@ -2213,6 +2212,75 @@ func TestANoBasketAnswerNamesAnOrderJustPlacedAtTheStoreForADay(t *testing.T) {
 	if strings.Contains(err.Error(), res.OrderID) {
 		t.Fatalf("an old order is still named: %v", err)
 	}
+}
+
+// A basket back under a new id may hold what was just bought, so no refusal may lead to paying for it.
+func TestEveryRefusalAtAStoreNamesTheOrderJustPlacedThereOnceAndDoesNotSendToTheAppToPay(t *testing.T) {
+	t.Parallel()
+	limit := func(amount int64, currency string) func(*testing.T, *world) {
+		return func(_ *testing.T, w *world) {
+			w.acc.rec.Settings.Limit = &wolt.Money{Amount: amount, Currency: currency}
+		}
+	}
+	for name, tc := range map[string]struct {
+		change func(*testing.T, *world)
+		says   string
+	}{
+		"above the limit":           {limit(500, "EUR"), "above the spending limit"},
+		"a limit in other currency": {limit(100000, "SEK"), "the spending limit is in SEK"},
+		"ordering turned off":       {func(_ *testing.T, w *world) { w.acc.rec.Settings.Ordering = false }, "ordering is turned off"},
+		"below the minimum": {func(t *testing.T, w *world) {
+			w.clear(t, northside)
+			w.fill(t, northside, shop.Line{ItemID: milk, Quantity: 1})
+		}, "minimum order"},
+		"no basket": {func(t *testing.T, w *world) { w.clear(t, northside) }, "basket"},
+		"Wolt refuses to price it": {func(_ *testing.T, w *world) {
+			w.fake.FailNext("/order-xp/web/v2/pages/checkout", http.StatusUnprocessableEntity)
+		}, "the bill"},
+	} {
+		for _, verb := range []string{VerbPrepare, VerbPlace} {
+			t.Run(name+", "+verb, func(t *testing.T) {
+				t.Parallel()
+				w := newWorld(t)
+				res, err := w.place(w.milkOrder(t))
+				if err != nil || res.Status != StatusPlaced {
+					t.Fatalf("result = %+v, %v", res, err)
+				}
+				q := w.milkOrder(t)
+				tc.change(t, w)
+				if verb == VerbPlace {
+					_, err = w.place(q)
+				} else {
+					_, err = w.p.Prepare(context.Background(), "acct", shop.Venue{ID: northside})
+				}
+				if err == nil {
+					t.Fatal("not refused")
+				}
+				said := err.Error()
+				if !strings.Contains(said, tc.says) || strings.Count(said, res.OrderID) != 1 || !strings.Contains(said, "unless the person wants a second order") {
+					t.Errorf("said %q", said)
+				}
+				if strings.Contains(strings.ToLower(said), "finish") {
+					t.Errorf("sends the person to the app to pay: %q", said)
+				}
+			})
+		}
+	}
+	t.Run("Wolt refuses the purchase", func(t *testing.T) {
+		t.Parallel()
+		w := newWorld(t)
+		first, err := w.place(w.milkOrder(t))
+		if err != nil || first.Status != StatusPlaced {
+			t.Fatalf("result = %+v, %v", first, err)
+		}
+		q := w.milkOrder(t)
+		w.fake.SetPurchaseMode(devwolt.PurchaseRefused)
+		res, err := w.place(q)
+		said := res.Earlier + " " + strings.Join(res.Notes, " ") + " " + res.Reason
+		if err != nil || res.Status != StatusNeedsApp || strings.Count(said, first.OrderID) != 1 || strings.Contains(strings.ToLower(said), "finish") {
+			t.Fatalf("result = %+v, %v", res, err)
+		}
+	})
 }
 
 func TestAQuoteNamesAnOrderJustPlacedAtTheStoreForADay(t *testing.T) {

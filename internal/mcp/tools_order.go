@@ -83,7 +83,7 @@ func orderRefusal(err error, site string) error {
 	if ok {
 		switch {
 		case ref.Setting == order.SettingOrdering && site == "":
-			ref.Advice = "The person turns ordering on by starting this server with WOLT_MCP_ORDERING=on, or finishes this order in the Wolt app."
+			ref.Advice = "The person turns ordering on by starting this server with WOLT_MCP_ORDERING=on."
 		case ref.Setting == order.SettingAddress:
 			ref.Advice = "Ask the person to choose one " + chooseHow(site, "address") + ", then prepare the order again."
 		case ref.Setting == order.SettingCard:
@@ -277,6 +277,9 @@ func placeOrder(ctx context.Context, c *Call, in placeIn) (_ any, said string, _
 			}
 			return out, reused + "This code's order did not go through at that time, which says nothing of what happened since: " +
 				"look at order_history before ordering these items again.", nil
+		}
+		if res.Earlier != "" {
+			return out, "This call ordered nothing. Wolt's reason is in the untrusted part.", nil
 		}
 		return out, reused + "Nothing was ordered here. Wolt's reason is in the untrusted part. Finish this order in the Wolt app.", nil
 	default:

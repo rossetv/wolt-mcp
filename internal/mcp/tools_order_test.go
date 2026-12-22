@@ -524,6 +524,17 @@ func TestAnEarlierOrderSettledByACallIsInItsAnswer(t *testing.T) {
 	}
 }
 
+func TestAPurchaseRefusedAfterAnotherOrderDoesNotSendThePersonToTheAppToPay(t *testing.T) {
+	t.Parallel()
+	const note = "An order was placed here."
+	d := newDeps(t, &accountsFake{})
+	d.Orders = &ordersFake{res: order.Result{Status: order.StatusNeedsApp, Earlier: note, Reason: "no"}}
+	_, said, err := placeOrder(t.Context(), &Call{ID: "ann", d: d}, placeIn{Code: "c", StoreID: "s", Total: Money{Amount: "10.00", Currency: "EUR"}})
+	if err != nil || !strings.HasPrefix(said, note) || !strings.Contains(said, "This call ordered nothing") || strings.Contains(said, "Finish") {
+		t.Errorf("said %q, %v", said, err)
+	}
+}
+
 func TestAnswersSayToCheckTheHistoryWhileOrderingIsHeld(t *testing.T) {
 	t.Parallel()
 	held := &accounts.HeldError{Until: time.Date(2026, 12, 23, 9, 30, 0, 0, time.UTC)}

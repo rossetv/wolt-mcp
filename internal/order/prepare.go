@@ -20,6 +20,8 @@ type Refusal struct {
 	// Verb says what was not done; VerbPrepare when empty.
 	Verb   string
 	Advice string
+	// OrApp adds to Advice that the person can finish the order in the Wolt app instead.
+	OrApp bool
 	// Setting is the setting to change when that is what the refusal needs: where it is changed
 	// depends on how the server runs, which only the caller knows.
 	Setting string
@@ -50,8 +52,11 @@ func (r *Refusal) Error() string {
 	if verb == "" {
 		verb = VerbPrepare
 	}
-	if advice == "" {
+	switch {
+	case advice == "":
 		advice = "Finish this order in the Wolt app."
+	case r.OrApp:
+		advice += " Otherwise finish this order in the Wolt app."
 	}
 	return verb + ": " + r.Reason + ". " + advice
 }
@@ -69,7 +74,8 @@ func (e *StepError) Error() string { return "order: asking for " + e.Step + ": "
 
 func (e *StepError) Unwrap() error { return e.Err }
 
-// SettledError is the failure of a call that first recorded an earlier order at the store as placed.
+// SettledError is the failure of a call at a store where an order stands that Note names: one that the
+// call first recorded as placed, or one placed there within the last day.
 type SettledError struct {
 	Note string
 	Err  error
@@ -323,7 +329,7 @@ func deliveryPrice(co wolt.Checkout, fallback int64) int64 {
 
 // byWeight refuses a basket with a line sold by weight: how such a line is ordered has not been seen.
 func byWeight(id string) error {
-	return &Refusal{Reason: "this basket has items sold by weight (" + named("item", id) + ", see view_baskets)", Advice: "Order it in the Wolt app."}
+	return &Refusal{Reason: "this basket has items sold by weight (" + named("item", id) + ", see view_baskets)"}
 }
 
 // preEstimate is the bare range of a delivery estimate label, such as "30-40" from "30-40 min", as
@@ -376,7 +382,7 @@ func restrictionWords(name []wolt.LocalName, raw json.RawMessage) string {
 func mayOrder(set accounts.Settings) error {
 	if !set.Ordering {
 		return &Refusal{Reason: "ordering is turned off for this person", Setting: SettingOrdering,
-			Advice: "The person turns ordering on at this server's site, or finishes this order in the Wolt app."}
+			Advice: "The person turns ordering on at this server's site.", OrApp: true}
 	}
 	if set.Limit == nil || set.Limit.Amount <= 0 {
 		return &Refusal{Reason: "no spending limit is set", Advice: "Ask the person how much they allow for one order and set that with " +
@@ -391,14 +397,14 @@ func withinLimit(total, limit wolt.Money) error {
 		// set_order_limit refuses a currency whose decimals are unknown.
 		if _, ok := wolt.CurrencyExponent(total.Currency); ok {
 			ref.Advice = "If the person wants a limit in " + total.Currency + ", set_order_limit sets one, which replaces the present one: " +
-				"only use it when the person says the amount and currency themselves, so ask them and never pick an amount. " +
-				"Otherwise finish this order in the Wolt app."
+				"only use it when the person says the amount and currency themselves, so ask them and never pick an amount."
+			ref.OrApp = true
 		}
 		return ref
 	}
 	if total.Amount > limit.Amount {
 		return &Refusal{Reason: "the total " + moneyText(total) + " is above the spending limit of " + moneyText(limit),
-			Advice: "The person can change the limit with set_order_limit, or finish this order in the Wolt app."}
+			Advice: "The person can change the limit with set_order_limit.", OrApp: true}
 	}
 	return nil
 }
