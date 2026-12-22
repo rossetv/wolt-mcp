@@ -1,6 +1,7 @@
 package mcp
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -51,9 +52,10 @@ type storeOut struct {
 }
 
 const (
-	noDetails = "The details of this store could not be read. Ask again later."
-	noPicture = "The picture could not be fetched; its link may still open it."
-	noRoom    = "Not attached: this answer is full. Ask for this item on its own, or open the link."
+	noDetails    = "The details of this store could not be read. Ask again later."
+	noPicture    = "The picture could not be fetched; its link may still open it."
+	noRoom       = "Not attached: this answer is full. Ask for this item on its own, or open the link."
+	cutOffReason = "time limit"
 )
 
 type findStoresOut struct {
@@ -149,8 +151,9 @@ func findStores(ctx context.Context, c *Call, in findStoresIn) (any, string, err
 	}
 	out := findStoresOut{DeliveredTo: Untrusted{Name: shortened(addr.Name)}}
 	partial := false
+	var failed error // the first store whose details could not be read
 	err = c.Session(ctx, func(ctx context.Context, tok string) error {
-		out.Stores, partial = []storeOut{}, false
+		out.Stores, partial, failed = []storeOut{}, false, nil
 		found, err := c.d.Wolt.SearchStores(ctx, tok, shortened(in.Query), addr.Lat, addr.Lon)
 		if err != nil {
 			return err
@@ -172,11 +175,11 @@ func findStores(ctx context.Context, c *Call, in findStoresIn) (any, string, err
 					o.DeliveryFee = &fee
 				}
 			} else if outOfTime(ctx) && !signInRefused(err) {
-				o.Problem, partial = notInTime, true
+				o.Problem, partial, failed = notInTime, true, cmp.Or(failed, err)
 			} else if mustSee(ctx, err) {
 				return err
 			} else {
-				o.Problem = noDetails
+				o.Problem, failed = noDetails, cmp.Or(failed, err)
 			}
 			out.Stores = append(out.Stores, o)
 		}
@@ -184,6 +187,9 @@ func findStores(ctx context.Context, c *Call, in findStoresIn) (any, string, err
 	})
 	if err != nil {
 		return nil, "", err
+	}
+	if failed != nil {
+		c.d.Log.Warn("mcp store details failed", "cause", causeClass(failed))
 	}
 	if len(out.Stores) == 0 {
 		return out, "No store that delivers to the address in delivered_to matched.", nil
@@ -345,6 +351,7 @@ func searchItems(ctx context.Context, c *Call, in searchItemsIn) (any, string, e
 		said += fmt.Sprintf(" %d searches failed; each says why under problem.", failed)
 	}
 	if unfinished > 0 {
+		c.d.Log.Warn("mcp search cut off", "cause", cutOffReason)
 		said += partialSaid
 	}
 	return out, said, nil
@@ -469,8 +476,9 @@ func itemImages(ctx context.Context, c *Call, in itemImagesIn) (itemImagesOut, [
 	}
 	var shots []images.Image
 	fetched := false
+	var refused error // the first picture address that is not allowed
 	err = c.Session(ctx, func(ctx context.Context, tok string) error {
-		out.Pictures, out.NotFound, shots = []pictureOut{}, nil, nil
+		out.Pictures, out.NotFound, shots, refused = []pictureOut{}, nil, nil, nil
 		cur, err := currency(ctx, c, tok, in.Store, addr)
 		if err != nil {
 			return err
@@ -484,7 +492,7 @@ func itemImages(ctx context.Context, c *Call, in itemImagesIn) (itemImagesOut, [
 		for _, it := range items {
 			seen[it.ID] = true
 			p := pictureOut{ID: it.ID, Untrusted: Untrusted{Name: shortened(it.Name)}}
-			if c.d.Pictures.Allowed(it.ImageURL) == nil {
+			if err := c.d.Pictures.Allowed(it.ImageURL); err == nil {
 				p.Link = it.ImageURL
 				// One picture at a time, and none once the answer is full, so little is ever held in memory.
 				if total >= maxImageBytes {
@@ -514,6 +522,8 @@ func itemImages(ctx context.Context, c *Call, in itemImagesIn) (itemImagesOut, [
 						c.d.Log.Warn("mcp picture failed", "cause", causeClass(err))
 					}
 				}
+			} else if it.ImageURL != "" { // an item may simply have no picture
+				refused = cmp.Or(refused, err)
 			}
 			out.Pictures = append(out.Pictures, p)
 		}
@@ -527,6 +537,12 @@ func itemImages(ctx context.Context, c *Call, in itemImagesIn) (itemImagesOut, [
 	if fetched {
 		// Decoding leaves tens of megabytes resident in a small container: hand them back once, not per picture.
 		debug.FreeOSMemory()
+	}
+	if refused != nil {
+		c.d.Log.Warn("mcp picture address not allowed", "cause", causeClass(refused))
+	}
+	if slices.ContainsFunc(out.Pictures, cutOff) {
+		c.d.Log.Warn("mcp pictures cut off", "cause", cutOffReason)
 	}
 	return out, shots, err
 }

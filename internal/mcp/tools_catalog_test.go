@@ -545,6 +545,7 @@ func TestSearchItemsOutOfTimeKeepsTheFinishedSearchesAndMarksTheRest(t *testing.
 	ctx, c := short(t, catalogDeps(t, linked(), hangWhen(func(_ string, body []byte) bool {
 		return bytes.Contains(body, []byte(`"q":"slow`))
 	})))
+	logs := logsOf(c.d)
 	// Three slow ones fill every place, so the last search is never started.
 	out, said, err := searchItems(ctx, c, searchItemsIn{Store: "northside-market", Searches: []string{"milk", "slow1", "slow2", "slow3", "bread"}})
 	if err != nil || ctx.Err() != nil {
@@ -559,6 +560,7 @@ func TestSearchItemsOutOfTimeKeepsTheFinishedSearchesAndMarksTheRest(t *testing.
 			t.Errorf("unfinished search %s = %+v", q, r)
 		}
 	}
+	wantWarnedOnce(t, logs, "mcp search cut off")
 }
 
 // stuckPictures never gets the apple picture.
@@ -576,6 +578,7 @@ func TestGetItemImagesOutOfTimeKeepsTheLinksAndPicturesItHas(t *testing.T) {
 	t.Parallel()
 	d := catalogDeps(t, linked(), nil)
 	d.Pictures = stuckPictures{testPictures}
+	logs := logsOf(d)
 	ctx, c := short(t, d)
 	out, shots, err := itemImages(ctx, c, itemImagesIn{Store: "northside-market", ItemIDs: []string{catRye, catApple, catMilk}})
 	if err != nil || ctx.Err() != nil {
@@ -597,6 +600,7 @@ func TestGetItemImagesOutOfTimeKeepsTheLinksAndPicturesItHas(t *testing.T) {
 	if shown != len(shots) {
 		t.Errorf("%d marked shown, %d attached", shown, len(shots))
 	}
+	wantWarnedOnce(t, logs, "mcp pictures cut off")
 }
 
 func TestOutOfTimeWithNothingCollectedIsStillAnError(t *testing.T) {
@@ -649,6 +653,20 @@ func TestGetItemImagesGivesMemoryBackOnceAfterFetching(t *testing.T) {
 	}
 }
 
+func logsOf(d *Deps) *bytes.Buffer {
+	logs := &bytes.Buffer{}
+	d.Log = slog.New(slog.NewTextHandler(logs, nil))
+	return logs
+}
+
+func wantWarnedOnce(t *testing.T, logs *bytes.Buffer, message string) {
+	t.Helper()
+	got := logs.String()
+	if strings.Count(got, `level=WARN msg="`+message+`" cause=`) != 1 || strings.Contains(got, "https://") {
+		t.Errorf("want one %q warning without an address: %s", message, got)
+	}
+}
+
 func TestFindStoresMarksAndLogsStoresWhoseDetailsFail(t *testing.T) {
 	t.Parallel()
 	var details atomic.Int32
@@ -661,6 +679,7 @@ func TestFindStoresMarksAndLogsStoresWhoseDetailsFail(t *testing.T) {
 			next.ServeHTTP(w, r)
 		})
 	})
+	logs := logsOf(d)
 	out, said, err := findStores(t.Context(), &Call{ID: "acct", d: d}, findStoresIn{})
 	if err != nil {
 		t.Fatal(err)
@@ -674,6 +693,24 @@ func TestFindStoresMarksAndLogsStoresWhoseDetailsFail(t *testing.T) {
 			t.Errorf("store without details = %+v", s)
 		}
 	}
+	wantWarnedOnce(t, logs, "mcp store details failed")
+}
+
+// foreignPictures refuses every picture's address.
+type foreignPictures struct{ Pictures }
+
+func (foreignPictures) Allowed(string) error { return errors.New("private words") }
+
+func TestGetItemImagesLogsAnAddressItWillNotFetchFrom(t *testing.T) {
+	t.Parallel()
+	d := catalogDeps(t, linked(), nil)
+	d.Pictures = foreignPictures{testPictures}
+	logs := logsOf(d)
+	out, _, err := itemImages(t.Context(), &Call{ID: "acct", d: d}, itemImagesIn{Store: "northside-market", ItemIDs: []string{catApple, catRye}})
+	if err != nil || len(out.Pictures) != 2 || out.Pictures[0].Link != "" {
+		t.Fatalf("out %+v err %v", out, err)
+	}
+	wantWarnedOnce(t, logs, "mcp picture address not allowed")
 }
 
 func TestGetItemImagesSaysWhichPictureCouldNotBeFetched(t *testing.T) {
