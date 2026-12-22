@@ -455,3 +455,49 @@ func TestAKeyFileInsideTheDataFolderIsRefusedAndNoKeyIsMade(t *testing.T) {
 		t.Fatal("a key was made inside the data folder")
 	}
 }
+
+// onWrite calls itself for every write.
+type onWrite func([]byte)
+
+func (f onWrite) Write(p []byte) (int, error) { f(p); return len(p), nil }
+
+func TestAStopEndsLinkCleanlyWhileItWaitsForInput(t *testing.T) {
+	localEnv(t)
+	in, never := io.Pipe()
+	t.Cleanup(func() { _ = never.Close() })
+	ctx, stop := context.WithCancel(t.Context())
+	defer stop()
+	var prompt strings.Builder
+	// The stop arrives once the person has been asked.
+	out := onWrite(func(p []byte) { prompt.Write(p); stop() })
+	ended := make(chan error, 1)
+	go func() { ended <- run(ctx, []string{"link"}, in, out, quiet) }()
+	select {
+	case err := <-ended:
+		if err != nil {
+			t.Fatalf("got %v", err)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("link did not prompt and stop")
+	}
+	if !strings.Contains(prompt.String(), "__wrtoken") {
+		t.Errorf("prompt %q does not say what to paste", prompt.String())
+	}
+}
+
+func TestAStopOfStdioIsNotAnError(t *testing.T) {
+	localEnv(t)
+	linkLocal(t)
+	in, client, err := os.Pipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	was := os.Stdin
+	os.Stdin = in
+	defer func() { os.Stdin = was; _ = client.Close(); _ = in.Close() }()
+	ctx, stop := context.WithCancel(t.Context())
+	stop()
+	if err := run(ctx, []string{"stdio"}, nil, io.Discard, quiet); err != nil {
+		t.Fatalf("got %v", err)
+	}
+}
