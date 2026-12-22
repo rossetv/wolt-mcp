@@ -203,7 +203,7 @@ func (p *Preparer) build(ctx context.Context, tok, account string, v shop.Venue,
 		Card: card, CardLabel: card.Label(), Address: addr, AddressName: addr.Name,
 		Expected: expected, Acknowledgments: acks,
 		Items: lines, DeliveryPrice: deliveryPrice(co, info.DeliveryFee.Amount), PreEstimate: preEstimate(info.EstimateLabel),
-		Fingerprint: Fingerprint(bill, card.ID, addr.ID, acks),
+		Fingerprint: Fingerprint(bill, card.ID, addr, acks),
 	}, nil
 }
 
