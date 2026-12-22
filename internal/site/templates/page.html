@@ -88,6 +88,7 @@
 <h2>Ordering</h2>
 {{range .Blocked}}<p class="notice">Ordering at store {{.}} is on hold: an earlier order there may have gone through. Ask Claude to settle it with <code>resolve_order</code>.</p>
 {{end}}
+{{if .CheckHistory}}<p class="notice">Check your Wolt order history before you turn ordering on: an earlier record on this server could not be read, so an order you made here before may have gone through.</p>{{end}}
 {{if .CardGone}}<p class="notice">The card you chose{{with .CardLabel}}, {{.}}{{end}} can&#39;t be used any more.</p>{{end}}
 {{if .Cards}}
 <form method="post" action="/card">

@@ -41,9 +41,11 @@ type fakeAccounts struct {
 
 	writeErr error
 	held     error
+	lost     bool
 }
 
 func (f *fakeAccounts) OrderingHeld(string) error { return f.held }
+func (f *fakeAccounts) CheckHistory(string) bool  { return f.lost }
 
 func (f *fakeAccounts) Create(id string, now time.Time) error {
 	f.mu.Lock()
@@ -273,6 +275,18 @@ func TestAStoreBlockedByAnUnclearOrderIsShownWithHowToSettleIt(t *testing.T) {
 	contains(t, w, "store-77", "resolve_order")
 	if strings.Contains(w.Body.String(), "store-88") {
 		t.Error("a settled order was shown as blocking")
+	}
+}
+
+func TestWhileALostRecordStandsAndOrderingIsOffThePageSaysToCheckTheHistory(t *testing.T) {
+	t.Parallel()
+	const line = "Check your Wolt order history"
+	for _, c := range []struct{ lost, on, want bool }{{true, false, true}, {true, true, false}, {false, false, false}} {
+		g := linkedRig(t, true, fakeChoices{}, accounts.Settings{Ordering: c.on})
+		g.accs.lost = c.lost
+		if got := strings.Contains(g.visit(t, "/"), line); got != c.want {
+			t.Errorf("record lost %v, ordering on %v: said %v, want %v", c.lost, c.on, got, c.want)
+		}
 	}
 }
 

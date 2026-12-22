@@ -34,7 +34,7 @@ var notices = map[string]string{
 	"wolt_slow":      "Wolt is slow right now. Reload in a moment to see the rest.",
 	"needs_limit":    "Set a limit first: ordering stays refused until you do.",
 	"needs_choice":   "Pick one of the saved options.",
-	"order_held":     "Ordering was not turned on: the earlier record of your account could not be read, so an order from it may have gone through. Check your Wolt order history first.",
+	"order_held":     "Ordering was not turned on: an earlier record on this server could not be read, so an order you made here before may have gone through. Check your Wolt order history first.",
 }
 
 // noticeFor gives the message of a code from the address bar, if it is still true of the page: the address
@@ -147,6 +147,7 @@ type view struct {
 
 	Ordering     bool
 	OrderingOn   bool
+	CheckHistory bool // ordering is off, and an earlier order may be in a record that cannot be read
 	Limit        string
 	LimitCurrent string
 	// What the two limit fields hold: the saved limit, or what was typed and refused.
@@ -241,6 +242,7 @@ func (s *Site) linked(ctx context.Context, v *view, id string, rec accounts.Reco
 	if !s.cfg.Ordering {
 		return
 	}
+	v.CheckHistory = !set.Ordering && s.accounts.CheckHistory(id)
 	v.Blocked = blockedStores(rec.Attempts)
 	cards, err := s.choices.Cards(ctx, id)
 	switch {
