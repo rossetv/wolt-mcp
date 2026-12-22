@@ -101,8 +101,12 @@ func updateBasket(ctx context.Context, c *Call, in UpdateIn) (any, string, error
 		}
 		// A basket cannot be written without one.
 		if info.Currency == "" {
-			return errors.Join(refuse("The currency of this store is not known, so the basket was not changed. Change it in the Wolt app."),
-				noCurrency{})
+			said := "The currency of this store is not known, so the basket was not changed. Change it in the Wolt app."
+			// A retry can get here after the first attempt wrote.
+			if wrote {
+				said = "The currency of this store is not known. Change the basket in the Wolt app."
+			}
+			return errors.Join(refuse("%s", said), noCurrency{})
 		}
 		v := shop.Venue{ID: info.ID, Slug: in.Store, Currency: info.Currency}
 		basket, outs, err := d.Shop.Update(ctx, tok, c.ID, v, req)

@@ -421,3 +421,30 @@ func TestUpdateAtAStoreThatGivesNoCurrencySaysSo(t *testing.T) {
 		t.Errorf("said %q, cause %q, %d write(s)", said, causeClass(err), writes.Load())
 	}
 }
+
+func TestUpdateDoesNotSayUnchangedOnceSomethingWasWritten(t *testing.T) {
+	t.Parallel()
+	fake := devwolt.New(devwolt.Options{})
+	var written, refused atomic.Bool
+	c := updEnvVia(t, &updAccounts{retry: true}, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch {
+		// The token is refused after the write, and the retry finds the store naming no currency.
+		case written.Load() && strings.HasSuffix(r.URL.Path, "/pages/baskets") && refused.CompareAndSwap(false, true):
+			w.WriteHeader(http.StatusUnauthorized)
+		case refused.Load() && strings.HasSuffix(r.URL.Path, "/dynamic/"):
+			rec := httptest.NewRecorder()
+			fake.ServeHTTP(rec, r)
+			_, _ = w.Write(bytes.ReplaceAll(rec.Body.Bytes(), []byte(`"currency":"EUR"`), []byte(`"currency":""`)))
+		default:
+			if r.Method == http.MethodPost && r.URL.Path == "/order-xp/v1/baskets" {
+				written.Store(true)
+			}
+			fake.ServeHTTP(w, r)
+		}
+	}))
+	_, _, err := updateBasket(t.Context(), c, UpdateIn{Store: updStore, Lines: []UpdateLine{{ItemID: updMilk, Quantity: qty(1)}}})
+	if got := problemText(err, site); err == nil || !strings.Contains(got, "currency") || strings.Contains(got, "not changed") ||
+		!strings.Contains(got, "may already be saved") {
+		t.Errorf("said %q", got)
+	}
+}
