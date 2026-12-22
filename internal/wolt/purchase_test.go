@@ -190,17 +190,24 @@ func TestPurchaseOutcomes(t *testing.T) {
 		status int
 		answer string
 		kind   OutcomeKind
+		reason string // the start of it, when it matters
 	}{
-		"a 2xx without results":         {200, `{"results": null, "message": "Confirm the payment with your bank"}`, OutcomeUnknown},
-		"an order that is not received": {200, `{"results": {"id": {"$oid": "abcdef012345678901234567"}, "status": "pending", "amount": 1, "currency": "EUR"}}`, OutcomeUnknown},
-		"results that cannot be read":   {200, `{"results": "x"}`, OutcomeUnknown},
-		"a 4xx":                         {422, `{"message": "no"}`, OutcomeNeedsApp},
-		"a 4xx without words":           {400, ``, OutcomeNeedsApp},
-		"a conflict":                    {409, ``, OutcomeUnknown},
-		"a 401":                         {401, ``, OutcomeRefused},
-		"a 5xx":                         {503, ``, OutcomeUnknown},
-		"a gateway block":               {403, ``, OutcomeUnknown},
-		"a page that is not JSON":       {200, `<html>`, OutcomeUnknown},
+		"a 2xx without results":         {200, `{"results": null, "message": "Confirm the payment with your bank"}`, OutcomeUnknown, ""},
+		"an order that is not received": {200, `{"results": {"id": {"$oid": "abcdef012345678901234567"}, "status": "pending", "amount": 1, "currency": "EUR"}}`, OutcomeUnknown, ""},
+		"results that cannot be read":   {200, `{"results": "x"}`, OutcomeUnknown, ""},
+		"a 4xx":                         {422, `{"message": "no"}`, OutcomeNeedsApp, "no "},
+		"a 4xx without words":           {400, ``, OutcomeNeedsApp, ""},
+		"a conflict":                    {409, ``, OutcomeUnknown, ""},
+		"a request timeout":             {408, ``, OutcomeUnknown, ""},
+		"too many requests":             {429, ``, OutcomeUnknown, ""},
+		"received without an id":        {200, `{"results": {"status": "received"}}`, OutcomeUnknown, ""},
+		"received with a bad id":        {200, `{"results": {"id": {"$oid": "x"}, "status": "received"}}`, OutcomeUnknown, ""},
+		"a 401":                         {401, ``, OutcomeRefused, ""},
+		"a 5xx":                         {503, ``, OutcomeUnknown, ""},
+		"a gateway block":               {403, ``, OutcomeUnknown, ""},
+		"a locked resource":             {423, ``, OutcomeUnknown, ""},
+		"a status below 200":            {101, ``, OutcomeUnknown, ""},
+		"a page that is not JSON":       {200, `<html>`, OutcomeUnknown, ""},
 	} {
 		t.Run(name, func(t *testing.T) {
 			c, _, buys := buyer(t, tc.status, tc.answer)
@@ -211,7 +218,7 @@ func TestPurchaseOutcomes(t *testing.T) {
 			if buys.Load() != 1 {
 				t.Fatalf("%d purchase requests, want exactly 1", buys.Load())
 			}
-			if o.Kind == OutcomeNeedsApp && name == "a card confirmation request" && o.Reason != "Confirm the payment with your bank" {
+			if !strings.HasPrefix(o.Reason, tc.reason) {
 				t.Fatalf("reason = %q", o.Reason)
 			}
 		})
@@ -295,5 +302,71 @@ func TestPurchaseRefusalKeepsWoltsWordsCleaned(t *testing.T) {
 	}
 	if strings.ContainsRune(o.Reason, 7) || len([]rune(o.Reason)) > 350 {
 		t.Fatalf("reason not cleaned or capped: %q", o.Reason)
+	}
+}
+
+func TestPurchaseRefusalThatMayNameAnOrderIsUnknown(t *testing.T) {
+	const id = "abcdef012345678901234567"
+	for name, tc := range map[string]struct{ answer, orderID string }{
+		"an order":                  {`{"message": "no", "results": {"id": {"$oid": "` + id + `"}, "amount": "x"}}`, id},
+		"results without a good id": {`{"results": {"id": {"$oid": "x"}}}`, ""},
+		"too long to read whole":    {`{"message": "` + strings.Repeat("x", answerLimit) + `"}`, ""},
+		"an order in a long answer": {`{"message": "` + strings.Repeat("x", 9000) + `", "results": {"id": {"$oid": "` + id + `"}}}`, id},
+	} {
+		t.Run(name, func(t *testing.T) {
+			c, _, _ := buyer(t, 402, tc.answer)
+			o := c.Purchase(context.Background(), "tok", goldenRequest(t))
+			if o.Kind != OutcomeUnknown || o.OrderID != tc.orderID {
+				t.Fatalf("outcome = %+v", o)
+			}
+		})
+	}
+}
+
+func TestPurchaseLongRefusalIsStillARefusalWithItsWords(t *testing.T) {
+	c, _, _ := buyer(t, 402, `{"pad": "`+strings.Repeat("x", 9000)+`", "msg": "Card declined"}`)
+	o := c.Purchase(context.Background(), "tok", goldenRequest(t))
+	if o.Kind != OutcomeNeedsApp || !strings.HasPrefix(o.Reason, "Card declined ") {
+		t.Fatalf("outcome = %+v", o)
+	}
+}
+
+func TestPurchaseRefusalCountsOnlyNullResultsAsNone(t *testing.T) {
+	for results, kind := range map[string]OutcomeKind{`null`: OutcomeNeedsApp, `{}`: OutcomeUnknown, `[]`: OutcomeUnknown, `""`: OutcomeUnknown, `false`: OutcomeUnknown} {
+		c, _, _ := buyer(t, 402, `{"results": `+results+`}`)
+		if o := c.Purchase(context.Background(), "tok", goldenRequest(t)); o.Kind != kind {
+			t.Errorf("results %s: outcome = %+v", results, o)
+		}
+	}
+}
+
+func TestPurchaseUnauthorisedAnswerThatNamesAnOrderIsUnknown(t *testing.T) {
+	const id = "abcdef012345678901234567"
+	c, _, _ := buyer(t, 401, `{"results": {"id": {"$oid": "`+id+`"}}}`)
+	o := c.Purchase(context.Background(), "tok", goldenRequest(t))
+	if o.Kind != OutcomeUnknown || o.OrderID != id {
+		t.Fatalf("outcome = %+v", o)
+	}
+}
+
+func TestPurchaseUnclearRefusalKeepsWoltsWords(t *testing.T) {
+	for _, status := range []int{401, 402} {
+		c, _, _ := buyer(t, status, `{"msg": "Card\u0007declined", "results": {}}`)
+		o := c.Purchase(context.Background(), "tok", goldenRequest(t))
+		if o.Kind != OutcomeUnknown || !strings.Contains(o.Reason, "not known") || !strings.Contains(o.Reason, "Card declined") {
+			t.Errorf("status %d: outcome = %+v", status, o)
+		}
+	}
+}
+
+func TestPurchaseKeepsTheOrderIdOfAnAnswerWithAnOddField(t *testing.T) {
+	for name, amount := range map[string]string{"a fraction": `31.9`, "a string": `"3190"`} {
+		t.Run(name, func(t *testing.T) {
+			c, _, _ := buyer(t, 200, `{"results": {"id": {"$oid": "abcdef012345678901234567"}, "status": "received", "amount": `+amount+`}}`)
+			o := c.Purchase(context.Background(), "tok", goldenRequest(t))
+			if o.Kind != OutcomeUnknown || o.OrderID != "abcdef012345678901234567" {
+				t.Fatalf("outcome = %+v", o)
+			}
+		})
 	}
 }

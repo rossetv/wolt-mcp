@@ -84,6 +84,6 @@ Environment variables in `deploy/.env`. A missing or wrong one is named in the l
 
 ## Contributing
 
-`make dev` runs the whole app locally against a fake Wolt and a fake Access; `make check` runs what CI runs.
+`make dev` runs the whole app locally against a fake Wolt and a fake Access; `make check` runs the tests, linters and secret scan; CI also runs the race detector, checks for vulnerabilities and builds the image.
 See [CONTRIBUTING.md](CONTRIBUTING.md), and [SECURITY.md](SECURITY.md) to report a vulnerability.
 Licensed under the GNU GPL ([LICENSE](LICENSE)).

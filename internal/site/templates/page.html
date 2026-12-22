@@ -67,10 +67,12 @@
 <p><span class="pill ok">Linked</span> · last used {{.LastUsed}}</p>
 
 <section>
+{{if .AddressGone}}<p class="notice">The address you chose is no longer saved in your Wolt account.</p>{{end}}
+{{if .NoAddress}}<p class="cap">Your Wolt account has no saved address. Add one in Wolt.</p>{{end}}
 {{if .Addresses}}
 <form method="post" action="/address">
 <label for="address_id">Deliver to</label>
-<select id="address_id" name="address_id">
+<select id="address_id" name="address_id" required>
 {{if .AddressUnset}}<option value="" disabled selected>Choose an address</option>{{end}}
 {{range .Addresses}}<option value="{{.ID}}"{{if .Selected}} selected{{end}}>{{.Name}}</option>{{end}}
 </select>
@@ -86,15 +88,18 @@
 <h2>Ordering</h2>
 {{range .Blocked}}<p class="notice">Ordering at store {{.}} is on hold: an earlier order there may have gone through. Ask Claude to settle it with <code>resolve_order</code>.</p>
 {{end}}
+{{if .CardGone}}<p class="notice">The card you chose{{with .CardLabel}}, {{.}}{{end}} can&#39;t be used any more.</p>{{end}}
 {{if .Cards}}
 <form method="post" action="/card">
 <label for="card_id">Pay with</label>
-<select id="card_id" name="card_id">
-<option value=""{{if .CardDefault}} selected{{end}}>Wolt's default card</option>
+<select id="card_id" name="card_id"{{if .CardUnset}} required{{end}}>
+{{if .CardUnset}}<option value="" disabled selected>Choose a card</option>{{end}}
+{{if .DefaultCard}}<option value=""{{if .CardDefault}} selected{{end}}>Wolt's default card</option>{{end}}
 {{range .Cards}}<option value="{{.ID}}"{{if .Selected}} selected{{end}}>{{.Name}}</option>{{end}}
 </select>
 <button class="btn" type="submit">Save</button>
 </form>
+{{else if .NoCard}}<p class="cap">Your Wolt account has no card that can be used. Add one in Wolt before Claude can order.</p>
 {{else}}
 {{if .CardLabel}}<p>Pay with: <b>{{.CardLabel}}</b></p>{{end}}
 {{if .CardsNeedBasket}}<p class="cap">Wolt lists cards only for a basket. Add a basket to change the card.</p>{{end}}
@@ -110,8 +115,8 @@
 <form method="post" action="/limit">
 <label for="limit">Limit for one order</label>
 <div class="row">
-<input id="limit" name="limit" inputmode="decimal" required autocomplete="off" value="{{.Limit}}" placeholder="25.00">
-<input id="currency" name="currency" aria-label="Currency" required maxlength="3" size="4" autocomplete="off" autocapitalize="characters" value="{{.LimitCurrent}}" placeholder="EUR">
+<input id="limit" name="limit" inputmode="decimal" required autocomplete="off" value="{{.LimitValue}}" placeholder="25.00">
+<input id="currency" name="currency" aria-label="Currency" required maxlength="3" size="4" autocomplete="off" autocapitalize="characters" value="{{.CurrencyValue}}" placeholder="EUR">
 </div>
 {{if not .Limit}}<p class="cap">No limit is set, so ordering is refused until you set one.</p>{{end}}
 <button class="btn" type="submit">Save limit</button>

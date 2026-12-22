@@ -253,7 +253,7 @@ func (c *Client) Purchase(ctx context.Context, tok string, r PurchaseRequest) Ou
 		return refused("Wolt's consent check could not be made, so nothing was ordered")
 	}
 	if len(consents) > 0 {
-		return Outcome{Kind: OutcomeNeedsApp, Reason: "Wolt asks for a consent this client cannot give: " + strings.Join(consents, "; ")}
+		return Outcome{Kind: OutcomeNeedsApp, Reason: "Wolt asks for a consent this client cannot give: " + cleanWords(strings.Join(consents, "; "))}
 	}
 	var raw json.RawMessage
 	err = c.Do(ctx, Request{Method: http.MethodPost, Host: HostRestaurant, Path: "/v2/purchases", Body: b, Token: tok}, &raw)
@@ -289,8 +289,9 @@ func (c *Client) requiredConsents(ctx context.Context, tok string, r PurchaseReq
 	if err := c.Do(ctx, Request{Method: http.MethodPost, Host: HostRestaurant, Path: "/v1/post-checkout-config", Body: body, Token: tok}, &out); err != nil {
 		return nil, err
 	}
-	words := make([]string, 0, len(out.Required))
-	for _, raw := range out.Required {
+	// The first few say enough about why nothing was ordered.
+	words := make([]string, 0, maxConsents)
+	for _, raw := range out.Required[:min(len(out.Required), maxConsents)] {
 		w := wordsOf(raw)
 		if w == "" {
 			w = "a consent Wolt did not describe"
@@ -306,14 +307,16 @@ func wordsOf(raw json.RawMessage) string {
 	if json.Unmarshal(raw, &m) != nil {
 		var s string
 		if json.Unmarshal(raw, &s) == nil {
-			return s
+			return cleanWords(s)
 		}
 		return ""
 	}
 	for _, k := range []string{"message", "title", "description", "reason", "text", "name", "error"} {
 		var s string
-		if json.Unmarshal(m[k], &s) == nil && s != "" {
-			return s
+		if json.Unmarshal(m[k], &s) == nil {
+			if s = cleanWords(s); s != "" {
+				return s
+			}
 		}
 	}
 	return ""
@@ -325,10 +328,17 @@ func parsePurchase(raw json.RawMessage, err error, r PurchaseRequest) Outcome {
 	if err != nil {
 		var se *StatusError
 		var re *RefusedError
+		var ue *unauthorizedError
 		switch {
+		case errors.As(err, &ue):
+			return unclear(ue.answer)
 		case errors.Is(err, ErrUnauthorized):
 			return Outcome{Kind: OutcomeRefused, Reason: "Wolt did not accept the sign-in, so nothing was ordered"}
 		case errors.As(err, &se):
+			// A refusal that names an order, or is too long to tell, may not have stopped it.
+			if se.answer.results {
+				return unclear(se.answer)
+			}
 			// Nothing is retried; whatever Wolt asks for (a card, a 3-D Secure step) can be finished in the app.
 			why := se.Words()
 			if why == "" {
@@ -353,7 +363,7 @@ func parsePurchase(raw json.RawMessage, err error, r PurchaseRequest) Outcome {
 		} `json:"results"`
 	}
 	if json.Unmarshal(raw, &a) != nil {
-		return Outcome{Kind: OutcomeUnknown, Reason: "Wolt's answer could not be read"}
+		return Outcome{Kind: OutcomeUnknown, OrderID: namedOrder(raw), Reason: "Wolt's answer could not be read"}
 	}
 	res := a.Results
 	if res == nil || CheckID(res.ID.OID) != nil {
@@ -367,7 +377,33 @@ func parsePurchase(raw json.RawMessage, err error, r PurchaseRequest) Outcome {
 	if res.Currency == r.Currency && res.Amount > 0 {
 		charged = Money{Amount: res.Amount, Currency: r.Currency}
 	}
-	return Outcome{Kind: OutcomeSuccess, OrderID: res.ID.OID, Charged: charged, ETA: res.PreEstimate}
+	return Outcome{Kind: OutcomeSuccess, OrderID: res.ID.OID, Charged: charged, ETA: cleanWords(res.PreEstimate)}
+}
+
+// unclear is the outcome of a refused answer that may stand for an order.
+func unclear(a refusedAnswer) Outcome {
+	why := "the outcome of the order is not known"
+	if a.words != "" {
+		why += "; Wolt said: " + a.words
+	}
+	return Outcome{Kind: OutcomeUnknown, OrderID: a.orderID, Reason: why}
+}
+
+// namedOrder is the id of the order an answer names, or "".
+func namedOrder(raw []byte) string {
+	var a struct {
+		Results struct {
+			ID struct {
+				OID string `json:"$oid"`
+			} `json:"id"`
+		} `json:"results"`
+	}
+	// A field of the wrong type elsewhere does not stop the id from being read.
+	_ = json.Unmarshal(raw, &a)
+	if CheckID(a.Results.ID.OID) != nil {
+		return ""
+	}
+	return a.Results.ID.OID
 }
 
 func unexpected(raw json.RawMessage) string {

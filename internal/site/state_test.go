@@ -1,0 +1,258 @@
+package site
+
+import (
+	"context"
+	"io/fs"
+	"net/http"
+	"net/http/httptest"
+	"net/url"
+	"strings"
+	"syscall"
+	"testing"
+
+	"github.com/rossetv/wolt-mcp/internal/access"
+	"github.com/rossetv/wolt-mcp/internal/accounts"
+	"github.com/rossetv/wolt-mcp/internal/wolt"
+)
+
+func (g rig) visit(t *testing.T, path string) string {
+	t.Helper()
+	req := httptest.NewRequest("GET", "https://wolt.example.test"+path, nil)
+	proof, err := pretend.Proof("alex@example.com", access.Site)
+	if err != nil {
+		t.Fatal(err)
+	}
+	req.Header.Set(access.Header, proof)
+	w := httptest.NewRecorder()
+	g.h.ServeHTTP(w, req)
+	if w.Code != http.StatusOK {
+		t.Fatalf("GET %s: status %d\n%s", path, w.Code, w.Body.String())
+	}
+	return w.Body.String()
+}
+
+// after follows the redirect of a form post.
+func (g rig) after(t *testing.T, path string, form url.Values) string {
+	t.Helper()
+	return g.visit(t, g.post(t, "alex@example.com", path, form).Header().Get("Location"))
+}
+
+func has(t *testing.T, body string, want bool, parts ...string) {
+	t.Helper()
+	for _, s := range parts {
+		if strings.Contains(body, s) != want {
+			t.Errorf("page holds %q: want %v\n%s", s, want, body)
+		}
+	}
+}
+
+func TestAChosenAddressThatIsGoneIsSaidSoAndAnotherCanBePicked(t *testing.T) {
+	t.Parallel()
+	gone := accounts.Settings{AddressID: "a0", AddressName: "Old place"}
+	one := linkedRig(t, false, fakeChoices{addrs: []wolt.Address{{ID: "a1", Name: "Home"}}}, gone).visit(t, "/")
+	has(t, one, true, "no longer saved", `action="/address"`, `value="" disabled selected`, `value="a1"`)
+	none := linkedRig(t, false, fakeChoices{}, gone).visit(t, "/")
+	has(t, none, true, "no longer saved", "no saved address")
+	has(t, none, false, "Old place", "Deliver to:")
+}
+
+func TestASavedCardThatCannotPayIsSaidSoAndNoDefaultIsShownInItsPlace(t *testing.T) {
+	t.Parallel()
+	set := accounts.Settings{CardID: "c0", CardLabel: "Visa ·· 0000"}
+	other := wolt.Card{ID: "c1", Scheme: "visa", Last4: "1234", Enabled: true, Default: true}
+	for name, cards := range map[string][]wolt.Card{
+		"removed":  {other},
+		"disabled": {other, {ID: "c0", Scheme: "visa", Last4: "0000"}},
+	} {
+		body := linkedRig(t, true, fakeChoices{cards: cards}, set).visit(t, "/")
+		has(t, body, true, "Visa ·· 0000 can&#39;t be used", `<option value="" disabled selected>Choose a card</option>`)
+		if strings.Contains(body, `<option value="" selected>`) {
+			t.Errorf("%s: Wolt's default card is shown as chosen", name)
+		}
+	}
+	noDefault := linkedRig(t, true, fakeChoices{cards: []wolt.Card{{ID: "c1", Enabled: true}}}, accounts.Settings{}).visit(t, "/")
+	has(t, noDefault, true, `<option value="" disabled selected>Choose a card</option>`)
+	has(t, noDefault, false, "default card</option>")
+	none := linkedRig(t, true, fakeChoices{cards: []wolt.Card{{ID: "c0"}}}, set).visit(t, "/")
+	has(t, none, true, "no card that can be used")
+	has(t, none, false, "Pay with", `action="/card"`)
+}
+
+func TestSavingTheCardPlaceholderDoesNotChooseTheDefault(t *testing.T) {
+	t.Parallel()
+	g := linkedRig(t, true, fakeChoices{}, accounts.Settings{})
+	wantNotice(t, g.post(t, "alex@example.com", "/card", nil), "needs_choice")
+	if len(g.lk.calls) != 0 {
+		t.Errorf("calls %v", g.lk.calls)
+	}
+}
+
+func TestALimitMayUseACommaForTheDecimalMark(t *testing.T) {
+	t.Parallel()
+	for typed, want := range map[string]int64{"25,50": 2550, " 25,5 ": 2550, "1,000": 0, "1.000,50": 0, "1,5,": 0, ",5": 0, "25,": 0} {
+		g := linkedRig(t, true, fakeChoices{}, accounts.Settings{})
+		g.post(t, "alex@example.com", "/limit", url.Values{"limit": {typed}, "currency": {"EUR"}})
+		var got int64
+		if l := g.accs.recs[alex].Settings.Limit; l != nil {
+			got = l.Amount
+		}
+		if got != want {
+			t.Errorf("%q saved %d, want %d", typed, got, want)
+		}
+	}
+}
+
+func TestARefusedLimitNamesTheFormAndCurrencyAndKeepsWhatWasTyped(t *testing.T) {
+	t.Parallel()
+	g := linkedRig(t, true, fakeChoices{}, accounts.Settings{})
+	body := g.after(t, "/limit", url.Values{"limit": {"€20"}, "currency": {"eur"}})
+	has(t, body, true, "in EUR", "25.50", `value="€20"`, `value="eur"`, "No limit is set")
+	has(t, g.after(t, "/limit", url.Values{"limit": {"9.5"}, "currency": {"JPY"}}), true, "in JPY", "whole number", `value="9.5"`)
+	has(t, g.after(t, "/limit", url.Values{"limit": {"9"}, "currency": {"EURO"}}), true, "three-letter", `value="EURO"`)
+	// A link from elsewhere cannot fill the form with an amount that one click would save.
+	has(t, g.visit(t, "/?notice=bad_limit&limit=9999&currency=EUR"), false, `value="9999"`)
+	has(t, g.visit(t, "/?notice=bad_limit&limit=9999&currency=EURO"), false, `value="9999"`)
+	// A browser drops line breaks from a text field, which would turn a refused value into an accepted one.
+	for _, q := range []string{"limit=99%0A99&currency=EUR", "limit=99%0D99&currency=EUR", "limit=9999&currency=EU%0AR"} {
+		has(t, g.visit(t, "/?notice=bad_limit&"+q), true, `value="" placeholder="25.00"`, `value="" placeholder="EUR"`)
+	}
+}
+
+func TestARefusedCurrencyIsNotShownBesideTheSavedAmount(t *testing.T) {
+	t.Parallel()
+	g := linkedRig(t, true, fakeChoices{}, accounts.Settings{Limit: &wolt.Money{Amount: 10000, Currency: "EUR"}})
+	has(t, g.after(t, "/limit", url.Values{"limit": {"20"}, "currency": {"EURO"}}), true, `value="" placeholder="25.00"`, `value="EURO"`)
+}
+
+func TestAFailedActionSaysWhatReallyFailedAndLogsItWithoutSecrets(t *testing.T) {
+	t.Parallel()
+	const path = "/data/accounts/idalexexample.com.json"
+	disk := &fs.PathError{Op: "open", Path: path, Err: syscall.ENOSPC}
+	for _, tc := range []struct {
+		err  error
+		want string
+	}{{accounts.ErrExpired, "expired"}, {accounts.ErrNotLinked, "not_linked"}, {disk, "not_saved"}} {
+		g := newRig(t, true, fakeChoices{}, 5)
+		g.lk.err = tc.err
+		for p, form := range map[string]url.Values{"/link": {"link": {"x"}}, "/cookie": {"cookie": {"x"}}, "/address": {"address_id": {"a"}}, "/card": {"card_id": {"c"}}} {
+			wantNotice(t, g.post(t, "alex@example.com", p, form), tc.want)
+		}
+		if strings.Contains(g.log.String(), path) || !strings.Contains(g.log.String(), "error=") {
+			t.Errorf("log for %s:\n%s", tc.want, g.log)
+		}
+	}
+	g := linkedRig(t, true, fakeChoices{}, accounts.Settings{})
+	g.accs.writeErr = disk
+	wantNotice(t, g.post(t, "alex@example.com", "/unlink", nil), "not_saved")
+	wantNotice(t, g.post(t, "alex@example.com", "/ordering", url.Values{"ordering": {"on"}}), "not_saved")
+	wantNotice(t, g.post(t, "alex@example.com", "/limit", url.Values{"limit": {"9"}, "currency": {"EUR"}}), "not_saved")
+	if !strings.Contains(g.log.String(), "no space left") || strings.Contains(g.log.String(), path) {
+		t.Errorf("log:\n%s", g.log)
+	}
+}
+
+// The errors come from the real client, so a change to how it words a 429 is caught.
+func TestWoltLimitingASignInIsNotCalledSilence(t *testing.T) {
+	t.Parallel()
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(http.StatusTooManyRequests) }))
+	t.Cleanup(srv.Close)
+	var opts []wolt.Option
+	for _, h := range []wolt.Host{wolt.HostAuth, wolt.HostRestaurant, wolt.HostConsumer, wolt.HostPayment} {
+		opts = append(opts, wolt.WithBaseURL(h, srv.URL))
+	}
+	c := wolt.New(opts...)
+	_, signIn := c.ExchangeSignInToken(context.Background(), "made-up")
+	_, call := c.DeliveryInfo(context.Background(), "made-up")
+	for _, err := range []error{signIn, call} {
+		g := newRig(t, false, fakeChoices{}, 5)
+		g.lk.err = err
+		wantNotice(t, g.post(t, "alex@example.com", "/link", url.Values{"link": {"x"}}), "wolt_busy")
+	}
+}
+
+type expiringChoices struct {
+	fakeChoices
+	accs *fakeAccounts
+}
+
+func (c *expiringChoices) Addresses(context.Context, string) ([]wolt.Address, error) {
+	err := c.accs.Update(alex, func(r *accounts.Record) error { r.State = accounts.Expired; return nil })
+	if err != nil {
+		return nil, err
+	}
+	return nil, accounts.ErrExpired
+}
+
+func TestASignInThatExpiresWhileThePageLoadsIsShownAsExpired(t *testing.T) {
+	t.Parallel()
+	ch := &expiringChoices{}
+	g := newRig(t, false, ch, 5)
+	ch.accs = g.accs
+	g.accs.recs[alex] = accounts.Record{State: accounts.Linked, LastUsed: noon}
+	body := g.visit(t, "/?notice=linked")
+	has(t, body, true, "Sign-in expired")
+	has(t, body, false, ">Linked<", notices["linked"])
+}
+
+func TestANoticeFromTheAddressBarShowsOnlyWhenItIsStillTrue(t *testing.T) {
+	t.Parallel()
+	unlinked := newRig(t, true, fakeChoices{}, 5)
+	for _, code := range []string{"linked", "saved", "needs_limit", "expired", "link_unchecked", "wolt_slow"} {
+		has(t, unlinked.visit(t, "/?notice="+code), false, `class="notice"`)
+	}
+	linked := linkedRig(t, true, fakeChoices{}, accounts.Settings{Limit: &wolt.Money{Amount: 1, Currency: "EUR"}})
+	for _, code := range []string{"unlinked", "needs_limit", "not_linked", "expired", "bad_link"} {
+		has(t, linked.visit(t, "/?notice="+code), false, `class="notice"`)
+	}
+	has(t, linked.visit(t, "/?notice=saved"), true, notices["saved"])
+}
+
+func TestTheCookieFormStaysOpenAfterAnyFailureOfIt(t *testing.T) {
+	t.Parallel()
+	g := newRig(t, false, fakeChoices{}, 5)
+	for _, err := range []error{accounts.ErrLinkRefused, errString("down"), accounts.ErrBadCookie} {
+		g.lk.err = err
+		has(t, g.after(t, "/cookie", url.Values{"cookie": {"x"}}), true, "<details open>")
+	}
+	g.lk.err = accounts.ErrLinkRefused
+	has(t, g.after(t, "/link", url.Values{"link": {"x"}}), false, "<details open>")
+}
+
+// A browser treats the empty value of Wolt's default card as nothing chosen, and would not send a required list.
+func TestTheCardListIsRequiredOnlyWhileNothingInItIsChosen(t *testing.T) {
+	t.Parallel()
+	ch := fakeChoices{cards: []wolt.Card{{ID: "c1", Enabled: true, Default: true}}}
+	chosen := linkedRig(t, true, ch, accounts.Settings{CardID: "c1"}).visit(t, "/")
+	has(t, chosen, true, `<select id="card_id" name="card_id">`, "default card</option>")
+	unset := linkedRig(t, true, ch, accounts.Settings{CardID: "c0"}).visit(t, "/")
+	has(t, unset, true, `<select id="card_id" name="card_id" required>`, "Choose a card")
+}
+
+func TestARefusalByWoltIsNotCalledSilence(t *testing.T) {
+	t.Parallel()
+	g := linkedRig(t, true, fakeChoices{}, accounts.Settings{})
+	for _, err := range []error{&wolt.StatusError{Status: http.StatusUnprocessableEntity}, wolt.ErrUnauthorized} {
+		g.lk.err = err
+		body := g.after(t, "/address", url.Values{"address_id": {"a1"}})
+		has(t, body, true, "Wolt refused")
+		has(t, body, false, "did not answer")
+	}
+}
+
+func TestARefusedTwoDecimalLimitAsksForNoThousandsSeparators(t *testing.T) {
+	t.Parallel()
+	g := linkedRig(t, true, fakeChoices{}, accounts.Settings{})
+	for _, currency := range []string{"EUR", "EURO"} {
+		has(t, g.after(t, "/limit", url.Values{"limit": {"1,000.00"}, "currency": {currency}}), true, "thousands separators")
+	}
+}
+
+func TestAnAccountSavedAsLinkedWithoutASessionIsToldToLinkAgain(t *testing.T) {
+	t.Parallel()
+	for _, session := range []*accounts.Session{nil, {Access: "made-up"}} {
+		g := newRig(t, false, fakeChoices{}, 5)
+		g.accs.recs[alex] = accounts.Record{State: accounts.Linked, Session: session, LastUsed: noon}
+		g.lk.err = accounts.ErrNotLinked
+		has(t, g.after(t, "/address", url.Values{"address_id": {"a1"}}), true, `class="notice"`, "link it again", "Unlink Wolt account")
+	}
+}

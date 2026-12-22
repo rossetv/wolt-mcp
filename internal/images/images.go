@@ -22,11 +22,12 @@ import (
 )
 
 const (
-	maxBytes     = 2 << 20
-	maxPixels    = 4_000_000
-	maxSide      = 512
-	jpegQuality  = 80
-	fetchTimeout = 20 * time.Second
+	maxBytes      = 2 << 20
+	maxPixels     = 4_000_000
+	maxSourceSide = 8192 // the decoder and the scaler hold whole rows, so a thin, very long picture is costly too
+	maxSide       = 512
+	jpegQuality   = 80
+	fetchTimeout  = 20 * time.Second
 )
 
 var allowedHosts = map[string]bool{
@@ -45,6 +46,17 @@ type Image struct {
 	Width    int
 	Height   int
 }
+
+// causedError is an error that can also be named in words safe to log: Cause carries no address and
+// no text from the server.
+type causedError struct {
+	error
+	cause string
+}
+
+func (e causedError) Cause() string { return e.cause }
+
+func (e causedError) Unwrap() error { return e.error }
 
 // Options configure a Fetcher. The zero value is usable.
 type Options struct {
@@ -97,10 +109,10 @@ func (f *Fetcher) Allowed(raw string) error { return ValidateURL(raw) }
 func ValidateURL(raw string) error {
 	u, err := url.Parse(raw)
 	if err != nil {
-		return errors.New("images: invalid picture address")
+		return causedError{errors.New("images: invalid picture address"), "address refused"}
 	}
 	if u.Scheme != "https" || !allowedHosts[u.Hostname()] || u.User != nil || u.Port() != "" || u.Opaque != "" {
-		return fmt.Errorf("images: picture host not allowed: %s", u.Hostname())
+		return causedError{fmt.Errorf("images: picture host not allowed: %s", u.Hostname()), "address refused"}
 	}
 	return nil
 }
@@ -142,7 +154,7 @@ func (f *Fetcher) Fetch(ctx context.Context, rawURL string) (Image, error) {
 	}
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, rawURL, nil)
 	if err != nil {
-		return Image{}, errors.New("images: invalid picture address")
+		return Image{}, causedError{errors.New("images: invalid picture address"), "address refused"}
 	}
 	resp, err := f.client.Do(req)
 	if err != nil {
@@ -154,18 +166,19 @@ func (f *Fetcher) Fetch(ctx context.Context, rawURL string) (Image, error) {
 		if q := req.URL.RawQuery; q != "" {
 			msg = strings.ReplaceAll(msg, q, "REDACTED")
 		}
-		return Image{}, errors.New("images: fetch failed: " + msg)
+		return Image{}, causedError{errors.New("images: fetch failed: " + msg), "fetch failed"}
 	}
 	defer func() { _ = resp.Body.Close() }()
 	if resp.StatusCode != http.StatusOK {
-		return Image{}, fmt.Errorf("images: picture server answered %d", resp.StatusCode)
+		cause := fmt.Sprintf("picture server answered %d", resp.StatusCode)
+		return Image{}, causedError{errors.New("images: " + cause), cause}
 	}
 	body, err := io.ReadAll(io.LimitReader(resp.Body, maxBytes+1))
 	if err != nil {
-		return Image{}, fmt.Errorf("images: read failed: %w", err)
+		return Image{}, causedError{fmt.Errorf("images: read failed: %w", err), "fetch failed"}
 	}
 	if len(body) > maxBytes {
-		return Image{}, errors.New("images: picture larger than 2 MB")
+		return Image{}, causedError{errors.New("images: picture larger than 2 MB"), "too large"}
 	}
 	return process(body)
 }
@@ -174,10 +187,11 @@ func (f *Fetcher) Fetch(ctx context.Context, rawURL string) (Image, error) {
 func checkHeader(body []byte) (image.Config, error) {
 	cfg, _, err := image.DecodeConfig(bytes.NewReader(body))
 	if err != nil {
-		return cfg, errors.New("images: not a JPEG, PNG or WebP picture")
+		return cfg, causedError{errors.New("images: not a JPEG, PNG or WebP picture"), "unknown format"}
 	}
-	if cfg.Width <= 0 || cfg.Height <= 0 || cfg.Width*cfg.Height > maxPixels {
-		return cfg, errors.New("images: picture has too many pixels")
+	if cfg.Width <= 0 || cfg.Height <= 0 ||
+		cfg.Width > maxSourceSide || cfg.Height > maxSourceSide || cfg.Width*cfg.Height > maxPixels {
+		return cfg, causedError{errors.New("images: picture has too many pixels"), "too many pixels"}
 	}
 	return cfg, nil
 }
@@ -187,9 +201,11 @@ func process(body []byte) (Image, error) {
 	if err != nil {
 		return Image{}, err
 	}
-	src, _, err := image.Decode(bytes.NewReader(body))
-	if err != nil {
-		return Image{}, errors.New("images: picture could not be decoded")
+	decoded, _, err := image.Decode(bytes.NewReader(body))
+	// Every picture the three decoders return is an RGBA64Image.
+	src, ok := decoded.(image.RGBA64Image)
+	if err != nil || !ok {
+		return Image{}, causedError{errors.New("images: picture could not be decoded"), "decoding failed"}
 	}
 	w, h := cfg.Width, cfg.Height
 	if w > maxSide || h > maxSide {
@@ -204,10 +220,10 @@ func process(body []byte) (Image, error) {
 	dst := image.NewRGBA(image.Rect(0, 0, w, h))
 	// White background so transparent PNG/WebP pixels do not turn black in JPEG.
 	draw.Draw(dst, dst.Bounds(), image.White, image.Point{}, draw.Src)
-	draw.CatmullRom.Scale(dst, dst.Bounds(), src, src.Bounds(), draw.Over, nil)
+	scaleOver(dst, src)
 	var out bytes.Buffer
 	if err := jpeg.Encode(&out, dst, &jpeg.Options{Quality: jpegQuality}); err != nil {
-		return Image{}, errors.New("images: encoding failed")
+		return Image{}, causedError{errors.New("images: encoding failed"), "encoding failed"}
 	}
 	return Image{Data: out.Bytes(), MIMEType: "image/jpeg", Width: w, Height: h}, nil
 }

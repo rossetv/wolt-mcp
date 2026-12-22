@@ -154,3 +154,10 @@ func TestTokenAnswerOfTheWrongShapeIsNotRetried(t *testing.T) {
 		}
 	}
 }
+
+func TestSignInWithoutARefreshTokenFails(t *testing.T) {
+	got, err := authClient(t, 200, `{"access_token":"a","expires_in":1800}`, nil).ExchangeSignInToken(context.Background(), "tok")
+	if !errors.Is(err, ErrSignedOut) || got != (Tokens{}) {
+		t.Fatalf("%+v %v", got, err)
+	}
+}

@@ -6,11 +6,13 @@ import (
 	"crypto/tls"
 	"crypto/x509"
 	"encoding/binary"
+	"errors"
 	"hash/crc32"
 	"image"
 	"image/color" //nolint:misspell // standard library name
 	"image/jpeg"
 	"image/png"
+	"io"
 	"net"
 	"net/http"
 	"net/http/httptest"
@@ -18,6 +20,7 @@ import (
 	"sync"
 	"sync/atomic"
 	"testing"
+	"testing/iotest"
 	"time"
 )
 
@@ -66,8 +69,16 @@ func serve(body []byte) http.Handler {
 
 const okURL = "https://wolt-menu-images-cdn.wolt.com/a/b.jpg?secret=abc"
 
+// mustNotReach fails the test if a request leaves, so a broken address check never contacts a real host.
+type mustNotReach struct{ t *testing.T }
+
+func (m mustNotReach) RoundTrip(r *http.Request) (*http.Response, error) {
+	m.t.Errorf("request sent to %s", r.URL.Host)
+	return nil, errString("unreachable")
+}
+
 func TestRefusesForeignURLs(t *testing.T) {
-	f := New(Options{})
+	f := New(Options{Transport: mustNotReach{t}, MinInterval: 1})
 	for _, u := range []string{
 		"http://wolt-menu-images-cdn.wolt.com/a.jpg",
 		"https://evil.example/a.jpg",
@@ -77,8 +88,13 @@ func TestRefusesForeignURLs(t *testing.T) {
 		"file:///etc/passwd",
 		"",
 	} {
-		if _, err := f.Fetch(context.Background(), u); err == nil {
-			t.Errorf("%q accepted", u)
+		if err := ValidateURL(u); err == nil {
+			t.Errorf("%q passes ValidateURL", u)
+		}
+		_, err := f.Fetch(context.Background(), u)
+		var c interface{ Cause() string }
+		if !errors.As(err, &c) || c.Cause() != "address refused" {
+			t.Errorf("%q: %v", u, err)
 		}
 	}
 }
@@ -135,10 +151,53 @@ func TestFormatIsSniffedNotTrustedFromHeader(t *testing.T) {
 	}
 }
 
-func TestRefusesOver2MB(t *testing.T) {
-	big := append(encodePNG(10, 10), make([]byte, 2<<20)...)
-	if _, err := newFetcher(t, serve(big)).Fetch(context.Background(), okURL); err == nil {
+type countingBody struct{ read, size int }
+
+func (b *countingBody) Read(p []byte) (int, error) {
+	n := min(len(p), b.size-b.read)
+	b.read += n
+	if n == 0 {
+		return 0, io.EOF
+	}
+	return n, nil
+}
+
+type answerWith struct{ body io.Reader }
+
+func (a answerWith) RoundTrip(*http.Request) (*http.Response, error) {
+	return &http.Response{StatusCode: http.StatusOK, Body: io.NopCloser(a.body)}, nil
+}
+
+func TestDownloadStopsJustPastTwoMB(t *testing.T) {
+	body := &countingBody{size: 8 << 20}
+	f := New(Options{Transport: answerWith{body}, MinInterval: 1})
+	if _, err := f.Fetch(context.Background(), okURL); err == nil {
 		t.Fatal("oversize accepted")
+	}
+	if body.read > 2<<20+1 {
+		t.Fatalf("read %d bytes", body.read)
+	}
+}
+
+func TestSizeCapIsTwoMB(t *testing.T) {
+	// A decodable picture padded with trailing bytes, so that only its size can get it refused.
+	pad := func(n int) []byte { p := encodePNG(10, 10); return append(p, make([]byte, n-len(p))...) }
+	if _, err := newFetcher(t, serve(pad(2<<20))).Fetch(context.Background(), okURL); err != nil {
+		t.Fatalf("2 MB refused: %v", err)
+	}
+	if _, err := newFetcher(t, serve(pad(2<<20+1))).Fetch(context.Background(), okURL); err == nil {
+		t.Fatal("over 2 MB accepted")
+	}
+}
+
+func TestFetchRefusesTooManyPixels(t *testing.T) {
+	// A whole, decodable picture: without the header check it would be resized and returned.
+	var b bytes.Buffer
+	if err := png.Encode(&b, image.NewGray(image.Rect(0, 0, 2001, 2000))); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := newFetcher(t, serve(b.Bytes())).Fetch(context.Background(), okURL); err == nil {
+		t.Fatal("over 4 MP accepted")
 	}
 }
 
@@ -162,6 +221,24 @@ func TestPixelCapIsFourMegapixels(t *testing.T) {
 	}
 	if _, err := checkHeader(pngHeader(2001, 2000)); err == nil {
 		t.Fatal("over 4 MP accepted")
+	}
+}
+
+func TestPixelsAreCheckedBeforeDecoding(t *testing.T) {
+	// A header with no pixels behind it: decoding first would fail with another error.
+	if _, err := process(pngHeader(2001, 2000)); err == nil || !strings.Contains(err.Error(), "too many pixels") {
+		t.Fatalf("err = %v", err)
+	}
+}
+
+func TestEachSideIsCappedAt8192(t *testing.T) {
+	for _, c := range []struct {
+		w, h uint32
+		ok   bool
+	}{{8192, 1, true}, {1, 8192, true}, {8193, 1, false}, {1, 8193, false}} {
+		if _, err := checkHeader(pngHeader(c.w, c.h)); (err == nil) != c.ok {
+			t.Errorf("%dx%d: %v", c.w, c.h, err)
+		}
 	}
 }
 
@@ -233,3 +310,37 @@ func (roundTripFail) RoundTrip(r *http.Request) (*http.Response, error) {
 type errString string
 
 func (e errString) Error() string { return string(e) }
+
+func TestErrorsNameTheirCauseInFixedWords(t *testing.T) {
+	answering := func(status int, body []byte) *Fetcher {
+		return newFetcher(t, http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+			w.WriteHeader(status)
+			_, _ = w.Write(body)
+		}))
+	}
+	truncated := encodePNG(40, 30)
+	truncated = truncated[:len(truncated)/2]
+	for want, f := range map[string]*Fetcher{
+		"fetch failed":                New(Options{Transport: roundTripFail{}, MinInterval: 1}),
+		"picture server answered 403": answering(http.StatusForbidden, []byte("secret words")),
+		"too large":                   answering(http.StatusOK, make([]byte, 2<<20+1)),
+		"too many pixels":             answering(http.StatusOK, pngHeader(2001, 2000)),
+		"unknown format":              answering(http.StatusOK, []byte("secret words")),
+		"decoding failed":             answering(http.StatusOK, truncated),
+	} {
+		_, err := f.Fetch(context.Background(), okURL)
+		var c interface{ Cause() string }
+		if !errors.As(err, &c) || c.Cause() != want {
+			t.Errorf("want cause %q from %v", want, err)
+		}
+	}
+}
+
+func TestReadFailureKeepsItsErrorAndNamesACause(t *testing.T) {
+	f := New(Options{Transport: answerWith{iotest.ErrReader(io.ErrUnexpectedEOF)}, MinInterval: 1})
+	_, err := f.Fetch(context.Background(), okURL)
+	var c interface{ Cause() string }
+	if !errors.Is(err, io.ErrUnexpectedEOF) || !errors.As(err, &c) || c.Cause() != "fetch failed" {
+		t.Fatalf("err = %v", err)
+	}
+}

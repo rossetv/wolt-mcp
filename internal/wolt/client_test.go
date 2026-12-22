@@ -125,25 +125,52 @@ func TestDoDecodeFailures(t *testing.T) {
 	}
 }
 
-func TestStatusErrorKeepsACappedBodyAndWords(t *testing.T) {
+func TestStatusErrorKeepsWoltsWordsButDoesNotPrintThem(t *testing.T) {
 	err := get(testClient(t, func(w http.ResponseWriter, _ *http.Request) {
 		w.WriteHeader(422)
-		_, _ = w.Write([]byte(`{"message":"Card declined","pad":"` + strings.Repeat("x", 9000) + `"}`))
+		_, _ = w.Write([]byte(`{"pad":"` + strings.Repeat("x", 9000) + `","message":"Card declined"}`))
 	}))
 	var se *StatusError
-	if !errors.As(err, &se) {
+	if !errors.As(err, &se) || se.Words() != "Card declined" {
 		t.Fatalf("err = %v", err)
-	}
-	if len(se.Body) != errorBodyLimit {
-		t.Fatalf("body kept %d bytes, want %d", len(se.Body), errorBodyLimit)
 	}
 	if strings.Contains(err.Error(), "declined") {
 		t.Fatalf("Error leaks the body: %v", err)
 	}
-	if se.Words() != "" {
-		t.Fatalf("a cut body is not JSON, words = %q", se.Words())
+}
+
+func TestErrorsNameTheirCauseInFixedWords(t *testing.T) {
+	answer := func(status int, body string) http.HandlerFunc {
+		return func(w http.ResponseWriter, _ *http.Request) {
+			w.WriteHeader(status)
+			_, _ = w.Write([]byte(body))
+		}
 	}
-	if w := (&StatusError{Body: []byte(`{"msg":"Card declined"}`)}).Words(); w != "Card declined" {
-		t.Fatalf("words = %q", w)
+	slow := testClient(t, func(_ http.ResponseWriter, r *http.Request) { <-r.Context().Done() })
+	slow.http.Timeout = 50 * time.Millisecond
+	gone := httptest.NewServer(http.NotFoundHandler())
+	gone.Close()
+	refresh := func(status int, body string) error {
+		_, err := authClient(t, status, body, nil).Refresh(context.Background(), "r")
+		return err
+	}
+	for _, tc := range []struct {
+		err  error
+		want string
+	}{
+		{get(testClient(t, answer(503, "secret"))), "wolt answered 503"},
+		{get(testClient(t, answer(302, ""))), "wolt answered 302"},
+		{get(slow), "wolt timed out"},
+		{get(New(WithBaseURL(HostRestaurant, gone.URL))), "network error reaching wolt"},
+		{get(testClient(t, answer(200, "<html>secret"))), "wolt's answer was not JSON"},
+		{get(testClient(t, answer(200, `{"A":"secret"}`))), "wolt's answer has the wrong shape"},
+		{refresh(500, "secret"), "wolt answered 500"},
+		{refresh(200, "<html>"), "wolt's answer was not JSON"},
+		{refresh(200, `[]`), "wolt's answer has the wrong shape"},
+	} {
+		var c interface{ Cause() string }
+		if !errors.As(tc.err, &c) || c.Cause() != tc.want {
+			t.Errorf("want %q, got %v", tc.want, tc.err)
+		}
 	}
 }

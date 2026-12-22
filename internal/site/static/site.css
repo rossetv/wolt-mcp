@@ -16,7 +16,7 @@ label{display:block;font-size:14px;font-weight:600;margin-top:12px}
 input,select{width:100%;font:inherit;font-size:16px;color:var(--ink);background:var(--bg);border:1px solid var(--line);border-radius:8px;padding:10px;margin-top:6px}
 .row{display:flex;gap:8px}.row input:last-child{width:6em;flex:none}
 .btn{font:inherit;font-weight:600;font-size:15px;border-radius:8px;padding:10px 14px;margin-top:10px;border:1px solid var(--line);background:var(--card);color:var(--ink);cursor:pointer}
-.btn.p{background:var(--blue);color:#fff;border-color:var(--blue)}
+.btn.p{background:#0a6ed1;color:#fff;border-color:#0a6ed1}
 .btn:focus-visible,input:focus-visible,select:focus-visible,summary:focus-visible{outline:2px solid var(--blue);outline-offset:2px}
 .field{border:1px solid var(--line);border-radius:8px;padding:10px;font-size:14px;margin-top:8px;overflow-wrap:anywhere;font-family:ui-monospace,Menlo,monospace}
 .cap{font-size:14px;color:var(--quiet)}

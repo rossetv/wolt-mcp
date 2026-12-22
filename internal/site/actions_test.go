@@ -22,6 +22,9 @@ func (f *fakeAccounts) Unlink(id string) error {
 func (f *fakeAccounts) Update(id string, fn func(*accounts.Record) error) error {
 	f.mu.Lock()
 	defer f.mu.Unlock()
+	if f.writeErr != nil {
+		return f.writeErr
+	}
 	rec, ok := f.recs[id]
 	if !ok {
 		return accounts.ErrNotFound
@@ -76,7 +79,8 @@ func (g rig) post(t *testing.T, email, path string, form url.Values) *httptest.R
 
 func wantNotice(t *testing.T, w *httptest.ResponseRecorder, code string) {
 	t.Helper()
-	if w.Code != http.StatusSeeOther || w.Header().Get("Location") != "/?notice="+code {
+	u, err := url.Parse(w.Header().Get("Location"))
+	if err != nil || w.Code != http.StatusSeeOther || u.Path != "/" || u.Query().Get("notice") != code {
 		t.Errorf("got %d to %q, want a redirect with notice %q", w.Code, w.Header().Get("Location"), code)
 	}
 }
@@ -165,7 +169,7 @@ func TestChoosingAnAddressAndACard(t *testing.T) {
 	g.lk.err = accounts.ErrNeedBasket
 	wantNotice(t, g.post(t, "alex@example.com", "/card", url.Values{"card_id": {"c1"}}), "needs_choice")
 	g.lk.err = wolt.ErrUnauthorized
-	wantNotice(t, g.post(t, "alex@example.com", "/address", url.Values{"address_id": {"a1"}}), "wolt_failed")
+	wantNotice(t, g.post(t, "alex@example.com", "/address", url.Values{"address_id": {"a1"}}), "wolt_refused")
 }
 
 func TestOrderingOnWithoutALimitIsSavedButSaysItIsRefused(t *testing.T) {

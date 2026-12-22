@@ -18,9 +18,8 @@ import (
 const (
 	timeout     = 30 * time.Second
 	answerLimit = 8 << 20
-	// errorBodyLimit caps the part of a refused answer kept on the error.
-	errorBodyLimit = 4 << 10
-	maxWords       = 300
+	maxWords    = 300
+	maxConsents = 5
 )
 
 var errBadBase = errors.New("not a usable base address")
@@ -139,18 +138,22 @@ func (c *Client) Do(ctx context.Context, r Request, out any) error {
 	defer func() { _ = resp.Body.Close() }()
 	raw, err := io.ReadAll(io.LimitReader(resp.Body, answerLimit+1))
 	if err != nil {
-		return &TransientError{Reason: "the answer could not be read"}
+		return &TransientError{Reason: "the answer could not be read", cause: "wolt's answer could not be read"}
 	}
 	if resp.StatusCode/100 != 2 {
 		err := statusError(resp.StatusCode)
+		answer := readRefusal(raw)
 		var se *StatusError
-		if errors.As(err, &se) {
-			se.Body = raw[:min(len(raw), errorBodyLimit)]
+		switch {
+		case errors.As(err, &se):
+			se.answer = answer
+		case answer.results && errors.Is(err, ErrUnauthorized):
+			return &unauthorizedError{answer}
 		}
 		return err
 	}
 	if len(raw) > answerLimit {
-		return &TransientError{Reason: "the answer is too large"}
+		return &TransientError{Reason: "the answer is too large", cause: "wolt's answer was too large"}
 	}
 	if out == nil {
 		return nil
@@ -160,39 +163,49 @@ func (c *Client) Do(ctx context.Context, r Request, out any) error {
 		// may pass on a retry; a well-formed answer of the wrong shape will not.
 		var syn *json.SyntaxError
 		if errors.As(err, &syn) {
-			return &TransientError{Reason: "the answer is not JSON"}
+			return &TransientError{Reason: "the answer is not JSON", cause: "wolt's answer was not JSON"}
 		}
-		return errors.New("the answer has an unexpected shape")
+		return &shapeError{"the answer has an unexpected shape"}
 	}
 	return nil
 }
 
 // Words is the human message Wolt gave in a refused answer, cleaned and shortened, or "".
-func (e *StatusError) Words() string {
+func (e *StatusError) Words() string { return e.answer.words }
+
+func readRefusal(raw []byte) refusedAnswer {
 	var m map[string]json.RawMessage
-	if json.Unmarshal(e.Body, &m) != nil {
-		return ""
-	}
+	_ = json.Unmarshal(raw, &m)
+	r, ok := m["results"]
+	results := ok && string(r) != "null"
+	// An answer past the limit was not read whole, so it might hold results.
+	a := refusedAnswer{results: results || len(raw) > answerLimit, orderID: namedOrder(raw)}
 	for _, k := range []string{"msg", "message", "title", "description", "reason", "error"} {
 		var s string
 		if json.Unmarshal(m[k], &s) == nil {
-			if s = cleanWords(s); s != "" {
-				return s
+			if a.words = cleanWords(s); a.words != "" {
+				break
 			}
 		}
 	}
-	return ""
+	return a
 }
 
 func cleanWords(s string) string {
-	s = strings.TrimSpace(strings.Map(func(r rune) rune {
+	s = strings.TrimFunc(s, func(r rune) bool { return unicode.IsSpace(r) || unicode.IsControl(r) })
+	// Cut before cleaning, so that a long text is never copied whole.
+	more, n := "", 0
+	for i := range s {
+		if n == maxWords {
+			s, more = s[:i], "…"
+			break
+		}
+		n++
+	}
+	return strings.Map(func(r rune) rune {
 		if unicode.IsControl(r) {
 			return ' '
 		}
 		return r
-	}, s))
-	if r := []rune(s); len(r) > maxWords {
-		return string(r[:maxWords]) + "…"
-	}
-	return s
+	}, s) + more
 }

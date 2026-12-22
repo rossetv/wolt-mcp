@@ -38,6 +38,8 @@ type fakeAccounts struct {
 	mu   sync.Mutex
 	recs map[string]accounts.Record
 	max  int
+
+	writeErr error
 }
 
 func (f *fakeAccounts) Create(id string, now time.Time) error {
@@ -79,7 +81,7 @@ type rig struct {
 	lk   *fakeLinker
 }
 
-func newRig(t *testing.T, ordering bool, ch fakeChoices, max int) rig {
+func newRig(t *testing.T, ordering bool, ch Choices, max int) rig {
 	t.Helper()
 	accs := &fakeAccounts{recs: map[string]accounts.Record{}, max: max}
 	var logs strings.Builder
@@ -239,7 +241,7 @@ func TestEveryPathNeedsTheProofIncludingStaticFilesAndMissingPaths(t *testing.T)
 
 func TestCardListOffersWoltsDefaultCardAndSelectsItWhenNoneIsChosen(t *testing.T) {
 	t.Parallel()
-	ch := fakeChoices{cards: []wolt.Card{{ID: "c1", Scheme: "visa", Last4: "1234", Enabled: true}}}
+	ch := fakeChoices{cards: []wolt.Card{{ID: "c1", Scheme: "visa", Last4: "1234", Enabled: true, Default: true}}}
 	none := linkedRig(t, true, ch, accounts.Settings{}).get(t, "alex@example.com", access.Site)
 	contains(t, none, `<option value="" selected>Wolt's default card</option>`)
 	chosen := linkedRig(t, true, ch, accounts.Settings{CardID: "c1"}).get(t, "alex@example.com", access.Site)
@@ -249,8 +251,9 @@ func TestCardListOffersWoltsDefaultCardAndSelectsItWhenNoneIsChosen(t *testing.T
 func TestTheOnlySavedAddressIsShownAsTheChosenOne(t *testing.T) {
 	t.Parallel()
 	ch := fakeChoices{addrs: []wolt.Address{{ID: "a1", Name: "Home"}}}
-	stale := accounts.Settings{AddressID: "a0", AddressName: "Old name"}
-	contains(t, linkedRig(t, false, ch, stale).get(t, "alex@example.com", access.Site), "Deliver to: <b>Home</b>")
+	for _, set := range []accounts.Settings{{}, {AddressID: "a1", AddressName: "Old name"}} {
+		contains(t, linkedRig(t, false, ch, set).get(t, "alex@example.com", access.Site), "Deliver to: <b>Home</b>")
+	}
 }
 
 func TestAStoreBlockedByAnUnclearOrderIsShownWithHowToSettleIt(t *testing.T) {
@@ -272,7 +275,7 @@ func TestAStoreBlockedByAnUnclearOrderIsShownWithHowToSettleIt(t *testing.T) {
 
 func linkedRig(t *testing.T, ordering bool, ch fakeChoices, set accounts.Settings) rig {
 	g := newRig(t, ordering, ch, 5)
-	g.accs.recs["idalexexample.com"] = accounts.Record{State: accounts.Linked, LastUsed: noon.Add(-2 * time.Hour), Settings: set}
+	g.accs.recs["idalexexample.com"] = accounts.Record{State: accounts.Linked, Session: &accounts.Session{Refresh: "made-up"}, LastUsed: noon.Add(-2 * time.Hour), Settings: set}
 	return g
 }
 
@@ -372,11 +375,7 @@ func TestASlowWoltStillGivesAPageWithANotice(t *testing.T) {
 	}
 	accs.recs["idalexexample.com"] = accounts.Record{ID: "idalexexample.com", State: accounts.Linked, LastUsed: noon}
 	g := rig{h: h, accs: accs}
-	w := g.get(t, "alex@example.com", access.Site)
-	if w.Code != 200 {
-		t.Fatalf("status %d", w.Code)
-	}
-	contains(t, w, notices["wolt_slow"])
+	has(t, g.visit(t, "/?notice=saved"), true, notices["saved"], notices["wolt_slow"])
 }
 
 func TestABlockedStoreIsNamedWhenTheAttemptKeptItsName(t *testing.T) {
