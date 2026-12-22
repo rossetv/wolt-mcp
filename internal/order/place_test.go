@@ -1515,7 +1515,9 @@ func TestACallThatSettlesAnEarlierOrderAsPlacedSaysSoWhateverComesNext(t *testin
 		for range 2 {
 			_, err := prepare(w)
 			refusedAs(t, err, VerbPrepare, "no basket", "order "+id)
-			if strings.Contains(err.Error(), "Add items with update_basket first") {
+			// Only the call that settled the order may say that it did.
+			var settled *SettledError
+			if errors.As(err, &settled) || strings.Contains(err.Error(), "Add items with update_basket first") {
 				t.Errorf("err = %v", err)
 			}
 		}
