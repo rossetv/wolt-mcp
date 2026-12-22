@@ -390,8 +390,38 @@ func TestUnreadableRecordsAreNamedLeftOutOfTheCapAndReplacedOnTheNextVisit(t *te
 	if r, err := s.Get("lost1"); err != nil || r.State != NotLinked {
 		t.Fatalf("the unreadable record was not replaced: %+v %v", r, err)
 	}
+	if _, err := os.Stat(filepath.Join(dir, "accounts", "lost1.json.unreadable")); err != nil {
+		t.Fatalf("the unreadable record was not kept: %v", err)
+	}
 	if bad, _ := s.Unreadable(); len(bad) != 1 {
 		t.Fatalf("unreadable after replacing one = %v", bad)
+	}
+}
+
+func TestCreateKeepsEveryRecordItCannotOpen(t *testing.T) {
+	s, dir := newStore(t)
+	path := filepath.Join(dir, "accounts", "aa.json")
+	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	for _, damaged := range []string{"first", "second"} {
+		if err := os.WriteFile(path, []byte(damaged), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := s.Get("aa"); !errors.Is(err, ErrUnreadable) {
+			t.Fatalf("Get of a damaged record = %v", err)
+		}
+		if err := s.Create("aa", noon); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for name, want := range map[string]string{"aa.json.unreadable": "first", "aa.json.unreadable.2": "second"} {
+		if b, err := os.ReadFile(filepath.Join(dir, "accounts", name)); err != nil || string(b) != want {
+			t.Errorf("%s = %q, %v; want %q", name, b, err, want)
+		}
+	}
+	if ids, err := s.List(); err != nil || len(ids) != 1 {
+		t.Errorf("a kept copy is listed as an account: %v %v", ids, err)
 	}
 }
 
