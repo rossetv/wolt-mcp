@@ -388,11 +388,57 @@ func TestAnOrderStoppedByWoltSaysTheStepAndKeepsWoltsWordsApart(t *testing.T) {
 	}
 }
 
-func TestAPassingFailureWhilePricingAnOrderNamesTheStepAndSaysToTryAgain(t *testing.T) {
+// orderingAccounts has ordering on, with the stand-in's first address chosen.
+type orderingAccounts struct {
+	*basketAccounts
+	address string
+}
+
+func (a orderingAccounts) Settings(context.Context, string) (accounts.Settings, error) {
+	return accounts.Settings{Ordering: true, AddressID: a.address, Limit: &wolt.Money{Amount: 100000, Currency: "EUR"}}, nil
+}
+
+type noAttempts struct{}
+
+func (noAttempts) Get(string) (accounts.Record, error)               { return accounts.Record{}, nil }
+func (noAttempts) Update(string, func(*accounts.Record) error) error { return nil }
+
+func TestARefusedBillSaysTheStepTheStatusAndWoltsReason(t *testing.T) {
 	t.Parallel()
-	got := problemText(&order.StepError{Step: "the bill", Err: &wolt.TransientError{Reason: "timeout"}}, site)
-	if !strings.Contains(got, "the bill") || !strings.Contains(got, "Try again") {
-		t.Errorf("said %q", got)
+	const words = "Unknown platform"
+	e := newBasketEnvVia(t, false, func(next http.Handler) http.Handler {
+		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			if strings.HasSuffix(r.URL.Path, "/pages/checkout") {
+				w.WriteHeader(http.StatusUnprocessableEntity)
+				_ = json.NewEncoder(w).Encode(map[string]string{"message": words})
+				return
+			}
+			next.ServeHTTP(w, r)
+		})
+	})
+	e.put(t, northsideID, milkID, "Whole milk 1 l", 8, 1192)
+	addrs, err := e.w.DeliveryInfo(t.Context(), e.tok)
+	if err != nil {
+		t.Fatal(err)
+	}
+	d := e.c.d
+	acc := orderingAccounts{basketAccounts: d.Accounts.(*basketAccounts), address: addrs[0].ID}
+	d.Orders = &order.Placer{
+		Preparer: &order.Preparer{Accounts: acc, Wolt: e.w, Shop: d.Shop.(quoter), Quotes: &order.Quotes{}},
+		Attempts: noAttempts{},
+	}
+	_, _, err = prepareOrder(t.Context(), e.c, prepareIn{Store: "northside-market"})
+	if err == nil {
+		t.Fatal("prepared")
+	}
+	if said := problemText(err, site); !strings.Contains(said, "the bill (status 422)") || !claimsOnlyThisCall(said) {
+		t.Errorf("said %q", said)
+	}
+	if got := woltReason(err); got != words {
+		t.Errorf("Wolt's reason %q", got)
+	}
+	if got := causeClass(err); got != "the bill: status 422" {
+		t.Errorf("logged cause %q", got)
 	}
 }
 

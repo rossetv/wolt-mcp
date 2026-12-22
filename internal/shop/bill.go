@@ -16,6 +16,8 @@ type Bill struct {
 	Priced bool
 	// Unlisted is true when the store no longer sells a line, so there is no bill to ask for.
 	Unlisted bool
+	// Err is why Wolt gave no bill, when a failed request is why; it is for the caller to report.
+	Err      error         `json:"-"`
 	Checkout wolt.Checkout // Wolt's rows, notes and total, as Wolt labels them
 	// Subtotal is the sum of the basket's line prices.
 	Subtotal wolt.Money
@@ -47,6 +49,7 @@ func Quote(ctx context.Context, c *wolt.Client, tok string, b wolt.Basket, addr 
 	// Wolt's baskets page carries no currency; the store page does.
 	if b.Currency == "" {
 		if info.Currency == "" {
+			bill.Err = err
 			return bill, nil
 		}
 		b.Currency = info.Currency
@@ -75,6 +78,7 @@ func Quote(ctx context.Context, c *wolt.Client, tok string, b wolt.Basket, addr 
 		if fatal(ctx, err) {
 			return bill, err
 		}
+		bill.Err = err
 		return bill, nil
 	}
 	byID := make(map[string]wolt.Item, len(items))
@@ -100,6 +104,7 @@ func Quote(ctx context.Context, c *wolt.Client, tok string, b wolt.Basket, addr 
 		if fatal(ctx, err) {
 			return bill, err
 		}
+		bill.Err = err
 		return bill, nil
 	}
 	bill.Priced, bill.Checkout = true, co
