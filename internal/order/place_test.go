@@ -1769,6 +1769,82 @@ func TestACodeMadeBeforeAnOrderWentThroughSendsNoSecondOne(t *testing.T) {
 	}
 }
 
+// Two processes share the record of the attempts, and each keeps its own codes.
+func TestACodeAnotherProcessHoldsIsNotSentOnceAnOrderItWasMadeWithoutWentThrough(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	for name, tc := range map[string]struct {
+		order   func(*testing.T, *world, Quote) // what the first process does with its code
+		refused bool
+	}{
+		"placed": {func(t *testing.T, w *world, q Quote) {
+			if res, err := w.place(q); err != nil || res.Status != StatusPlaced {
+				t.Fatalf("result = %+v, %v", res, err)
+			}
+		}, true},
+		"unclear, then settled as placed": {func(t *testing.T, w *world, q Quote) {
+			w.unclearOrder(t, q)
+			if _, err := w.resolve(true); err != nil {
+				t.Fatal(err)
+			}
+		}, true},
+		"unclear, then found cancelled": {func(t *testing.T, w *world, q Quote) {
+			w.answer = &wolt.Outcome{Kind: wolt.OutcomeUnknown, OrderID: w.fake.AddOrder(northside, map[string]int{milk: 8}, "cancelled", noon)}
+			if _, err := w.place(q); err != nil {
+				t.Fatal(err)
+			}
+			w.answer = nil
+			w.prepare(t, northside)
+		}, false},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			w := newWorld(t)
+			q, first := w.milkOrder(t), w.p
+			w.restart()
+			theirs, second := w.prepare(t, northside), w.p
+			w.p = first
+			tc.order(t, w, q)
+			w.p = second
+			if !w.basketLeft(t, northside) {
+				w.fill(t, northside, shop.Line{ItemID: milk, Quantity: 8})
+			}
+			res, err := w.place(theirs)
+			if !tc.refused {
+				if err != nil || res.Status != StatusPlaced {
+					t.Fatalf("result = %+v, %v", res, err)
+				}
+				return
+			}
+			if n := len(w.fake.Purchases()); n != 1 {
+				t.Fatalf("%d purchases", n)
+			}
+			refusedAs(t, err, VerbPlace, "nothing was sent by this call", "order "+w.acc.attempts()[0].OrderID, "prepare_order")
+			// One prepared now is made knowing of that order.
+			if res, err := w.p.Place(ctx, "acct", w.prepare(t, northside).Code, northside, theirs.Total); err != nil || res.Status != StatusPlaced {
+				t.Fatalf("a new code: %+v, %v", res, err)
+			}
+		})
+	}
+}
+
+func TestACodeMadeWhileAnOrderWasUnclearIsNotSentOnceThatOrderIsKnownAsPlaced(t *testing.T) {
+	t.Parallel()
+	w := newWorld(t)
+	put := func(state accounts.AttemptState) {
+		w.acc.rec.Attempts = []accounts.Attempt{{Key: "other", Store: northside, State: state, StartedAt: noon, FinishedAt: noon}}
+	}
+	// Another process sends its order just after the gate of this one has passed.
+	w.p.Attempts = &onSecondRead{AttemptStore: w.acc, add: func() { put(accounts.AttemptUnknown) }}
+	q := w.milkOrder(t)
+	put(accounts.AttemptPlaced)
+	_, err := w.place(q)
+	refusedAs(t, err, VerbPlace, "nothing was sent by this call")
+	if n := len(w.fake.Purchases()); n != 0 {
+		t.Fatalf("%d purchases", n)
+	}
+}
+
 func TestACodeGoesAheadWhenTheCallFindsTheEarlierOrderCancelled(t *testing.T) {
 	t.Parallel()
 	w := newWorld(t)

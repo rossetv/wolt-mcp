@@ -64,6 +64,9 @@ type Quote struct {
 	Fingerprint     string
 	// Earlier says that this call settled an earlier order at the store as placed; it is not kept.
 	Earlier string
+	// placed holds the keys of the attempts at the store that the record showed as placed before the
+	// order was priced: an order it does not name went through without the person knowing of it.
+	placed []string
 }
 
 // Fingerprint summarises what a person is agreeing to: the lines, every fee and total, the card

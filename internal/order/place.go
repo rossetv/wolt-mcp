@@ -152,6 +152,9 @@ func unrecorded(verb string) error {
 
 const prepareAgain = "Prepare the order again."
 
+// onlyIfAnother goes with a code that was made without knowing of an order that went through.
+const onlyIfAnother = "Tell the person. Only if they truly want another order, call prepare_order for a new code."
+
 // basketOrdered refuses an order from a basket that an order was already placed from.
 func basketOrdered(verb string) *Refusal {
 	return &Refusal{Verb: verb, final: true, Reason: "an order was already placed from this basket",
@@ -203,12 +206,21 @@ func (p *Placer) Prepare(ctx context.Context, account string, v shop.Venue) (q Q
 	if err != nil {
 		return Quote{}, err
 	}
+	rec, err := p.Attempts.Get(account)
+	if err != nil {
+		return Quote{}, unreadable(VerbPrepare)
+	}
 	q, err = p.preview(ctx, account, v, VerbPrepare)
 	if err != nil {
 		if ref, ok := IsRefusal(err); ok && ref.Reason == noBasket {
 			p.namePlaced(account, v.ID, ref)
 		}
 		return Quote{}, err
+	}
+	for _, a := range rec.Attempts {
+		if a.Store == v.ID && a.State == accounts.AttemptPlaced {
+			q.placed = append(q.placed, a.Key)
+		}
 	}
 	return p.Preparer.Quotes.Add(q)
 }
@@ -229,9 +241,13 @@ func (p *Placer) namePlaced(account, storeID string, ref *Refusal) {
 	if last.State != accounts.AttemptPlaced || p.now().Sub(last.StartedAt) >= justPlaced {
 		return
 	}
-	ref.Advice = fmt.Sprintf("An order was placed here: %s, started %s for %s. See it with order_history, and do not order the same "+
-		"things again unless the person wants a second order; only then add items with update_basket and prepare again.",
-		named("order", checked(last.OrderID)), last.StartedAt.UTC().Format("2006-01-02 15:04 UTC"), moneyText(last.Total))
+	ref.Advice = "An order was placed here: " + startedFor(last) + ". See it with order_history, and do not order the same " +
+		"things again unless the person wants a second order; only then add items with update_basket and prepare again."
+}
+
+// startedFor names the order of an attempt, with when it was started and its total.
+func startedFor(a accounts.Attempt) string {
+	return fmt.Sprintf("%s, started %s for %s", named("order", checked(a.OrderID)), a.StartedAt.UTC().Format("2006-01-02 15:04 UTC"), moneyText(a.Total))
 }
 
 // Unclear gives the warnings to show, keyed by the ids asked about: a store's where an order may have
@@ -273,7 +289,8 @@ func mayHaveGone(a accounts.Attempt) string {
 // and finishes even if ctx is cancelled. A code already used is answered from its attempt on the
 // record, even after a restart. A refusal is a *Refusal or one of the Err values of Quotes. When the
 // call first recorded an earlier code's order at the store as placed, or its basket as gone, it sends
-// nothing: a used code's result says so in Earlier, and a failure is a *SettledError.
+// nothing: a used code's result says so in Earlier, and a failure is a *SettledError. Nor does it send
+// anything when the record shows an order placed at the store that it did not show when the code was made.
 func (p *Placer) Place(ctx context.Context, account, code, storeID string, total wolt.Money) (res Result, err error) {
 	defer shop.Lock(account, storeID)()
 	// The gate may settle this code's own attempt, so it runs before the attempt is read; its
@@ -315,7 +332,7 @@ func (p *Placer) Place(ctx context.Context, account, code, storeID string, total
 	}
 	// The person agreed to this code without knowing that the earlier order went through.
 	if settled != nil {
-		return Result{}, refusePlace("Tell the person. Only if they truly want another order, call prepare_order for a new code.",
+		return Result{}, refusePlace(onlyIfAnother,
 			"nothing was sent by this call, as that earlier order went through")
 	}
 
@@ -340,6 +357,7 @@ func (p *Placer) Place(ctx context.Context, account, code, storeID string, total
 	if taken.Used {
 		return usedAnswer(taken.Prior)
 	}
+	fresh.placed = taken.Quote.placed
 	sent, ref := p.send(ctx, account, code, fresh, rec)
 	if ref != nil {
 		if ref.final {
@@ -814,6 +832,13 @@ func (p *Placer) send(ctx context.Context, account, code string, q Quote, seen a
 		// Another process may have ordered this basket, and removed it, since it was priced.
 		if !overWhenSeen(r, &seen, q.StoreID) {
 			return accounts.ErrStoreUnsettled
+		}
+		// Another process keeps its own codes, so an order placed there does not drop this one.
+		for _, a := range r.Attempts {
+			if a.Store == q.StoreID && a.State == accounts.AttemptPlaced && !slices.Contains(q.placed, a.Key) {
+				return &Refusal{final: true, Advice: onlyIfAnother, Reason: "nothing was sent by this call, as its code was made " +
+					"before it was known that an earlier order at this store went through: " + startedFor(a)}
+			}
 		}
 		return accounts.BeginAttempt(r, accounts.Attempt{
 			Key: key, Store: q.StoreID, Total: q.Total, StoreName: q.StoreName, BasketID: q.Bill.Basket.ID, StartedAt: started})

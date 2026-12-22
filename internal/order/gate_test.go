@@ -90,6 +90,7 @@ type sim struct {
 	end *flakyStore
 	now time.Time
 	p   *Placer
+	alt *Placer // another process on the same record, with codes of its own
 
 	shops       []*shopSim
 	lookup      string // how an order is answered by id: normal, error or not found
@@ -100,6 +101,7 @@ type sim struct {
 	order          []string // their ids, oldest first
 	gen            map[string]int
 	quoted         map[string]int    // by code, how many orders there were when it was made
+	elsewhere      map[string]bool   // the codes that the other process made
 	sent           map[basketKey]int // how many lines each basket had when it was last sent as an order
 
 	purchases int
@@ -112,7 +114,7 @@ func newSim() *sim {
 	f.baskets = nil
 	acc := &memAccounts{rec: accounts.Record{Settings: f.set}}
 	s := &sim{fake: f, acc: acc, end: &flakyStore{memAccounts: acc}, now: noon.Add(-time.Minute), lookup: "normal",
-		orders: map[string]*orderRec{}, gen: map[string]int{}, sent: map[basketKey]int{}, quoted: map[string]int{}}
+		orders: map[string]*orderRec{}, gen: map[string]int{}, sent: map[basketKey]int{}, quoted: map[string]int{}, elsewhere: map[string]bool{}}
 	for _, id := range []string{"v1", "v2"} {
 		st := &shopSim{id: id, next: "ok"}
 		s.shops = append(s.shops, st)
@@ -131,8 +133,10 @@ func (s *sim) clock() time.Time {
 
 func (s *sim) restart() {
 	accounts.MarkStaleSending(&s.acc.rec, s.now)
-	s.p = &Placer{Preparer: &Preparer{Accounts: s, Wolt: s, Shop: s, Quotes: &Quotes{Now: s.clock}},
-		Wolt: s, Attempts: s.end, Now: s.clock}
+	for _, p := range []**Placer{&s.p, &s.alt} {
+		*p = &Placer{Preparer: &Preparer{Accounts: s, Wolt: s, Shop: s, Quotes: &Quotes{Now: s.clock}},
+			Wolt: s, Attempts: s.end, Now: s.clock}
+	}
 }
 
 func (s *sim) flag(format string, a ...any) {
@@ -346,7 +350,7 @@ func (s *sim) DeleteBaskets(_ context.Context, _ string, ids []string) error {
 
 // simSteps are the steps a run draws from; preparing and placing come up most, so runs reach far.
 var simSteps = []string{
-	"prepare", "prepare", "prepare", "place last", "place last", "place last", "place any", "place earlier", "place earlier", "later 1", "later 5", "later 11", "later 60",
+	"prepare", "prepare", "prepare", "prepare elsewhere", "prepare elsewhere", "place last", "place last", "place last", "place any", "place earlier", "place earlier", "later 1", "later 5", "later 11", "later 60",
 	"next ok", "next lost", "next cut", "next named", "next named-not", "next named-other", "next refused",
 	"lookup normal", "lookup cancelled", "lookup not found", "lookup error",
 	"delete fails", "delete works", "resolve ordered", "resolve not ordered", "resolve not ordered",
@@ -360,9 +364,12 @@ var concurrentSteps = slices.DeleteFunc(slices.Clone(simSteps), func(op string) 
 func (s *sim) step(ctx context.Context, op string, st *shopSim, codes *[]Quote, rng *rand.Rand) {
 	place := func(q Quote) {
 		s.mu.Lock()
-		before := len(s.order)
+		before, p := len(s.order), s.p
+		if s.elsewhere[q.Code] {
+			p = s.alt
+		}
 		s.mu.Unlock()
-		res, err := s.p.Place(ctx, simAccount, q.Code, q.StoreID, q.Total)
+		res, err := p.Place(ctx, simAccount, q.Code, q.StoreID, q.Total)
 		s.mu.Lock()
 		defer s.mu.Unlock()
 		if err != nil || res.Status != StatusPlaced || res.Reused {
@@ -376,10 +383,14 @@ func (s *sim) step(ctx context.Context, op string, st *shopSim, codes *[]Quote, 
 	}
 	switch kind, arg, _ := strings.Cut(op, " "); kind {
 	case "prepare":
-		if q, err := s.p.Prepare(ctx, simAccount, shop.Venue{ID: st.id}); err == nil {
+		p := s.p
+		if arg == "elsewhere" {
+			p = s.alt
+		}
+		if q, err := p.Prepare(ctx, simAccount, shop.Venue{ID: st.id}); err == nil {
 			*codes = append(*codes, q)
 			s.mu.Lock()
-			s.quoted[q.Code] = len(s.order)
+			s.quoted[q.Code], s.elsewhere[q.Code] = len(s.order), arg == "elsewhere"
 			s.mu.Unlock()
 		}
 	case "place":
