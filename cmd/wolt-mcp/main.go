@@ -24,6 +24,7 @@ import (
 	"path/filepath"
 	"runtime/debug"
 	"strings"
+	"sync/atomic"
 	"syscall"
 	"time"
 
@@ -149,7 +150,13 @@ func serve(ctx context.Context, app *wire.App, siteLn, healthLn net.Listener) er
 	}
 	// Answers are whole bodies, never streams. WriteTimeout is for what is refused or served from memory: a request
 	// that is let in gets a longer time from mcp.Limit, since sending an order may take a minute after its pricing.
-	web := &http.Server{Handler: handler, ReadHeaderTimeout: 10 * time.Second, ReadTimeout: 30 * time.Second,
+	var underWay atomic.Int64
+	counted := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		underWay.Add(1)
+		defer underWay.Add(-1)
+		handler.ServeHTTP(w, r)
+	})
+	web := &http.Server{Handler: counted, ReadHeaderTimeout: 10 * time.Second, ReadTimeout: 30 * time.Second,
 		WriteTimeout: 60 * time.Second, IdleTimeout: 90 * time.Second, MaxHeaderBytes: 16 << 10}
 	well := &http.Server{Handler: app.Health(), ReadHeaderTimeout: 5 * time.Second, WriteTimeout: 5 * time.Second,
 		IdleTimeout: 10 * time.Second, MaxHeaderBytes: 4 << 10}
@@ -175,6 +182,9 @@ func serve(ctx context.Context, app *wire.App, siteLn, healthLn net.Listener) er
 	draining, over := context.WithTimeout(context.Background(), drainWait)
 	defer over()
 	if web.Shutdown(closing) != nil {
+		if n := underWay.Load(); n > 0 {
+			app.Log.Warn("stopping with calls still under way", "calls", n)
+		}
 		_ = web.Close()
 	}
 	if well.Shutdown(closing) != nil {
@@ -316,6 +326,7 @@ func stdio(ctx context.Context, app *wire.App) error {
 	case err := <-served:
 		return err
 	case <-time.After(requestWait):
+		app.Log.Warn("stopping with calls still under way")
 		return ctx.Err()
 	}
 }

@@ -15,11 +15,14 @@ import (
 	"path/filepath"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
+	"github.com/rossetv/wolt-mcp/internal/access"
 	"github.com/rossetv/wolt-mcp/internal/accounts"
 	"github.com/rossetv/wolt-mcp/internal/config"
+	"github.com/rossetv/wolt-mcp/internal/devaccess"
 	"github.com/rossetv/wolt-mcp/internal/devwolt"
 	"github.com/rossetv/wolt-mcp/internal/vault"
 	"github.com/rossetv/wolt-mcp/internal/wire"
@@ -681,9 +684,13 @@ func TestAStopOfStdioDoesNotWaitWithoutLimitForACallUnderWay(t *testing.T) {
 	}
 	ctx, stop := context.WithCancel(t.Context())
 	defer stop()
-	// The line the server logs when the call is over.
+	// The lines the server logs when it leaves the call behind and when the call is over.
+	var left atomic.Bool
 	over := make(chan struct{})
 	log := slog.New(slog.NewTextHandler(onWrite(func(p []byte) {
+		if bytes.Contains(p, []byte("calls still under way")) {
+			left.Store(true)
+		}
 		if bytes.Contains(p, []byte("tool=view_baskets")) {
 			close(over)
 		}
@@ -707,5 +714,66 @@ func TestAStopOfStdioDoesNotWaitWithoutLimitForACallUnderWay(t *testing.T) {
 		t.Error("stdio waited for the call past its limit")
 		<-ended
 	}
+	if !left.Load() {
+		t.Error("nothing says that a call was cut off")
+	}
 	<-over // the call is left to itself: let it end before its folder is removed
+}
+
+// roundTripper is a function as an http.RoundTripper.
+type roundTripper func(*http.Request) (*http.Response, error)
+
+func (f roundTripper) RoundTrip(r *http.Request) (*http.Response, error) { return f(r) }
+
+func TestAStopThatEndsACallSaysHowManyAndNothingElse(t *testing.T) {
+	const team, email = "example.cloudflareaccess.com", "ann@example.test"
+	pretend, err := devaccess.New(team, map[access.Part]string{access.Site: strings.Repeat("a", 64), access.MCP: strings.Repeat("c", 64)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	// The keys are fetched to check the proof, which shows that the call has reached the server.
+	reached := make(chan struct{}, 1)
+	was := http.DefaultTransport
+	http.DefaultTransport = roundTripper(func(r *http.Request) (*http.Response, error) {
+		select {
+		case reached <- struct{}{}:
+		default:
+		}
+		return pretend.RoundTrip(r)
+	})
+	t.Cleanup(func() { http.DefaultTransport = was })
+	app, _ := webApp(t)
+	wait := [2]time.Duration{requestWait, drainWait}
+	requestWait, drainWait = 100*time.Millisecond, 200*time.Millisecond
+	t.Cleanup(func() { requestWait, drainWait = wait[0], wait[1] })
+	var logged bytes.Buffer
+	app.Log = slog.New(slog.NewTextHandler(&logged, nil))
+	proof, err := pretend.Proof(email, access.MCP)
+	if err != nil {
+		t.Fatal(err)
+	}
+	siteLn, healthLn := loopback(t)
+	ctx, stop := context.WithCancel(t.Context())
+	defer stop()
+	served := make(chan error, 1)
+	go func() { served <- serve(ctx, app, siteLn, healthLn) }()
+	call, err := (&net.Dialer{}).DialContext(t.Context(), "tcp", siteLn.Addr().String())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = call.Close() }()
+	// The body never comes, so the call stays under way.
+	if _, err := io.WriteString(call, "POST /mcp HTTP/1.1\r\nHost: wolt.example.test\r\nContent-Length: 100\r\n"+
+		access.Header+": "+proof+"\r\n\r\n"); err != nil {
+		t.Fatal(err)
+	}
+	<-reached
+	stop()
+	if err := <-served; err != nil {
+		t.Fatal(err)
+	}
+	said := logged.String()
+	if strings.Count(said, "under way") != 1 || !strings.Contains(said, "calls=1\n") || strings.Contains(said, email) {
+		t.Fatalf("logged %q", said)
+	}
 }
