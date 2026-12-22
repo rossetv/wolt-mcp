@@ -265,8 +265,8 @@ func local(ctx context.Context, log *slog.Logger, fn func(*wire.App) error) erro
 		return err
 	}
 	// Create would set an unreadable record aside and start an empty one, losing the orders it remembers.
-	if _, err := app.Store.Get(accounts.LocalID); errors.Is(err, accounts.ErrUnreadable) {
-		return cannotOpen(cfg, "the key file does not match the saved account, or the account file is damaged: put the right key back")
+	if err := canOpen(cfg, app.Store); err != nil {
+		return err
 	}
 	if err := app.Store.Create(accounts.LocalID, time.Now()); err != nil {
 		return err
@@ -283,6 +283,18 @@ func local(ctx context.Context, log *slog.Logger, fn func(*wire.App) error) erro
 		over()
 	}()
 	return fn(app)
+}
+
+// canOpen refuses a saved account that cannot be read. None yet is fine.
+func canOpen(cfg config.Config, store *accounts.Store) error {
+	_, err := store.Get(accounts.LocalID)
+	switch {
+	case errors.Is(err, accounts.ErrUnreadable):
+		return cannotOpen(cfg, "the key file does not match the saved account, or the account file is damaged: put the right key back")
+	case errors.Is(err, accounts.ErrNotFound):
+		return nil
+	}
+	return err
 }
 
 // recordFile is where the store keeps the local account.
@@ -354,7 +366,11 @@ func link(ctx context.Context, in io.Reader, out io.Writer, log *slog.Logger) er
 	// The sign-in value works once only: find a bad key or data folder before asking for it, not after.
 	early := cfg
 	early.Ordering = false // nothing about orders is touched before the paste
-	if _, err := wire.New(early, wire.Options{Log: log}); err != nil {
+	checked, err := wire.New(early, wire.Options{Log: log})
+	if err != nil {
+		return err
+	}
+	if err := canOpen(cfg, checked.Store); err != nil {
 		return err
 	}
 	if _, err := fmt.Fprintln(out, "Paste the sign-in link, or the value of the __wrtoken cookie, then press Enter and Ctrl-D."); err != nil {

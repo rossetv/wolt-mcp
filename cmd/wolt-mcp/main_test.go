@@ -282,7 +282,11 @@ func TestASavedAccountTheKeyCannotOpenIsRefusedAndLeftAlone(t *testing.T) {
 			keyBefore, _ := os.ReadFile(key)
 			for _, args := range [][]string{{"link"}, {"stdio"}, {"set", "limit", "20", "EUR"}} {
 				in := strings.NewReader("https://wolt.com/en/me/magic_login?token=" + devwolt.DevSignInToken + "\n")
-				err := run(t.Context(), args, in, io.Discard, quiet)
+				var out bytes.Buffer
+				err := run(t.Context(), args, in, &out, quiet)
+				if out.Len() != 0 {
+					t.Errorf("%v: said %q before refusing", args, out.String())
+				}
 				want := "does not match"
 				if name == "no key" {
 					want = "is missing"
