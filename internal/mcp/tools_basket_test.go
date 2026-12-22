@@ -3,6 +3,7 @@ package mcp
 import (
 	"bytes"
 	"context"
+	"errors"
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
@@ -574,5 +575,62 @@ func TestAStoreWoltDoesNotKnowIsNotCalledAnEmptyBasket(t *testing.T) {
 	out, _, err = clearBaskets(t.Context(), e.c, clearIn{Stores: []string{"corner-grocer", "nowhere"}})
 	if o, ok := out.(clearOut); err != nil || !ok || len(o.NoBasket) != 2 || len(o.Unknown) != 1 {
 		t.Errorf("clear two: %+v, %v", out, err)
+	}
+}
+
+// unclearAt has an unclear order at one store, or cannot read the record.
+type unclearAt struct {
+	ordersFake
+	store string
+}
+
+func (o *unclearAt) Unclear(context.Context, string, ...string) (map[string]string, error) {
+	return map[string]string{o.store: "An earlier order at this store may have gone through."}, o.err
+}
+
+func TestABasketAtAStoreWithAnUnclearOrderCarriesAWarning(t *testing.T) {
+	t.Parallel()
+	for name, tc := range map[string]struct {
+		ordering bool
+		err      error
+		want     string // on the northside basket, and in what is said
+		corner   string
+	}{
+		"unclear":           {ordering: true, want: "may have gone through"},
+		"unreadable record": {ordering: true, err: errors.New("disk"), want: "could not be checked", corner: "could not be checked"},
+		"ordering off":      {},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			e := newBasketEnv(t, false)
+			e.c.d.Ordering, e.c.d.Orders = tc.ordering, &unclearAt{ordersFake: ordersFake{err: tc.err}, store: northsideID}
+			e.c.d.Shop = realShop{e.w}
+			e.put(t, northsideID, milkID, "Whole milk 1 l", 1, 149)
+			e.put(t, cornerID, beerID, "Lager", 1, 189)
+			check := func(tool, got, said string) {
+				t.Helper()
+				if tc.want == "" && (got != "" || strings.Contains(said, "earlier order")) ||
+					tc.want != "" && (!strings.Contains(got, tc.want) || !strings.Contains(said, tc.want)) ||
+					tc.err != nil && strings.Contains(got+said, "may have gone through") {
+					t.Errorf("%s: warning %q, said %q", tool, got, said)
+				}
+			}
+			out, said, err := viewBaskets(t.Context(), e.c, viewIn{})
+			if err != nil {
+				t.Fatal(err)
+			}
+			for _, b := range out.(viewOut).Baskets {
+				if b.StoreID == northsideID {
+					check("view", b.Warning, said)
+				} else if (tc.corner == "") != (b.Warning == "") {
+					t.Errorf("other store: warning %q", b.Warning)
+				}
+			}
+			out, said, err = updateBasket(t.Context(), e.c, UpdateIn{Store: "northside-market", Lines: []UpdateLine{{ItemID: milkID, Quantity: qty(2)}}})
+			if err != nil {
+				t.Fatal(err)
+			}
+			check("update", out.(updateOut).Basket.Warning, said)
+		})
 	}
 }

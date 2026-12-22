@@ -44,6 +44,8 @@ type Orders interface {
 	Place(ctx context.Context, id, code, storeID string, total wolt.Money) (order.Result, error)
 	// Resolve records whether the order of unclear outcome at the store went through. It never orders.
 	Resolve(ctx context.Context, id, storeID string, ordered bool, evidence string) (order.Result, error)
+	// Unclear gives the warning for each of the stores where an order may have gone through, from the record alone.
+	Unclear(ctx context.Context, id string, storeIDs ...string) (map[string]string, error)
 }
 
 // AccountIDs derives an account id from an email, the way the account store does (vault.Vault does).

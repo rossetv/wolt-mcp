@@ -143,7 +143,7 @@ func updateBasket(ctx context.Context, c *Call, in UpdateIn) (any, string, error
 		}
 	}
 	logUnpriced(d, bill)
-	return updateAnswer(d.Language, in.Store, asked, bill, unread)
+	return updateAnswer(ctx, c, in.Store, asked, bill, unread)
 }
 
 // noCurrency gives the log its cause for a store whose currency Wolt does not say.
@@ -161,8 +161,8 @@ func maybeSaved(err error, site string) error {
 	return errors.Join(refuse("%s The change may already be saved; look with view_baskets before changing anything again.", problemText(err, site)), err)
 }
 
-func updateAnswer(lang, store string, asked []shop.Outcome, b shop.Bill, unread bool) (any, string, error) {
-	view, err := renderBill(lang, b)
+func updateAnswer(ctx context.Context, c *Call, store string, asked []shop.Outcome, b shop.Bill, unread bool) (any, string, error) {
+	view, err := renderBill(c.Deps().Language, b)
 	if err != nil {
 		return nil, "", err
 	}
@@ -171,6 +171,9 @@ func updateAnswer(lang, store string, asked []shop.Outcome, b shop.Bill, unread 
 		view.Subtotal = Money{}
 		view.Message = "The change was sent, but the basket could not be read back. Look with view_baskets before changing it again."
 	}
+	marked := []basketView{view}
+	warning := markUnclear(ctx, c, marked)
+	view = marked[0]
 	out := updateOut{Store: store, Results: make([]lineResult, len(asked)), Basket: view}
 	said := "Basket at " + store + "."
 	for i, o := range asked {
@@ -183,5 +186,5 @@ func updateAnswer(lang, store string, asked []shop.Outcome, b shop.Bill, unread 
 	} else {
 		said += " " + view.Message
 	}
-	return out, said, nil
+	return out, said + warning, nil
 }

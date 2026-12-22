@@ -64,7 +64,8 @@ type basketView struct {
 	Minimum   *Money      `json:"minimum_order,omitempty"`
 	Short     *Money      `json:"short_of_minimum,omitempty"` // zero when the minimum is met
 	Message   string      `json:"message,omitempty"`
-	Untrusted Untrusted   `json:"untrusted"` // the store's name
+	Untrusted Untrusted   `json:"untrusted"`         // the store's name
+	Warning   string      `json:"warning,omitempty"` // an earlier order at the store is not settled
 }
 
 // renderBill shows a priced basket the way view_baskets does; lang is Wolt's language for the link.
@@ -307,11 +308,44 @@ func viewBaskets(ctx context.Context, c *Call, in viewIn) (any, string, error) {
 		return out, "There are no open baskets.", nil
 	default:
 		said := fmt.Sprintf("%d open basket(s). Wolt's own bill rows and notes are under each; the person pays in the Wolt app.", n)
+		// Next to the words about paying, so the two are read together.
+		said += markUnclear(ctx, c, out.Baskets)
 		if skipped > 0 {
 			said += fmt.Sprintf(" Only %d were priced to keep the call short; ask for a store by itself to price another.", priced)
 		}
 		return out, said, nil
 	}
+}
+
+// markUnclear warns on each basket at a store where an order may have gone through, so it is not paid
+// for twice, and gives the same words for the answer's text.
+func markUnclear(ctx context.Context, c *Call, baskets []basketView) string {
+	d := c.Deps()
+	if !d.Ordering || len(baskets) == 0 {
+		return ""
+	}
+	ids := make([]string, len(baskets))
+	for i, b := range baskets {
+		ids[i] = b.StoreID
+	}
+	warnings, err := d.Orders.Unclear(ctx, c.ID, ids...)
+	if err != nil {
+		d.Log.Warn("mcp earlier orders unread", "cause", causeClass(err))
+		const unchecked = "Whether an earlier order at this store is unclear could not be checked: look in the Wolt order history before " +
+			"paying for this basket in the Wolt app or ordering it again."
+		for i := range baskets {
+			baskets[i].Warning = unchecked
+		}
+		return " " + unchecked
+	}
+	said := ""
+	for i, b := range baskets {
+		if w := warnings[b.StoreID]; w != "" {
+			baskets[i].Warning = w + " Do this before paying for this basket in the Wolt app or ordering it again."
+			said += " WARNING for the basket at " + shortened(b.Slug) + ": " + baskets[i].Warning
+		}
+	}
+	return said
 }
 
 type clearIn struct {
