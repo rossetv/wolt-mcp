@@ -208,7 +208,7 @@ type placeOut struct {
 	AgreedTotal *Money     `json:"agreed_total,omitempty"`
 	ETA         *Untrusted `json:"expected_arrival,omitempty"` // in Wolt's words
 	Tracking    string     `json:"tracking_link,omitempty"`
-	Reason      *Untrusted `json:"untrusted,omitempty"` // Wolt's words
+	Reason      *Untrusted `json:"untrusted,omitempty"` // Wolt's words, or why this server sent nothing
 	Notes       []string   `json:"notes,omitempty"`
 }
 
@@ -281,9 +281,9 @@ func placeOrder(ctx context.Context, c *Call, in placeIn) (_ any, said string, _
 				"look at order_history before ordering these items again.", nil
 		}
 		if res.Earlier != "" {
-			return out, "This call ordered nothing. Wolt's reason is in the untrusted part.", nil
+			return out, "This call ordered nothing. The reason is in the untrusted part.", nil
 		}
-		return out, reused + "Nothing was ordered here. Wolt's reason is in the untrusted part. Finish this order in the Wolt app.", nil
+		return out, reused + "Nothing was ordered here. The reason is in the untrusted part. Finish this order in the Wolt app.", nil
 	default:
 		out.Status = order.StatusUnknown
 		return out, reused + "The outcome of this order is UNKNOWN: it may have been placed. Do NOT place it again. Ordering at this store stays blocked " +
