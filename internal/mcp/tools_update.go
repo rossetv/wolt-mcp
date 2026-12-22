@@ -6,6 +6,7 @@ import (
 	"slices"
 
 	"github.com/rossetv/wolt-mcp/internal/shop"
+	"github.com/rossetv/wolt-mcp/internal/wolt"
 )
 
 // maxUpdateLines bounds one request, so one call cannot become a flood of work at Wolt.
