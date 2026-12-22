@@ -20,9 +20,10 @@ regexes = [
 ]
 
 # Three test fixtures that look like secrets but are made up. Each is matched by
-# its file and its exact line, so nothing else in a test file is skipped.
+# its file, its exact line and the one rule it trips, so nothing else is skipped.
 [[allowlists]]
 description = "fake credentials in the credential-stripping test URL"
+targetRules = ["email-address"]
 condition = "AND"
 regexTarget = "line"
 paths = ['''internal/images/images_test\.go$''']
@@ -30,6 +31,7 @@ regexes = ['''https://user:[^@\s"]+@imageproxy\.wolt\.com/a\.jpg''']
 
 [[allowlists]]
 description = "base64 filler string in the vault test"
+targetRules = ["generic-api-key"]
 condition = "AND"
 regexTarget = "line"
 paths = ['''internal/vault/vault_test\.go$''']
@@ -37,6 +39,7 @@ regexes = ['''secret := "c3VwZXJzZWNyZXRzdXBlcnNlY3JldA=="''']
 
 [[allowlists]]
 description = "made-up user and password in the refused address of the allowlist test"
+targetRules = ["email-address"]
 condition = "AND"
 regexTarget = "line"
 paths = ['''internal/wolt/allowlist_test\.go$''']
