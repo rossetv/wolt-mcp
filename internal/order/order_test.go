@@ -155,6 +155,9 @@ func TestPrepareRefuses(t *testing.T) {
 			sold := f.item
 			f.item = func(it *wolt.Item) { sold(it); it.GramsPerStep = 0 }
 		},
+		"a bag fee of another kind": func(f *fake) {
+			f.bill.Checkout.PurchaseValidation = json.RawMessage(`{"delivery_price":249,"bag_fee":"0.10"}`)
+		},
 		"no weight given":        func(f *fake) { f.weigh(wolt.ByGrams, wolt.WeightedInfo{Count: 1}) },
 		"weighed more than once": func(f *fake) { f.weigh(wolt.ByGrams, wolt.WeightedInfo{Count: 2, PurchasedGrams: 500}) },
 		"no card":                func(f *fake) { f.cards[0].Enabled = false },
@@ -317,6 +320,30 @@ func TestLimitEdge(t *testing.T) {
 	f.set.Limit = &wolt.Money{Amount: 999, Currency: "EUR"}
 	if _, err := p.Prepare(context.Background(), "acc", venue); err == nil {
 		t.Fatal("one minor unit over the limit passed")
+	}
+}
+
+func TestTheFeesOfTheBillAreReadApart(t *testing.T) {
+	bag := int64(10)
+	for name, tc := range map[string]struct {
+		bill     string
+		delivery int64
+		bag      *int64
+	}{
+		"both":             {`{"delivery_price":249,"bag_fee":10}`, 249, &bag},
+		"no bag":           {`{"delivery_price":249,"bag_fee":null}`, 249, nil},
+		"no delivery":      {`{"bag_fee":10}`, 99, &bag},
+		"nothing":          {``, 99, nil},
+		"delivery is text": {`{"delivery_price":"2.49","bag_fee":10}`, 99, &bag},
+	} {
+		f := happy()
+		f.info.DeliveryFee = eur(99)
+		f.bill.Checkout.PurchaseValidation = json.RawMessage(tc.bill)
+		p, _ := prep(f)
+		q, err := p.Prepare(context.Background(), "acc", venue)
+		if err != nil || q.DeliveryPrice != tc.delivery || (q.BagFee == nil) != (tc.bag == nil) || (tc.bag != nil && *q.BagFee != *tc.bag) {
+			t.Errorf("%s: delivery %d, bag %v, %v", name, q.DeliveryPrice, q.BagFee, err)
+		}
 	}
 }
 
