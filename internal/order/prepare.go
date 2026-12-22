@@ -20,6 +20,8 @@ type Refusal struct {
 	// Verb says what was not done; VerbPrepare when empty.
 	Verb   string
 	Advice string
+	// final is what no change the person can make undoes: a spent code is answered with all of it.
+	final bool
 }
 
 // What a refusal says was not done.

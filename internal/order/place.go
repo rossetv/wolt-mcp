@@ -142,7 +142,7 @@ const prepareAgain = "Prepare the order again."
 
 // basketOrdered refuses an order from a basket that an order was already placed from.
 func basketOrdered(verb string) *Refusal {
-	return &Refusal{Verb: verb, Reason: "an order was already placed from this basket",
+	return &Refusal{Verb: verb, final: true, Reason: "an order was already placed from this basket",
 		Advice: "That order is placed; clear that basket in the Wolt app."}
 }
 
@@ -232,7 +232,11 @@ func (p *Placer) Place(ctx context.Context, account, code, storeID string, total
 	}
 	res, ref := p.send(ctx, account, code, fresh, rec)
 	if ref != nil {
-		taken.Record(ref)
+		if ref.final {
+			taken.Record(ref)
+		} else {
+			taken.Record(ref.Reason)
+		}
 		return Result{}, ref
 	}
 	taken.Record(res)
@@ -599,7 +603,7 @@ func (p *Placer) send(ctx context.Context, account, code string, q Quote, seen a
 	case errors.Is(err, accounts.ErrBasketOrdered):
 		return Result{}, basketOrdered(VerbPlace)
 	case errors.Is(err, accounts.ErrStoreUnsettled), errors.Is(err, accounts.ErrCodeUsed):
-		return Result{}, &Refusal{Verb: VerbPlace,
+		return Result{}, &Refusal{Verb: VerbPlace, final: true,
 			Reason: "another order at this store was made or settled while this one was being priced, so nothing was sent by this call",
 			Advice: "Look at order_history and tell the person before preparing anything again: a new order could buy the same things twice."}
 	case err != nil:

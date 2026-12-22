@@ -1131,6 +1131,9 @@ func TestSettingsChangedWhileAnOrderIsPricedStopIt(t *testing.T) {
 			w.p.Attempts = &aroundSend{AttemptStore: w.acc, onUpdate: func() { tc.change(&w.acc.rec.Settings) }}
 			_, err := w.place(q)
 			refusedAs(t, err, VerbPlace, tc.says)
+			// The setting can be changed back, so the spent code must lead to a new one.
+			_, err = w.place(q)
+			refusedAs(t, err, VerbPlace, tc.says, "Prepare the order again")
 			if n, a := len(w.fake.Purchases()), w.acc.attempts(); n != 0 || len(a) != 0 {
 				t.Fatalf("%d purchases, attempts = %+v", n, a)
 			}
