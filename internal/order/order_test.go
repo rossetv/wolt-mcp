@@ -112,6 +112,7 @@ func TestPrepareRefuses(t *testing.T) {
 		"cash":              func(f *fake) { f.bill.Checkout.Parts = []wolt.Part{{Type: "cash", Amount: eur(1000)}} },
 		"wolt asks more":    func(f *fake) { f.bill.Checkout.ContinueDisabled = true },
 		"not priced":        func(f *fake) { f.bill.Priced = false },
+		"no longer sold":    func(f *fake) { f.bill.Priced, f.bill.Unlisted = false, true },
 		"below minimum":     func(f *fake) { f.bill.MinKnown, f.bill.Short = true, eur(50) },
 		"no basket":         func(f *fake) { f.baskets = nil },
 		"basket without id": func(f *fake) { f.baskets[0].ID = "" },
@@ -133,8 +134,17 @@ func TestPrepareRefuses(t *testing.T) {
 			_, err := p.Prepare(context.Background(), "acc", venue)
 			r, ok := IsRefusal(err)
 			next := "Wolt app"
-			if name == "no basket" || name == "empty basket" {
+			switch name {
+			case "no basket", "empty basket", "below minimum", "line gone", "no longer sold":
 				next = "update_basket"
+			case "no limit":
+				next = "set_order_limit"
+			case "no address chosen among several", "chosen address gone":
+				next = "choose one"
+			case "no card":
+				next = "choose one"
+			case "store closed":
+				next = "when the store is open"
 			}
 			if !ok || !strings.Contains(r.Error(), next) {
 				t.Fatalf("want a refusal saying %q, got %v", next, err)

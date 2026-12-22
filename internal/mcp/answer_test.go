@@ -75,6 +75,16 @@ func TestLocalModeAnswersPointToCommandsAndNotToASite(t *testing.T) {
 	if got := problemText(ref, ""); !strings.Contains(got, "WOLT_MCP_ORDERING=on") || strings.Contains(got, "site") {
 		t.Errorf("ordering off: %q", got)
 	}
+	for _, tc := range []struct{ setting, site, want string }{
+		{order.SettingAddress, "", "wolt-mcp set address"},
+		{order.SettingCard, "", "wolt-mcp set card"},
+		{order.SettingAddress, "https://wolt.example.test", "account page at https://wolt.example.test"},
+	} {
+		got := problemText(orderRefusal(&order.Refusal{Reason: "none is chosen", Setting: tc.setting}, tc.site), tc.site)
+		if !strings.Contains(got, tc.want) {
+			t.Errorf("%s, site %q: %q", tc.setting, tc.site, got)
+		}
+	}
 	d := newDeps(t, &limitAccounts{limit: &wolt.Money{Amount: 1, Currency: "EUR"}})
 	d.Site = ""
 	if _, said, err := setOrderLimit(t.Context(), &Call{ID: "a", d: d}, limitIn{Amount: "25"}); err != nil ||

@@ -34,10 +34,16 @@ const (
 	VerbResolve = "not recorded"
 )
 
-// SettingOrdering is the person's switch for ordering.
-const SettingOrdering = "ordering"
+// The settings a Refusal can name.
+const (
+	SettingOrdering = "ordering"
+	SettingAddress  = "address"
+	SettingCard     = "card"
+)
 
 const noBasket = "there is no basket at this store"
+
+const changeBasket = "Take it out or replace it with update_basket, then prepare the order again."
 
 func (r *Refusal) Error() string {
 	verb, advice := r.Verb, r.Advice
@@ -150,7 +156,7 @@ func (p *Preparer) build(ctx context.Context, tok, account string, v shop.Venue,
 	}
 	for _, l := range b.Items {
 		if !l.Available {
-			return Quote{}, refuse("%s is not available", named("item", l.ID))
+			return Quote{}, &Refusal{Reason: named("item", l.ID) + " is not available", Advice: changeBasket}
 		}
 		if l.Weighted != nil {
 			return Quote{}, byWeight(l.ID)
@@ -163,7 +169,8 @@ func (p *Preparer) build(ctx context.Context, tok, account string, v shop.Venue,
 	}
 	addr, ok := findAddress(addrs, set.AddressID)
 	if !ok {
-		return Quote{}, refuse("no delivery address is chosen, or it is no longer saved")
+		return Quote{}, &Refusal{Reason: "no delivery address is chosen, or it is no longer saved", Setting: SettingAddress,
+			Advice: "Ask the person to choose one in this server's settings, then prepare the order again."}
 	}
 	cards, err := p.Wolt.PaymentMethods(ctx, tok, b.VenueID, b.Country)
 	if err != nil {
@@ -171,7 +178,8 @@ func (p *Preparer) build(ctx context.Context, tok, account string, v shop.Venue,
 	}
 	card, ok := pickCard(cards, set.CardID)
 	if !ok {
-		return Quote{}, refuse("no usable saved card")
+		return Quote{}, &Refusal{Reason: "no usable saved card", Setting: SettingCard,
+			Advice: "Ask the person to choose one in this server's settings, or to add one in the Wolt app, then prepare the order again."}
 	}
 
 	info, err := p.Wolt.VenueDynamic(ctx, tok, b.Slug, addr.Lat, addr.Lon)
@@ -179,7 +187,7 @@ func (p *Preparer) build(ctx context.Context, tok, account string, v shop.Venue,
 		return Quote{}, &StepError{"the store page", err}
 	}
 	if !info.Open {
-		return Quote{}, refuse("the store is closed")
+		return Quote{}, &Refusal{Reason: "the store is closed", Advice: "Prepare the order again when the store is open."}
 	}
 
 	bill, err := p.Shop.Quote(ctx, tok, b, addr)
@@ -193,12 +201,16 @@ func (p *Preparer) build(ctx context.Context, tok, account string, v shop.Venue,
 		if bill.Basket.Currency == "" {
 			return Quote{}, refuse("the currency of this basket is unknown, as neither Wolt nor the store gave one")
 		}
+		if bill.Unlisted {
+			return Quote{}, &Refusal{Reason: "the store no longer sells an item in this basket", Advice: changeBasket}
+		}
 		return Quote{}, refuse("Wolt did not give a bill for this basket")
 	}
 	// The bill's basket has the store's currency where Wolt's baskets page gives none.
 	b = bill.Basket
 	if bill.MinKnown && bill.Short.Amount > 0 {
-		return Quote{}, refuse("the basket is below the store's minimum order")
+		return Quote{}, &Refusal{Reason: "the basket is below the store's minimum order",
+			Advice: "Add items with update_basket first, then prepare the order again."}
 	}
 	co := bill.Checkout
 	switch {
@@ -267,7 +279,7 @@ func (p *Preparer) purchaseItems(ctx context.Context, tok string, b wolt.Basket,
 	for _, l := range b.Items {
 		it, ok := byID[l.ID]
 		if !ok {
-			return nil, refuse("Wolt no longer lists %s", named("item", l.ID))
+			return nil, &Refusal{Reason: "Wolt no longer lists " + named("item", l.ID), Advice: changeBasket}
 		}
 		if it.ByWeight {
 			return nil, byWeight(l.ID)
@@ -368,7 +380,8 @@ func mayOrder(set accounts.Settings) error {
 			Advice: "The person turns ordering on at this server's site, or finishes this order in the Wolt app."}
 	}
 	if set.Limit == nil || set.Limit.Amount <= 0 {
-		return refuse("no spending limit is set")
+		return &Refusal{Reason: "no spending limit is set", Advice: "Ask the person how much they allow for one order and set that with " +
+			"set_order_limit, never an amount you picked, then prepare the order again."}
 	}
 	return nil
 }

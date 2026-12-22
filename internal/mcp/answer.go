@@ -143,3 +143,11 @@ func linkHow(site string) string {
 	}
 	return "at " + site
 }
+
+// chooseHow says where the person chooses their delivery "address" or "card".
+func chooseHow(site, what string) string {
+	if site == "" {
+		return "with the command wolt-mcp set " + what + " on the computer this server runs on"
+	}
+	return "on the account page at " + site
+}

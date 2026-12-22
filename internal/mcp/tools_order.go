@@ -79,8 +79,15 @@ type prepareWolt struct {
 // orderRefusal turns what the order package refuses with into a sentence for Claude; other errors pass.
 func orderRefusal(err error, site string) error {
 	ref, ok := order.IsRefusal(err)
-	if ok && site == "" && ref.Setting == order.SettingOrdering {
-		ref.Advice = "The person turns ordering on by starting this server with WOLT_MCP_ORDERING=on, or finishes this order in the Wolt app."
+	if ok {
+		switch {
+		case ref.Setting == order.SettingOrdering && site == "":
+			ref.Advice = "The person turns ordering on by starting this server with WOLT_MCP_ORDERING=on, or finishes this order in the Wolt app."
+		case ref.Setting == order.SettingAddress:
+			ref.Advice = "Ask the person to choose one " + chooseHow(site, "address") + ", then prepare the order again."
+		case ref.Setting == order.SettingCard:
+			ref.Advice = "Ask the person to choose one " + chooseHow(site, "card") + ", or to add one in the Wolt app, then prepare the order again."
+		}
 	}
 	if ok ||
 		errors.Is(err, order.ErrUnknown) || errors.Is(err, order.ErrExpired) ||
