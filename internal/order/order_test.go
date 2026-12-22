@@ -528,5 +528,12 @@ func TestALimitInAnotherCurrencyPointsToSettingOneThatThePersonChooses(t *testin
 	f.set.Limit = &wolt.Money{Amount: 5000, Currency: "KZT"}
 	p, _ := prep(f)
 	_, err := p.Prepare(context.Background(), "acc", venue)
-	refusedAs(t, err, VerbPrepare, "limit is in KZT", "this order is in EUR", "set_order_limit", "limit in EUR", "person says the amount")
+	refusedAs(t, err, VerbPrepare, "limit is in KZT", "this order is in EUR", "set_order_limit", "limit in EUR", "replaces the present one", "person says the amount")
+
+	// set_order_limit refuses a currency it does not know, so it is not offered for one.
+	f.bill.Checkout.Total, f.bill.Checkout.Payable = wolt.Money{Amount: 1, Currency: "XTS"}, wolt.Money{Amount: 1, Currency: "XTS"}
+	_, err = p.Prepare(context.Background(), "acc", venue)
+	if r, ok := IsRefusal(err); !ok || strings.Contains(r.Error(), "set_order_limit") || !strings.Contains(r.Error(), "Wolt app") {
+		t.Fatalf("unknown currency: %v", err)
+	}
 }

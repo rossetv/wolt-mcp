@@ -366,9 +366,14 @@ func mayOrder(set accounts.Settings) error {
 
 func withinLimit(total, limit wolt.Money) error {
 	if total.Currency != limit.Currency {
-		return &Refusal{Reason: "the spending limit is in " + limit.Currency + " but this order is in " + total.Currency,
-			Advice: "If the person wants a limit in " + total.Currency + ", set_order_limit sets one: only use it when the person says the amount " +
-				"and currency themselves, so ask them and never pick an amount. Otherwise finish this order in the Wolt app."}
+		ref := &Refusal{Reason: "the spending limit is in " + limit.Currency + " but this order is in " + total.Currency}
+		// set_order_limit refuses a currency whose decimals are unknown.
+		if _, ok := wolt.CurrencyExponent(total.Currency); ok {
+			ref.Advice = "If the person wants a limit in " + total.Currency + ", set_order_limit sets one, which replaces the present one: " +
+				"only use it when the person says the amount and currency themselves, so ask them and never pick an amount. " +
+				"Otherwise finish this order in the Wolt app."
+		}
+		return ref
 	}
 	if total.Amount > limit.Amount {
 		return &Refusal{Reason: "the total " + moneyText(total) + " is above the spending limit of " + moneyText(limit),
