@@ -184,9 +184,9 @@ jobs:
   docker-build:
     name: Build (${{ matrix.platform.arch }})
     # The PR build validates the Dockerfile alongside the checks; nothing publishes from a pull
-    # request. A docs-only change builds nothing.
+    # request. A docs-only change builds nothing: the condition is on the steps, because a skipped
+    # matrix job never expands its name, and the required checks would not report.
     needs: changes
-    if: github.event_name != 'pull_request' || needs.changes.outputs.code == 'true'
     runs-on: ${{ matrix.platform.runner }}
 
     permissions:
@@ -207,10 +207,12 @@ jobs:
 
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+        if: needs.changes.outputs.code == 'true'
         with:
           persist-credentials: false
 
       - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069  # v4.4.1
+        if: needs.changes.outputs.code == 'true'
 
       - name: Login to GitHub Container Registry
         if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
@@ -221,7 +223,7 @@ jobs:
           password: ${{ secrets.GITHUB_TOKEN }}
 
       - name: Build (PR validation)
-        if: github.event_name == 'pull_request'
+        if: github.event_name == 'pull_request' && needs.changes.outputs.code == 'true'
         uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc  # v7.4.0
         with:
           context: .
