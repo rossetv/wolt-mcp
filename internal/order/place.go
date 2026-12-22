@@ -120,6 +120,9 @@ type Placer struct {
 	SendTimeout time.Duration
 	// Now is the clock; time.Now when nil.
 	Now func() time.Time
+	// OrderingOff is set on a server without the ordering tools, so that Unclear, which needs only
+	// Attempts and is all that is used there, names none of them.
+	OrderingOff bool
 }
 
 func (p *Placer) now() time.Time {
@@ -175,11 +178,17 @@ func (p *Placer) preview(ctx context.Context, account string, v shop.Venue, verb
 	return q, nil
 }
 
-// findOut is what to do about an order whose outcome is not known.
-const findOut = "Find out whether it went through before ordering here again: check order_history first, and any other tools " +
+const (
+	// findOut is what to do about an order whose outcome is not known.
+	findOut = howToFindOut + "Tell the person what you found, then call resolve_order with it. " + unsettled
+	// findOutOff is the same on a server without the ordering tools.
+	findOutOff = howToFindOut + "Tell the person what you found. " + unsettled
+
+	howToFindOut = "Find out whether it went through before ordering here again: check order_history first, and any other tools " +
 	"you have, such as an order confirmation or receipt email from Wolt, or a card transaction for about that total around " +
-	"that time. An order missing from order_history is not proof that nothing was ordered: Wolt can take a while to list a new one. " +
-	"Tell the person what you found, then call resolve_order with it. If nothing settles it, ask the person to look in the Wolt app."
+	"that time. An order missing from order_history is not proof that nothing was ordered: Wolt can take a while to list a new one. "
+	unsettled = "If nothing settles it, ask the person to look in the Wolt app."
+)
 
 // Prepare prices the person's basket at the store and, when the order can be placed safely, keeps
 // a quote under a new single-use code. It refuses while an earlier order at the store is not
@@ -271,17 +280,22 @@ func (p *Placer) Unclear(_ context.Context, account string, ids ...string) (map[
 	if err != nil {
 		return nil, fmt.Errorf("order: reading the earlier orders: %w", err)
 	}
+	settle, leftover := findOut, "do not order it again. "+basketWayOut
+	if p.OrderingOff {
+		settle = findOutOff
+		leftover = "it may still hold those things. Before it is paid for in the Wolt app, look at order_history with the person and take out what was already ordered."
+	}
 	out := map[string]string{}
 	for _, a := range rec.Attempts {
 		if (a.State == accounts.AttemptSending || a.State == accounts.AttemptUnknown) && slices.Contains(ids, a.Store) {
-			out[a.Store] = "A" + strings.TrimPrefix(mayHaveGone(a), "a") + ". " + findOut
+			out[a.Store] = "A" + strings.TrimPrefix(mayHaveGone(a), "a") + ". " + settle
 		}
 		if a.State == accounts.AttemptPlaced && a.BasketPending && slices.Contains(ids, a.BasketID) {
 			as := ""
 			if checked(a.OrderID) != "" {
 				as = " as order " + a.OrderID
 			}
-			out[a.BasketID] = "This basket was already ordered" + as + ": do not order it again. " + basketWayOut
+			out[a.BasketID] = "This basket was already ordered" + as + ": " + leftover
 		}
 	}
 	for _, id := range ids {

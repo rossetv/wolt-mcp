@@ -100,6 +100,9 @@ func New(cfg config.Config, o Options) (*App, error) {
 			return nil, fmt.Errorf("the orders being sent at the last stop could not be recorded as unclear: %w", accounts.Pathless(err))
 		}
 		a.Deps.Orders = newOrders(cfg, acc, client, store)
+	} else {
+		// Without a way to Wolt, all this can do is warn of the orders on record: nothing can be priced or sent.
+		a.Deps.Orders = orders{Placer: &order.Placer{Attempts: store, OrderingOff: true}}
 	}
 	if cfg.Mode == config.Web {
 		check := access.New(cfg.Team, map[access.Part]string{access.Site: cfg.AudienceSite, access.MCP: cfg.AudienceMCP})

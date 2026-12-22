@@ -286,6 +286,35 @@ func TestOrderingToolsAreListedOnlyWhenTheServerHasOrderingOn(t *testing.T) {
 	}
 }
 
+func TestWithOrderingOffABasketStillWarnsOfAnOrderThatMayHaveGoneThrough(t *testing.T) {
+	app, pretendWolt := newOrderingApp(t, false)
+	web, err := app.Web()
+	if err != nil {
+		t.Fatal(err)
+	}
+	id := app.Vault.AccountID("ann@example.test")
+	if err := app.Store.Create(id, time.Now()); err != nil {
+		t.Fatal(err)
+	}
+	if err := app.Sessions.LinkWithCookie(t.Context(), id, devwolt.DevRefreshToken); err != nil {
+		t.Fatal(err)
+	}
+	if err := app.Store.Update(id, func(r *accounts.Record) error {
+		r.Settings.AddressID = "927c76a4ada7c8ed0fa75d89"
+		return accounts.BeginAttempt(r, accounts.Attempt{Key: "k", Store: "8103c4446a50ecfeeda48265", StartedAt: time.Now()})
+	}); err != nil {
+		t.Fatal(err)
+	}
+	out, failed := tool(t, web, "update_basket", `{"store":"northside-market","lines":[{"item_id":"8d3adf81d8bd50a1bfaf646f","quantity":8}]}`)
+	basket, _ := out["basket"].(map[string]any)
+	if said, _ := basket["warning"].(string); failed || !strings.Contains(said, "may have gone through") || strings.Contains(said, "resolve_order") {
+		t.Fatalf("failed %v: %v", failed, out)
+	}
+	if n := len(pretendWolt.Purchases()); n != 0 {
+		t.Fatalf("%d purchases", n)
+	}
+}
+
 func TestAPreparedOrderIsPlacedOnceEvenWhenAskedTwice(t *testing.T) {
 	app, pretendWolt := newOrderingApp(t, true)
 	web, err := app.Web()

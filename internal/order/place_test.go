@@ -2276,6 +2276,35 @@ func TestUnclearNamesAnOrderJustPlacedAtTheStoreOnce(t *testing.T) {
 	}
 }
 
+// With ordering off on the server the tools that settle and prepare orders are not there.
+func TestUnclearWithOrderingOffNamesNoOrderingTool(t *testing.T) {
+	t.Parallel()
+	p := &Placer{Now: func() time.Time { return noon }, OrderingOff: true, Attempts: &memAccounts{rec: accounts.Record{Attempts: []accounts.Attempt{
+		{Store: "unclear", State: accounts.AttemptUnknown, StartedAt: noon},
+		{Store: "ordered", State: accounts.AttemptPlaced, StartedAt: noon, BasketID: "left", BasketPending: true},
+		{Store: "placed", State: accounts.AttemptPlaced, StartedAt: noon},
+	}}}}
+	got, err := p.Unclear(context.Background(), "acct", "unclear", "left", "placed")
+	if err != nil || len(got) != 3 {
+		t.Fatalf("got %q, %v", got, err)
+	}
+	for id, said := range got {
+		if !strings.Contains(said, "order_history") {
+			t.Errorf("%s: %q does not name order_history", id, said)
+		}
+		for _, tool := range []string{"resolve_order", "prepare_order", "place_order"} {
+			if strings.Contains(said, tool) {
+				t.Errorf("%s: %q names %s", id, said, tool)
+			}
+		}
+	}
+	for _, id := range []string{"unclear", "left"} {
+		if !strings.Contains(got[id], "Wolt app") {
+			t.Errorf("%s: %q does not name the Wolt app", id, got[id])
+		}
+	}
+}
+
 func TestTheWarningOnAnOrderedBasketGivesTheWayOutOfTheRefusal(t *testing.T) {
 	t.Parallel()
 	w := newWorld(t)
