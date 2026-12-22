@@ -4,8 +4,10 @@ import (
 	"context"
 	"errors"
 	"net/http"
+	"net/url"
 	"strconv"
 	"strings"
+	"syscall"
 
 	"github.com/rossetv/wolt-mcp/internal/accounts"
 	"github.com/rossetv/wolt-mcp/internal/wolt"
@@ -30,38 +32,46 @@ type Settings interface {
 
 // HandleActions adds the handlers of the page's forms.
 func (s *Site) HandleActions(l Linker, st Settings) {
-	s.Handle("POST /link", s.action("link", func(r *http.Request, id string) string {
-		return linkNotice(l.LinkWithSignInLink(r.Context(), id, strings.TrimSpace(r.PostFormValue("link"))))
+	s.Handle("POST /link", s.action("link", func(r *http.Request, id string) (string, error) {
+		err := l.LinkWithSignInLink(r.Context(), id, strings.TrimSpace(r.PostFormValue("link")))
+		return linkNotice(err), err
 	}))
-	s.Handle("POST /cookie", s.action("cookie", func(r *http.Request, id string) string {
-		return linkNotice(l.LinkWithCookie(r.Context(), id, strings.TrimSpace(r.PostFormValue("cookie"))))
+	s.Handle("POST /cookie", s.action("cookie", func(r *http.Request, id string) (string, error) {
+		err := l.LinkWithCookie(r.Context(), id, strings.TrimSpace(r.PostFormValue("cookie")))
+		return linkNotice(err), err
 	}))
-	s.Handle("POST /unlink", s.action("unlink", func(r *http.Request, id string) string {
+	s.Handle("POST /unlink", s.action("unlink", func(r *http.Request, id string) (string, error) {
 		if err := st.Unlink(id); err != nil {
-			return "wolt_failed"
+			return "not_saved", err
 		}
-		return "unlinked"
+		return "unlinked", nil
 	}))
-	s.Handle("POST /address", s.action("address", func(r *http.Request, id string) string {
+	s.Handle("POST /address", s.action("address", func(r *http.Request, id string) (string, error) {
 		addr := r.PostFormValue("address_id")
 		if addr == "" {
-			return "needs_choice"
+			return "needs_choice", nil
 		}
-		return choiceNotice(l.ChooseAddress(r.Context(), id, addr))
+		err := l.ChooseAddress(r.Context(), id, addr)
+		return choiceNotice(err), err
 	}))
-	s.Handle("POST /card", s.action("card", func(r *http.Request, id string) string {
+	s.Handle("POST /card", s.action("card", func(r *http.Request, id string) (string, error) {
 		if !s.cfg.Ordering {
-			return ""
+			return "", nil
 		}
-		return choiceNotice(l.ChooseCard(r.Context(), id, r.PostFormValue("card_id")))
+		// An unpicked list sends no field at all; an empty one means Wolt's default card.
+		if !r.PostForm.Has("card_id") {
+			return "needs_choice", nil
+		}
+		err := l.ChooseCard(r.Context(), id, r.PostFormValue("card_id"))
+		return choiceNotice(err), err
 	}))
-	s.Handle("POST /ordering", s.action("ordering", func(r *http.Request, id string) string {
+	s.Handle("POST /ordering", s.action("ordering", func(r *http.Request, id string) (string, error) {
 		if !s.cfg.Ordering {
-			return ""
+			return "", nil
 		}
 		on := r.PostFormValue("ordering")
 		if on != "on" && on != "off" {
-			return "needs_choice"
+			return "needs_choice", nil
 		}
 		noLimit := false
 		err := st.Update(id, func(rec *accounts.Record) error {
@@ -71,35 +81,42 @@ func (s *Site) HandleActions(l Linker, st Settings) {
 		})
 		switch {
 		case err != nil:
-			return "wolt_failed"
+			return "not_saved", err
 		case on == "on" && noLimit:
-			return "needs_limit"
+			return "needs_limit", nil
 		}
-		return "saved"
+		return "saved", nil
 	}))
-	s.Handle("POST /limit", s.action("limit", func(r *http.Request, id string) string {
-		cur := strings.ToUpper(strings.TrimSpace(r.PostFormValue("currency")))
-		amount, ok := ParseAmount(r.PostFormValue("limit"), cur)
+	s.Handle("POST /limit", s.action("limit", func(r *http.Request, id string) (string, error) {
+		m, ok := parseLimit(r.PostFormValue("limit"), r.PostFormValue("currency"))
 		if !ok {
-			return "bad_limit"
-		}
-		m := wolt.Money{Amount: amount, Currency: cur}
-		if accounts.ValidateLimit(m) != nil {
-			return "bad_limit"
+			return "bad_limit", nil
 		}
 		if err := st.Update(id, func(rec *accounts.Record) error {
 			rec.Settings.Limit = &m
 			return nil
 		}); err != nil {
-			return "wolt_failed"
+			return "not_saved", err
 		}
-		return "saved"
+		return "saved", nil
 	}))
+}
+
+// parseLimit reads the two fields of the limit form; a comma may stand for the decimal mark, though not
+// where it could be read as a thousands separator.
+func parseLimit(amount, currency string) (wolt.Money, bool) {
+	cur := strings.ToUpper(strings.TrimSpace(currency))
+	if whole, frac, ok := strings.Cut(strings.TrimSpace(amount), ","); ok && (len(frac) == 1 || len(frac) == 2) {
+		amount = whole + "." + frac
+	}
+	n, ok := ParseAmount(amount, cur)
+	m := wolt.Money{Amount: n, Currency: cur}
+	return m, ok && accounts.ValidateLimit(m) == nil
 }
 
 // action wraps a form handler: it knows the person, reads a capped form and redirects with the notice the
 // handler returns. An empty notice means the form does not exist on this server.
-func (s *Site) action(name string, do func(r *http.Request, id string) string) http.HandlerFunc {
+func (s *Site) action(name string, do func(r *http.Request, id string) (string, error)) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		id, ok := s.Person(w, r)
 		if !ok {
@@ -110,15 +127,30 @@ func (s *Site) action(name string, do func(r *http.Request, id string) string) h
 			http.Error(w, "That form was not understood.", http.StatusBadRequest)
 			return
 		}
-		notice := do(r, id)
+		notice, err := do(r, id)
 		if notice == "" {
 			http.NotFound(w, r)
 			return
 		}
-		s.log.Info("site action", "account", accounts.ShortID(id), "action", name, "notice", notice)
-		http.Redirect(w, r, "/?notice="+notice, http.StatusSeeOther)
+		attrs := []any{"account", accounts.ShortID(id), "action", name, "notice", notice}
+		if err != nil {
+			attrs = append(attrs, "error", cause(err))
+		}
+		s.log.Info("site action", attrs...)
+		q := url.Values{"notice": {notice}}
+		if notice == "bad_limit" {
+			q.Set("limit", clip(r.PostFormValue("limit")))
+			q.Set("currency", clip(r.PostFormValue("currency")))
+		}
+		if name == "cookie" && notice != "linked" && notice != "link_unchecked" {
+			q.Set("form", "cookie")
+		}
+		http.Redirect(w, r, "/?"+q.Encode(), http.StatusSeeOther)
 	}
 }
+
+// clip keeps a typed value short enough to travel in the redirect.
+func clip(s string) string { return strings.ToValidUTF8(s[:min(len(s), 32)], "") }
 
 func linkNotice(err error) string {
 	switch {
@@ -133,7 +165,7 @@ func linkNotice(err error) string {
 	case errors.Is(err, accounts.ErrLinkRefused):
 		return "link_refused"
 	}
-	return "wolt_failed"
+	return failureNotice(err)
 }
 
 func choiceNotice(err error) string {
@@ -143,7 +175,58 @@ func choiceNotice(err error) string {
 	case errors.Is(err, accounts.ErrNoSuchChoice), errors.Is(err, accounts.ErrNeedBasket):
 		return "needs_choice"
 	}
+	return failureNotice(err)
+}
+
+func failureNotice(err error) string {
+	var (
+		passing *wolt.TransientError
+		disk    syscall.Errno
+	)
+	switch {
+	case errors.Is(err, accounts.ErrExpired):
+		return "expired"
+	case errors.Is(err, accounts.ErrNotLinked):
+		return "not_linked"
+	case errors.As(err, &passing):
+		// The sign-in endpoint words its status, the others number it.
+		if strings.HasSuffix(passing.Reason, "status 429") || strings.HasSuffix(passing.Reason, "status "+http.StatusText(http.StatusTooManyRequests)) {
+			return "wolt_busy"
+		}
+	case errors.As(err, &disk):
+		return "not_saved"
+	}
 	return "wolt_failed"
+}
+
+// cause is an error as the log may hold it: only the kinds known to carry no path, token or link are written out.
+func cause(err error) string {
+	var (
+		passing *wolt.TransientError
+		status  *wolt.StatusError
+		refused *wolt.RefusedError
+		disk    syscall.Errno
+	)
+	switch {
+	case errors.As(err, &passing):
+		return passing.Error()
+	case errors.As(err, &status):
+		return status.Error()
+	case errors.As(err, &refused):
+		return refused.Error()
+	case errors.As(err, &disk):
+		return "disk: " + disk.Error()
+	}
+	for _, known := range []error{
+		accounts.ErrExpired, accounts.ErrNotLinked, accounts.ErrNotFound, accounts.ErrBadLink, accounts.ErrBadCookie,
+		accounts.ErrLinkRefused, accounts.ErrLinkUnchecked, accounts.ErrNoSuchChoice, accounts.ErrNeedBasket,
+		wolt.ErrUnauthorized, context.Canceled, context.DeadlineExceeded,
+	} {
+		if errors.Is(err, known) {
+			return known.Error()
+		}
+	}
+	return "unexpected error"
 }
 
 // ParseAmount reads a decimal such as "25.50" as minor units, using the currency's own number of decimals.

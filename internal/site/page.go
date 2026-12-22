@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"slices"
 	"strconv"
+	"strings"
 	"time"
 
 	"github.com/rossetv/wolt-mcp/internal/accounts"
@@ -22,11 +23,55 @@ var notices = map[string]string{
 	"linked":         "Your Wolt account is linked.",
 	"unlinked":       "Your Wolt account is unlinked.",
 	"saved":          "Saved.",
-	"bad_limit":      "That limit is not an amount above zero.",
+	"bad_limit":      "That limit was not saved. Write the currency as its three-letter code, such as EUR, and an amount above zero such as 25.50 or 25,50, with no spaces or currency sign.",
 	"wolt_failed":    "Wolt did not answer. Try again in a moment.",
+	"wolt_busy":      "Wolt is limiting requests right now. Wait a minute and try again.",
+	"not_saved":      "That was not saved: this server could not write it. Try again in a moment.",
+	"expired":        "Your Wolt sign-in has expired. Link your account again.",
+	"not_linked":     "No Wolt account is linked. Link one first.",
 	"wolt_slow":      "Wolt is slow right now. Reload in a moment to see the rest.",
 	"needs_limit":    "Set a limit first: ordering stays refused until you do.",
 	"needs_choice":   "Pick one of the saved options.",
+}
+
+// noticeFor gives the message of a code from the address bar, if it is still true of the page: the address
+// outlives the state it was written for, on reload, back or a link from elsewhere.
+func (s *Site) noticeFor(code string, rec accounts.Record) string {
+	linked := rec.State == accounts.Linked
+	var fits bool
+	switch code {
+	case "linked", "link_unchecked", "saved", "needs_choice":
+		fits = linked
+	case "needs_limit":
+		fits = linked && s.cfg.Ordering && rec.Settings.Ordering && rec.Settings.Limit == nil
+	case "bad_limit":
+		fits = linked && s.cfg.Ordering
+	case "unlinked", "not_linked":
+		fits = !linked && rec.State != accounts.Expired
+	case "expired":
+		fits = rec.State == accounts.Expired
+	case "bad_link", "bad_cookie", "link_refused":
+		fits = !linked
+	case "wolt_failed", "wolt_busy", "not_saved":
+		fits = true
+	}
+	if !fits {
+		return ""
+	}
+	return notices[code]
+}
+
+// badLimit says what a limit has to look like in the currency that was typed.
+func badLimit(currency string) string {
+	currency = strings.ToUpper(strings.TrimSpace(currency))
+	exp, ok := wolt.CurrencyExponent(currency)
+	switch {
+	case !ok:
+		return notices["bad_limit"]
+	case exp == 0:
+		return "That limit was not saved. Write it in " + currency + " as a whole number above zero, such as 2500, with no spaces, separators or currency sign."
+	}
+	return "That limit was not saved. Write it in " + currency + " as an amount above zero, such as 25.50 or 25,50, with no spaces or currency sign."
 }
 
 type option struct {
@@ -47,9 +92,15 @@ type view struct {
 	Addresses    []option
 	AddressName  string // the saved choice, shown when the list is not
 	AddressError bool
-	AddressUnset bool
+	AddressUnset bool // nothing in the list can be shown as chosen
+	AddressGone  bool // the chosen address is no longer saved at Wolt
+	NoAddress    bool
 	Cards        []option
+	DefaultCard  bool     // Wolt has a default card that can pay, so it can be offered
 	CardDefault  bool     // no card is chosen: Wolt's default card is used
+	CardUnset    bool     // nothing in the list can be shown as chosen
+	CardGone     bool     // the chosen card cannot pay any more
+	NoCard       bool     // no saved card can pay
 	Blocked      []string // stores where an unsettled order stops a new one
 	CardLabel    string
 	CardsNeedBasket,
@@ -59,6 +110,8 @@ type view struct {
 	OrderingOn   bool
 	Limit        string
 	LimitCurrent string
+	// What the two limit fields hold: the saved limit, or what was typed and refused.
+	LimitValue, CurrencyValue string
 }
 
 func (s *Site) page(w http.ResponseWriter, r *http.Request) {
@@ -72,11 +125,36 @@ func (s *Site) page(w http.ResponseWriter, r *http.Request) {
 		s.render(w, http.StatusInternalServerError, view{State: "error"})
 		return
 	}
-	v := view{State: string(rec.State), Email: email, Notice: notices[r.URL.Query().Get("notice")], URL: s.cfg.URL + "/mcp"}
-	v.CookieOpen = r.URL.Query().Get("notice") == "bad_cookie"
+	v := s.view(r.Context(), id, rec)
+	// The sign-in may have ended while Wolt was being asked.
+	if rec.State == accounts.Linked {
+		if now, err := s.accounts.Get(id); err == nil && now.State != accounts.Linked {
+			rec = now
+			v = s.view(r.Context(), id, rec)
+		}
+	}
+	v.Email = email
+	q := r.URL.Query()
+	code := q.Get("notice")
+	notice := s.noticeFor(code, rec)
+	if code == "bad_limit" && notice != "" {
+		notice = badLimit(q.Get("currency"))
+		// Only what would be refused again fills the fields, so a link from elsewhere cannot set up a limit.
+		if _, ok := parseLimit(q.Get("limit"), q.Get("currency")); !ok {
+			v.LimitValue, v.CurrencyValue = q.Get("limit"), q.Get("currency")
+		}
+	}
+	v.Notice = strings.TrimSpace(notice + " " + v.Notice)
+	v.CookieOpen = code == "bad_cookie" || q.Get("form") == "cookie"
+	s.render(w, http.StatusOK, v)
+}
+
+// view is the page for a record, with what Wolt has to say about it. Its notice is only about loading it.
+func (s *Site) view(ctx context.Context, id string, rec accounts.Record) view {
+	v := view{State: string(rec.State), URL: s.cfg.URL + "/mcp"}
 	switch rec.State {
 	case accounts.Linked:
-		ctx, cancel := context.WithTimeout(r.Context(), s.budget)
+		ctx, cancel := context.WithTimeout(ctx, s.budget)
 		defer cancel()
 		s.linked(ctx, &v, id, rec)
 		if ctx.Err() != nil {
@@ -86,7 +164,7 @@ func (s *Site) page(w http.ResponseWriter, r *http.Request) {
 	default:
 		v.State = "unlinked"
 	}
-	s.render(w, http.StatusOK, v)
+	return v
 }
 
 func (s *Site) linked(ctx context.Context, v *view, id string, rec accounts.Record) {
@@ -98,20 +176,26 @@ func (s *Site) linked(ctx context.Context, v *view, id string, rec accounts.Reco
 		v.Limit = money(set.Limit.Amount, set.Limit.Currency)
 		v.LimitCurrent = set.Limit.Currency
 	}
+	v.LimitValue, v.CurrencyValue = v.Limit, v.LimitCurrent
 
 	v.AddressName = set.AddressName
 	if addrs, err := s.choices.Addresses(ctx, id); err != nil {
 		v.AddressError = true
-	} else if len(addrs) > 1 {
-		v.AddressUnset = true
-		for _, a := range addrs {
-			chosen := a.ID == set.AddressID
-			v.AddressUnset = v.AddressUnset && !chosen
-			v.Addresses = append(v.Addresses, option{ID: a.ID, Name: a.Name, Selected: chosen})
+	} else {
+		// As ordering reads it: the chosen address, or the only one when none is chosen.
+		found := slices.ContainsFunc(addrs, func(a wolt.Address) bool { return a.ID == set.AddressID })
+		v.AddressGone = set.AddressID != "" && !found
+		switch {
+		case len(addrs) == 0:
+			v.AddressName, v.NoAddress = "", true
+		case len(addrs) == 1 && !v.AddressGone:
+			v.AddressName = addrs[0].Name
+		default:
+			v.AddressUnset = !found
+			for _, a := range addrs {
+				v.Addresses = append(v.Addresses, option{ID: a.ID, Name: a.Name, Selected: a.ID == set.AddressID})
+			}
 		}
-	} else if len(addrs) == 1 {
-		// The only address is the one deliveries go to.
-		v.AddressName = addrs[0].Name
 	}
 
 	v.CardLabel = set.CardLabel
@@ -126,10 +210,18 @@ func (s *Site) linked(ctx context.Context, v *view, id string, rec accounts.Reco
 	case err != nil:
 		v.CardsError = true
 	default:
-		v.CardDefault = set.CardID == ""
+		// As ordering reads it: a card pays only when enabled, and Wolt's default only when it is one of those.
+		found := false
 		for _, c := range usable(cards) {
-			v.Cards = append(v.Cards, option{ID: c.ID, Name: c.Label(), Selected: c.ID == set.CardID})
+			chosen := c.ID == set.CardID
+			found = found || chosen
+			v.DefaultCard = v.DefaultCard || c.Default
+			v.Cards = append(v.Cards, option{ID: c.ID, Name: c.Label(), Selected: chosen})
 		}
+		v.NoCard = len(v.Cards) == 0
+		v.CardGone = set.CardID != "" && !found
+		v.CardDefault = set.CardID == "" && v.DefaultCard
+		v.CardUnset = !found && !v.CardDefault
 	}
 }
 
