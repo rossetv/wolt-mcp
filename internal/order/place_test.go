@@ -880,7 +880,10 @@ func TestThePersonLookingInTheAppOpensTheStoreOnceTheSendIsSurelyOver(t *testing
 	over := noon.Add(DefaultSendTimeout + 30*time.Second)
 
 	w.now = over.Add(-time.Second)
-	_, err := w.p.Resolve(ctx, "acct", northside, false, "the person saw nothing in the Wolt app")
+	// Without the flag the ten minutes still stand, so that time comes first.
+	_, err := w.resolve(false)
+	refusedAs(t, err, VerbResolve, "no earlier than 12:10:00 UTC", "from 12:01:30 UTC, only if the person has looked")
+	_, err = w.p.Resolve(ctx, "acct", northside, false, "the person saw nothing in the Wolt app")
 	refusedAs(t, err, VerbResolve, "still be on its way", "wait 1s", "12:01:30 UTC")
 	if a := w.acc.attempts(); a[0].State != accounts.AttemptUnknown {
 		t.Fatalf("attempts = %+v", a)

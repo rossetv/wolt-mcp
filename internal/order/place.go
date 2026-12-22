@@ -419,10 +419,13 @@ func (p *Placer) settle(account, key string, ordered bool, outcome, evidence str
 
 // stillSending refuses to record as not ordered an order that may still be on its way out.
 func stillSending(ctx context.Context, a accounts.Attempt, sent time.Time, wait time.Duration) error {
+	const clock = "15:04:05 UTC"
 	advice := fmt.Sprintf("Look again, then wait %s (until %s) and call resolve_order again.",
-		(wait + time.Second - 1).Truncate(time.Second), sent.UTC().Format("15:04:05 UTC"))
+		(wait + time.Second - 1).Truncate(time.Second), sent.UTC().Format(clock))
+	// Leading with the earlier time would invite setting person_checked_app when nobody looked.
 	if !PersonChecked(ctx) {
-		advice += " Without person_checked_app, not_ordered is refused until " + a.StartedAt.Add(notOrderedAfter).UTC().Format("15:04 UTC") + "."
+		advice = fmt.Sprintf("Look again, then call resolve_order again no earlier than %s. Earlier, from %s, only if the person has looked in "+
+			"the Wolt app themselves (person_checked_app).", a.StartedAt.Add(notOrderedAfter).UTC().Format(clock), sent.UTC().Format(clock))
 	}
 	return &Refusal{Verb: VerbResolve, Reason: "that order may still be on its way to Wolt", Advice: advice}
 }
