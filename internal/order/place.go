@@ -309,7 +309,7 @@ func (p *Placer) Resolve(ctx context.Context, account, storeID string, ordered b
 	p.Preparer.Quotes.DropStore(account, storeID)
 	id := checked(a.OrderID)
 	res := Result{Status: StatusPlaced, OrderID: id, Charged: a.Total, Tracking: wolt.OrderLink(p.lang(), id),
-		Notes: []string{"Recorded that the order went through. Nothing new was sent."}}
+		Notes: []string{"Recorded that the order went through. Nothing new was sent.", agreedTotalNote}}
 	if err := p.removeBasket(ctx, account, a); err != nil {
 		res.BasketLeft = true
 		res.Notes = append(res.Notes, "The basket at this store could not be cleared; it can be cleared in the Wolt app. Ordering at this store stays blocked until it is gone.")
@@ -604,6 +604,9 @@ func overWhenSeen(r, seen *accounts.Record, storeID string) bool {
 	return true
 }
 
+// agreedTotalNote goes with an answer read from the record, which does not keep what Wolt charged.
+const agreedTotalNote = "The amount given is the agreed total, and Wolt may have charged another: the Wolt app or the card statement shows the charge."
+
 const unknownNote = "The order may or may not have gone through. Do not place it again: ordering at this store stays blocked until it is settled. " +
 	"Find out whether it went through (order_history, and any other tools you have, such as an order email from Wolt or a card " +
 	"transaction for about this total), tell the person what you found, and call resolve_order with it. An order missing from " +
@@ -641,6 +644,10 @@ func (p *Placer) placed(ctx context.Context, account string, q Quote, a accounts
 		res.ETA = q.Expected
 	}
 	res.Notes = []string{"Loose items and substitutions can change the final charge slightly. Cancelling and refunds are done in the Wolt app."}
+	if c := out.Charged; c.Currency == q.Total.Currency && c.Amount > q.Total.Amount {
+		res.Notes = append([]string{fmt.Sprintf("Wolt charged %s, which is more than the agreed total of %s. Tell the person.",
+			moneyText(c), moneyText(q.Total))}, res.Notes...)
+	}
 	if err := p.removeBasket(ctx, account, a); err != nil {
 		res.BasketLeft = true
 		res.Notes = append(res.Notes, "The order is placed, but the basket could not be removed; it can be cleared in the Wolt app. "+
@@ -688,7 +695,8 @@ func (p *Placer) fromAttempt(a accounts.Attempt) Result {
 	switch a.State {
 	case accounts.AttemptPlaced:
 		return Result{Status: StatusPlaced, OrderID: id, Charged: a.Total, Tracking: wolt.OrderLink(p.lang(), id), Notes: []string{
-			"This code was used already: the order was placed then, and nothing new was sent. Cancelling and refunds are done in the Wolt app."}, Reused: true}
+			"This code was used already: the order was placed then, and nothing new was sent. Cancelling and refunds are done in the Wolt app.",
+			agreedTotalNote}, Reused: true}
 	case accounts.AttemptFailed:
 		return Result{Status: StatusNeedsApp, Reason: a.Outcome, Notes: []string{
 			"This code was used already, and nothing was ordered with it. Prepare the order again, or finish it in the Wolt app."}, Reused: true}

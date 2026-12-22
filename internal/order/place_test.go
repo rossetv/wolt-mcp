@@ -1049,3 +1049,40 @@ func TestSettingsChangedWhileAnOrderIsPricedStopIt(t *testing.T) {
 		})
 	}
 }
+
+func TestAChargeAboveTheAgreedTotalIsSaidWithBothAmounts(t *testing.T) {
+	for name, tc := range map[string]struct {
+		over     int64 // what Wolt charged above the agreed total
+		currency string
+		said     bool
+	}{
+		"more than agreed":   {150, "EUR", true},
+		"as agreed":          {0, "EUR", false},
+		"another currency":   {150, "SEK", false},
+		"no amount was read": {-1, "", false},
+	} {
+		t.Run(name, func(t *testing.T) {
+			w := newWorld(t)
+			q := w.milkOrder(t)
+			out := wolt.Outcome{Kind: wolt.OutcomeSuccess, OrderID: "00000000000000000000beef"}
+			if tc.currency != "" {
+				out.Charged = wolt.Money{Amount: q.Total.Amount + tc.over, Currency: tc.currency}
+			}
+			w.answer = &out
+			res, err := w.place(q)
+			if err != nil || res.Status != StatusPlaced {
+				t.Fatalf("result = %+v, %v", res, err)
+			}
+			notes := strings.Join(res.Notes, " ")
+			charged := wolt.Money{Amount: q.Total.Amount + 150, Currency: "EUR"}
+			if said := strings.Contains(notes, moneyText(charged)) && strings.Contains(notes, moneyText(q.Total)); said != tc.said {
+				t.Fatalf("notes = %q", res.Notes)
+			}
+			// The record keeps only the agreed total, so a later answer must not pass it off as the charge.
+			again, err := w.place(q)
+			if err != nil || !strings.Contains(strings.Join(again.Notes, " "), "agreed total") {
+				t.Fatalf("again = %+v, %v", again, err)
+			}
+		})
+	}
+}
