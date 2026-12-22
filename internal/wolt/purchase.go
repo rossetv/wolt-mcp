@@ -362,10 +362,10 @@ func parsePurchase(raw json.RawMessage, err error, r PurchaseRequest) Outcome {
 	if res.Status != "received" {
 		return Outcome{Kind: OutcomeUnknown, OrderID: res.ID.OID, Reason: unexpected(raw)}
 	}
-	// What was shown is what is charged when Wolt's amount is not in the currency of the request.
-	charged := Money{Amount: r.Total, Currency: r.Currency}
+	// The charge is known only from an amount in the currency of the request; otherwise it stays empty.
+	var charged Money
 	if res.Currency == r.Currency && res.Amount > 0 {
-		charged.Amount = res.Amount
+		charged = Money{Amount: res.Amount, Currency: r.Currency}
 	}
 	return Outcome{Kind: OutcomeSuccess, OrderID: res.ID.OID, Charged: charged, ETA: res.PreEstimate}
 }
