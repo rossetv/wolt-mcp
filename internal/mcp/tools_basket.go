@@ -8,6 +8,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/rossetv/wolt-mcp/internal/order"
 	"github.com/rossetv/wolt-mcp/internal/shop"
 	"github.com/rossetv/wolt-mcp/internal/wolt"
 )
@@ -93,6 +94,9 @@ func renderBill(lang string, b shop.Bill) (basketView, error) {
 	if !known {
 		v.Priced = false
 		v.Message = "Amounts are not shown: the currency of this basket is unknown here. The Wolt app shows them."
+		if b.Err != nil {
+			v.unpriced(b)
+		}
 		return v, nil
 	}
 	if v.Subtotal, err = money(b.Subtotal); err != nil {
@@ -115,6 +119,8 @@ func renderBill(lang string, b shop.Bill) (basketView, error) {
 			v.Message = "The basket is empty now, so there are no fees."
 		case b.Unlisted:
 			v.Message = "The store no longer sells an item in this basket, so there are no fees to show; remove that line to see them."
+		case b.Err != nil:
+			v.unpriced(b)
 		default:
 			v.Message = noFees
 		}
@@ -143,6 +149,40 @@ func renderBill(lang string, b shop.Bill) (basketView, error) {
 		v.Notes = append(v.Notes, Untrusted{Text: shortened(t.Text)})
 	}
 	return v, nil
+}
+
+// billFailure is b.Err with the request that failed: only the store page leaves a basket with no currency.
+func billFailure(b shop.Bill) *order.StepError {
+	if b.Basket.Currency == "" {
+		return &order.StepError{Step: "the store page", Err: b.Err}
+	}
+	return &order.StepError{Step: "the bill", Err: b.Err}
+}
+
+// unpriced says which request left the basket without a bill, with Wolt's own words kept apart from ours.
+func (v *basketView) unpriced(b shop.Bill) {
+	at := billFailure(b)
+	lacks := "fees"
+	if b.Basket.Currency == "" {
+		lacks = "prices"
+	}
+	said := "Wolt did not answer properly when asked for " + at.Step
+	var st *wolt.StatusError
+	if errors.As(at, &st) {
+		said = fmt.Sprintf("Wolt refused the request for %s (status %d)", at.Step, st.Status)
+	}
+	v.Message = said + ", so the " + lacks + " of this basket could not be read; the Wolt app shows them."
+	if why := woltReason(at); why != "" {
+		v.Untrusted.Text = why
+		v.Message += " Wolt's own reason is in the untrusted part."
+	}
+}
+
+// logUnpriced records a failed bill, which the call itself answers as a success.
+func logUnpriced(d *Deps, b shop.Bill) {
+	if b.Err != nil {
+		d.Log.Warn("mcp basket unpriced", "cause", causeClass(billFailure(b)))
+	}
 }
 
 // plainBasket reports whether Wolt's store id and slug for a basket are of the shape other tools take.
@@ -220,11 +260,14 @@ func viewBaskets(ctx context.Context, c *Call, in viewIn) (any, string, error) {
 					bill.Subtotal.Amount += l.Price
 				}
 			}
+			logUnpriced(d, bill)
 			v, err := renderBill(d.Language, bill)
 			if err != nil {
 				return err
 			}
 			switch {
+			case slow && bill.Basket.Currency == "":
+				v.Message = "Wolt did not answer in time, so the prices of this basket could not be read; the Wolt app shows them."
 			case slow:
 				v.Message = noFees
 			case capped:

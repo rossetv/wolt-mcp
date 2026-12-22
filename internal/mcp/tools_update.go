@@ -137,6 +137,7 @@ func updateBasket(ctx context.Context, c *Call, in UpdateIn) (any, string, error
 			asked[sent[i]] = o
 		}
 	}
+	logUnpriced(d, bill)
 	return updateAnswer(d.Language, in.Store, asked, bill, unread)
 }
 

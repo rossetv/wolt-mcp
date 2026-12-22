@@ -1,7 +1,9 @@
 package mcp
 
 import (
+	"bytes"
 	"context"
+	"log/slog"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -464,8 +466,52 @@ func TestViewBasketsLeavesAStoreThatHangsUnpricedAndPricesTheRest(t *testing.T) 
 				t.Fatal(err)
 			}
 			bs := out.(viewOut).Baskets
-			if len(bs) != 2 || bs[0].Priced || !strings.Contains(bs[0].Message, "did not give the fees") || !bs[1].Priced {
+			if len(bs) != 2 || bs[0].Priced || !strings.Contains(bs[0].Message, "prices of this basket could not be read") || !bs[1].Priced {
 				t.Errorf("baskets = %+v", bs)
+			}
+		})
+	}
+}
+
+// refusing answers requests whose path holds part with that status and Wolt's words.
+func refusing(part string, status int) func(http.Handler) http.Handler {
+	return func(next http.Handler) http.Handler {
+		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			if strings.Contains(r.URL.Path, part) {
+				w.WriteHeader(status)
+				_, _ = w.Write([]byte(`{"message":"Closed for stocktaking"}`))
+				return
+			}
+			next.ServeHTTP(w, r)
+		})
+	}
+}
+
+func TestViewBasketsNamesTheRefusedRequestBehindAnUnpricedBasket(t *testing.T) {
+	t.Parallel()
+	for name, tc := range map[string]struct {
+		part, step, lacks string
+	}{
+		"the store page": {"/northside-market/dynamic", "the store page", "prices"},
+		"the bill":       {"/checkout", "the bill", "fees"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			e := newBasketEnvVia(t, false, refusing(tc.part, http.StatusBadRequest))
+			var logged bytes.Buffer
+			e.c.d.Log = slog.New(slog.NewTextHandler(&logged, nil))
+			e.put(t, northsideID, milkID, "Whole milk 1 l", 1, 149)
+			out, _, err := viewBaskets(t.Context(), e.c, viewIn{})
+			if err != nil {
+				t.Fatal(err)
+			}
+			b := out.(viewOut).Baskets[0]
+			if !strings.Contains(b.Message, tc.step) || !strings.Contains(b.Message, "400") || !strings.Contains(b.Message, tc.lacks) ||
+				strings.Contains(b.Message, "stocktaking") || b.Untrusted.Text != "Closed for stocktaking" {
+				t.Errorf("basket = %+v", b)
+			}
+			if got := logged.String(); !strings.Contains(got, tc.step+": status 400") || strings.Contains(got, "stocktaking") {
+				t.Errorf("logged %s", got)
 			}
 		})
 	}
