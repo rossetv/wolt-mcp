@@ -421,7 +421,7 @@ func TestStoppingTheServerStoresARenewalUnderWay(t *testing.T) {
 	ctx, stop := context.WithCancel(t.Context())
 	defer stop()
 	go func() { defer stop(); renewal(t, pretend, asked) }()
-	if err := serve(ctx, app, siteLn, healthLn); err != nil {
+	if err := serve(ctx, stop, app, siteLn, healthLn); err != nil {
 		t.Fatal(err)
 	}
 	if r, err := app.Store.Get(id); err != nil || r.Session.Refresh == old {
@@ -463,7 +463,7 @@ func TestAStopDoesNotWaitPastItsDeadlineForTheSweep(t *testing.T) {
 	ctx, stop := context.WithCancel(t.Context())
 	stop()
 	served := make(chan error, 1)
-	go func() { served <- serve(ctx, app, siteLn, healthLn) }()
+	go func() { served <- serve(ctx, stop, app, siteLn, healthLn) }()
 	select {
 	case err := <-served:
 		if err != nil {
@@ -846,11 +846,17 @@ type roundTripper func(*http.Request) (*http.Response, error)
 func (f roundTripper) RoundTrip(r *http.Request) (*http.Response, error) { return f(r) }
 
 func TestAStopThatEndsACallSaysHowManyAndNothingElse(t *testing.T) {
-	t.Run("at its limit", func(t *testing.T) { stopWithACallUnderWay(t, 100*time.Millisecond, false) })
-	t.Run("at a second signal", func(t *testing.T) { stopWithACallUnderWay(t, time.Minute, true) })
+	t.Run("at its limit", func(t *testing.T) { stopWithACallUnderWay(t, 100*time.Millisecond, false, false) })
+	t.Run("at a second signal", func(t *testing.T) { stopWithACallUnderWay(t, time.Minute, true, false) })
 }
 
-func stopWithACallUnderWay(t *testing.T, limit time.Duration, twice bool) {
+func TestAServerWhoseListenerFailsIsStoppingWhileItWaitsForACallUnderWay(t *testing.T) {
+	stopWithACallUnderWay(t, time.Minute, true, true)
+}
+
+// stopWithACallUnderWay stops a server that waits up to limit for a call: with a signal, or two when twice, after
+// one of its listeners failed when fails.
+func stopWithACallUnderWay(t *testing.T, limit time.Duration, twice, fails bool) {
 	const team, email = "example.cloudflareaccess.com", "ann@example.test"
 	pretend, err := devaccess.New(team, map[access.Part]string{access.Site: strings.Repeat("a", 64), access.MCP: strings.Repeat("c", 64)})
 	if err != nil {
@@ -878,9 +884,11 @@ func stopWithACallUnderWay(t *testing.T, limit time.Duration, twice bool) {
 		t.Fatal(err)
 	}
 	siteLn, healthLn := loopback(t)
-	ctx, signal := signalled(t)
+	signals, signal := signalled(t)
+	ctx, stop := context.WithCancel(signals)
+	defer stop()
 	served := make(chan error, 1)
-	go func() { served <- serve(ctx, app, siteLn, healthLn) }()
+	go func() { served <- serve(ctx, stop, app, siteLn, healthLn) }()
 	call, err := (&net.Dialer{}).DialContext(t.Context(), "tcp", siteLn.Addr().String())
 	if err != nil {
 		t.Fatal(err)
@@ -892,14 +900,24 @@ func stopWithACallUnderWay(t *testing.T, limit time.Duration, twice bool) {
 		t.Fatal(err)
 	}
 	<-reached
+	if fails {
+		if err := healthLn.Close(); err != nil {
+			t.Fatal(err)
+		}
+		select {
+		case <-ctx.Done():
+		case <-time.After(2 * time.Second):
+			t.Error("the server waits for the call without saying that it is stopping")
+		}
+	}
 	signal()
 	if twice {
-		<-ctx.Done()
+		<-signals.Done()
 		signal()
 	}
 	select {
 	case err := <-served:
-		if err != nil {
+		if (err != nil) != fails {
 			t.Fatal(err)
 		}
 	case <-time.After(5 * time.Second):

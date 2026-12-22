@@ -156,6 +156,8 @@ func start(ctx context.Context, log *slog.Logger) error {
 	if err != nil {
 		return fmt.Errorf("the settings are not all right:\n%w", err)
 	}
+	ctx, stop := context.WithCancel(ctx)
+	defer stop()
 	app, err := wire.New(cfg, wire.Options{Log: log, Wolt: woltOptions, Stop: ctx.Done()})
 	if err != nil {
 		if _, statErr := os.Stat(cfg.KeyFile); errors.Is(statErr, os.ErrNotExist) {
@@ -171,7 +173,7 @@ func start(ctx context.Context, log *slog.Logger) error {
 	if err != nil {
 		return errors.Join(fmt.Errorf("WOLT_MCP_HEALTH_LISTEN cannot be used: %w", err), siteLn.Close())
 	}
-	return serve(ctx, app, siteLn, healthLn)
+	return serve(ctx, stop, app, siteLn, healthLn)
 }
 
 // newServers is the server of the site and /mcp, and the one of the health check.
@@ -185,8 +187,9 @@ func newServers(site, health http.Handler) (web, well *http.Server) {
 	return web, well
 }
 
-// serve runs the web server on these listeners until ctx is done, and closes them.
-func serve(ctx context.Context, app *wire.App, siteLn, healthLn net.Listener) error {
+// serve runs the web server on these listeners until ctx is done or one of them fails, and closes them.
+// It calls stop, which ends ctx, as soon as it begins to stop.
+func serve(ctx context.Context, stop context.CancelFunc, app *wire.App, siteLn, healthLn net.Listener) error {
 	handler, err := app.Web()
 	if err != nil {
 		return errors.Join(err, siteLn.Close(), healthLn.Close())
@@ -199,10 +202,8 @@ func serve(ctx context.Context, app *wire.App, siteLn, healthLn net.Listener) er
 	})
 	web, well := newServers(counted, app.Health())
 
-	background, stopBackground := context.WithCancel(ctx)
-	defer stopBackground()
 	kept := make(chan struct{})
-	go func() { app.Run(background); close(kept) }()
+	go func() { app.Run(ctx); close(kept) }()
 	served := make(chan error, 2)
 	go func() { served <- web.Serve(siteLn) }()
 	go func() { served <- well.Serve(healthLn) }()
@@ -214,7 +215,7 @@ func serve(ctx context.Context, app *wire.App, siteLn, healthLn net.Listener) er
 	case err = <-served:
 		err = fmt.Errorf("a server stopped: %w", err)
 	}
-	stopBackground()
+	stop()
 	closing, done := stopWithin(ctx, requestWait)
 	defer done()
 	draining, over := stopWithin(ctx, drainWait)
