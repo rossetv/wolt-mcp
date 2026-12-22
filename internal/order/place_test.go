@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"net/http"
 	"net/http/httptest"
 	"os"
 	"runtime"
@@ -80,8 +81,10 @@ type world struct {
 	deleteFails bool
 	// lookupFails makes every look-up of an order's details fail.
 	lookupFails bool
-	// undated is a store whose orders' details give no payment time.
-	undated string
+	// undated holds the stores and orders whose details give no payment time.
+	undated map[string]bool
+	// lookupErr is what the look-up of one order's details fails with.
+	lookupErr map[string]error
 }
 
 func (w *world) Purchase(ctx context.Context, tok string, r wolt.PurchaseRequest) wolt.Outcome {
@@ -101,8 +104,11 @@ func (w *world) OrderByID(ctx context.Context, tok, id string) (*wolt.Tracking, 
 	if w.lookupFails {
 		return nil, &wolt.TransientError{Reason: "status 503"}
 	}
+	if err := w.lookupErr[id]; err != nil {
+		return nil, err
+	}
 	t, err := w.c.OrderByID(ctx, tok, id)
-	if err == nil && t.StoreID == w.undated {
+	if err == nil && (w.undated[t.StoreID] || w.undated[id]) {
 		t.PlacedAt = time.Time{}
 	}
 	return t, err
@@ -1145,7 +1151,7 @@ func TestAHistoryOrderWithNoPaymentTimeIsNoProof(t *testing.T) {
 					w.fake.AddOrder(cornerID, map[string]int{beer: 1}, devwolt.StatusReceived, noon.Add(-time.Hour))
 				}
 			}
-			w.undated, w.now = tc.store, noon.Add(notOrderedAfter)
+			w.undated, w.now = map[string]bool{tc.store: true}, noon.Add(notOrderedAfter)
 			_, err := w.resolve(false)
 			refusedAs(t, err, VerbResolve, tc.says)
 		})
@@ -1232,6 +1238,44 @@ func TestSettlingAnOrderDropsTheOtherCodesForTheStore(t *testing.T) {
 			}
 			if n := len(w.fake.Purchases()); n != 1 {
 				t.Fatalf("%d purchases", n)
+			}
+		})
+	}
+}
+
+func TestAnyDatedOrderNearTheEndOfAFullPageShowsHowFarItReaches(t *testing.T) {
+	gone := &wolt.StatusError{Status: http.StatusNotFound}
+	for name, tc := range map[string]struct {
+		oldest  int   // how many of the page's oldest orders are affected
+		fails   error // their look-up fails with this; nil: their details give no payment time
+		refusal string
+	}{
+		"the oldest has no date":            {oldest: 1},
+		"the oldest is not found":           {oldest: 1, fails: gone},
+		"the oldest cannot be looked up":    {oldest: 1, fails: &wolt.TransientError{Reason: "status 503"}, refusal: "could not be checked"},
+		"more than a handful have no date":  {oldest: 5, refusal: "do not record it as ordered"},
+		"more than a handful are not found": {oldest: 5, fails: gone, refusal: "does not go back"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			w := newWorld(t)
+			w.fake.SetPurchaseMode(devwolt.PurchaseCut)
+			if _, err := w.place(w.milkOrder(t)); err != nil {
+				t.Fatal(err)
+			}
+			var ids []string // oldest first, as listed; together they fill the page with another store's orders
+			for i := range historyChecked {
+				ids = append(ids, w.fake.AddOrder(cornerID, map[string]int{beer: 1}, devwolt.StatusReceived, noon.Add(-2*time.Hour+time.Duration(i)*time.Minute)))
+			}
+			w.undated, w.lookupErr = map[string]bool{}, map[string]error{}
+			for _, id := range ids[:tc.oldest] {
+				w.undated[id], w.lookupErr[id] = tc.fails == nil, tc.fails
+			}
+			w.now = noon.Add(notOrderedAfter)
+			_, err := w.resolve(false)
+			if tc.refusal != "" {
+				refusedAs(t, err, VerbResolve, tc.refusal)
+			} else if err != nil {
+				t.Fatal(err)
 			}
 		})
 	}

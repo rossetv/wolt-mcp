@@ -33,6 +33,8 @@ const (
 	notOrderedAfter = 10 * time.Minute
 	// historyChecked is how many of the latest orders are read for one made after an attempt started.
 	historyChecked = 50
+	// proofLookups is how many of the oldest orders of a cut-off history are looked up for a date.
+	proofLookups = 5
 )
 
 // Placement statuses.
@@ -449,7 +451,8 @@ func (p *Placer) namedOrderGone(ctx context.Context, account string, a accounts.
 // noLaterOrder refuses when the history shows an order at the attempt's store made after the
 // attempt started that is not known to be rejected or cancelled, or when that cannot be told. The
 // history is newest first, so it is read from the newest order at the store back to the first one
-// made before the attempt started. Only one page is read: one that was cut off must reach back that far.
+// made before the attempt started. Only one page is read: one that was cut off must reach back that far,
+// as shown by the date of one of its oldest orders.
 func (p *Placer) noLaterOrder(ctx context.Context, account string, a accounts.Attempt) error {
 	rec, err := p.Attempts.Get(account)
 	if err != nil {
@@ -489,14 +492,21 @@ func (p *Placer) noLaterOrder(ctx context.Context, account string, a accounts.At
 		if !more {
 			return nil
 		}
-		// No order at the store was old enough to stop at: the page's oldest order must be.
+		// No order at the store was old enough to stop at. The orders there are judged above, so here
+		// any order on the page only has to show how far back it reaches.
 		short = true
-		if len(hist) > 0 {
-			t, err := p.Wolt.OrderByID(ctx, tok, hist[len(hist)-1].ID)
-			if err != nil {
+		for i := len(hist) - 1; i >= 0 && i >= len(hist)-proofLookups; i-- {
+			t, err := p.Wolt.OrderByID(ctx, tok, hist[i].ID)
+			var status *wolt.StatusError
+			switch {
+			case errors.As(err, &status) && status.Status == http.StatusNotFound:
+			case err != nil:
 				return err
+			case !t.PlacedAt.IsZero():
+				// The list is newest first: none above a dated order that is too new can be older.
+				short = !t.PlacedAt.Before(before)
+				return nil
 			}
-			short = t.PlacedAt.IsZero() || !t.PlacedAt.Before(before)
 		}
 		return nil
 	})
@@ -514,7 +524,9 @@ func (p *Placer) noLaterOrder(ctx context.Context, account string, a accounts.At
 	if short {
 		return &Refusal{Verb: VerbResolve, Reason: "the order history Wolt gave does not go back to when the unclear order was started, so it proves nothing",
 			Advice: "Ask the person to look in the Wolt app. If the order is there, or you cannot tell, call resolve_order with ordered: " +
-				"that never sends anything, and ordering here opens again once the basket at this store is gone."}
+				"that never sends anything, and ordering here opens again once the basket at this store is gone. If they find no order, " +
+				"do not record it as ordered: it cannot be recorded as not ordered while the history does not reach back, so this server " +
+				"keeps ordering at this store blocked, and the person can order in the Wolt app."}
 	}
 	return nil
 }
