@@ -95,6 +95,12 @@ func problemText(err error, site string) string {
 		return ref.msg
 	case errors.Is(err, accounts.ErrNotLinked), errors.Is(err, accounts.ErrNotFound):
 		return linkAnswer(site)
+	case errors.Is(err, accounts.ErrUnreadable):
+		if site == "" {
+			return "The saved Wolt account cannot be read. The server's log says what to do."
+		}
+		return "The saved Wolt account cannot be read. Open " + site + ", which starts a new one and keeps the old one aside, " +
+			"then link the Wolt account there again."
 	case errors.Is(err, accounts.ErrExpired):
 		return "The Wolt sign-in has expired. Link your Wolt account again " + linkHow(site) + ", then try again."
 	case errors.Is(err, accounts.ErrTooManyAccounts), errors.Is(err, wolt.ErrSignedOut):

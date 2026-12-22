@@ -2,6 +2,7 @@ package mcp
 
 import (
 	"errors"
+	"fmt"
 	"strings"
 	"testing"
 
@@ -91,6 +92,21 @@ func TestLocalModeAnswersPointToCommandsAndNotToASite(t *testing.T) {
 	if _, said, err := setOrderLimit(t.Context(), &Call{ID: "a", d: d}, limitIn{Amount: "25"}); err != nil ||
 		!strings.Contains(said, "WOLT_MCP_ORDERING=on") || strings.Contains(said, "site") {
 		t.Errorf("limit: %q, %v", said, err)
+	}
+}
+
+// Every step that reads the saved account can meet a damaged record, so none may answer with its own failure.
+func TestARecordThatCannotBeReadSaysWhatToDo(t *testing.T) {
+	t.Parallel()
+	bad := fmt.Errorf("%w: record 1a2b3c: cipher: message authentication failed", accounts.ErrUnreadable)
+	for _, err := range []error{bad, atStep("the delivery addresses", bad), &order.StepError{Step: "the delivery addresses", Err: bad}} {
+		for where, want := range map[string]string{site: "Open " + site, "": "server's log"} {
+			got := problemText(err, where)
+			if !strings.Contains(got, "cannot be read") || !strings.Contains(got, want) ||
+				strings.Contains(got, "1a2b3c") || strings.Contains(got, "cipher") {
+				t.Errorf("site %q: %q", where, got)
+			}
+		}
 	}
 }
 
