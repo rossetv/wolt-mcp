@@ -227,17 +227,25 @@ func (p *Placer) namePlaced(account, storeID string, ref *Refusal) {
 		named("order", checked(last.OrderID)), last.StartedAt.UTC().Format("2006-01-02 15:04 UTC"), moneyText(last.Total))
 }
 
-// Unclear gives, for each of the stores where an order may have gone through, the warning to show.
-// It only reads the record: it takes no store lock, so it does not wait for an order being sent.
-func (p *Placer) Unclear(_ context.Context, account string, storeIDs ...string) (map[string]string, error) {
+// Unclear gives the warnings to show, keyed by the ids asked about: a store's where an order may have
+// gone through, and a basket's own where an order was placed from it and it is still there. It only reads the record: it takes no store lock, so it does not wait for an order being sent.
+func (p *Placer) Unclear(_ context.Context, account string, ids ...string) (map[string]string, error) {
 	rec, err := p.Attempts.Get(account)
 	if err != nil {
 		return nil, fmt.Errorf("order: reading the earlier orders: %w", err)
 	}
 	out := map[string]string{}
 	for _, a := range rec.Attempts {
-		if (a.State == accounts.AttemptSending || a.State == accounts.AttemptUnknown) && slices.Contains(storeIDs, a.Store) {
+		if (a.State == accounts.AttemptSending || a.State == accounts.AttemptUnknown) && slices.Contains(ids, a.Store) {
 			out[a.Store] = "A" + strings.TrimPrefix(mayHaveGone(a), "a") + ". " + findOut
+		}
+		if a.State == accounts.AttemptPlaced && a.BasketPending && slices.Contains(ids, a.BasketID) {
+			as := ""
+			if checked(a.OrderID) != "" {
+				as = " as order " + a.OrderID
+			}
+			out[a.BasketID] = "This basket was already ordered" + as + ": do not pay for it again in the Wolt app or order it again. " +
+				"Clear it with clear_baskets."
 		}
 	}
 	return out, nil

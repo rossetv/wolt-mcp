@@ -1652,3 +1652,25 @@ func TestUnclearNamesOnlyTheStoresWhereAnOrderMayStand(t *testing.T) {
 		}
 	}
 }
+
+func TestUnclearNamesTheBasketAnOrderWasPlacedFromByItsOwnID(t *testing.T) {
+	t.Parallel()
+	from := func(basket, order string, state accounts.AttemptState, pending bool) accounts.Attempt {
+		return accounts.Attempt{Store: "shop", BasketID: basket, OrderID: order, State: state, BasketPending: pending}
+	}
+	p := &Placer{Attempts: &memAccounts{rec: accounts.Record{Attempts: []accounts.Attempt{
+		from("left", "0000000000000000000a0001", accounts.AttemptPlaced, true),
+		from("unnamed", "", accounts.AttemptPlaced, true),
+		from("gone", "0000000000000000000a0002", accounts.AttemptPlaced, false),
+		from("failed", "", accounts.AttemptFailed, false),
+	}}}}
+	got, err := p.Unclear(context.Background(), "acct", "shop", "left", "unnamed", "gone", "failed", "new basket")
+	if err != nil || len(got) != 2 {
+		t.Fatalf("got %q, %v", got, err)
+	}
+	for basket, named := range map[string]string{"left": "as order 0000000000000000000a0001", "unnamed": "already ordered"} {
+		if w := got[basket]; !strings.Contains(w, named) || !strings.Contains(w, "do not pay") || !strings.Contains(w, "clear_baskets") {
+			t.Errorf("%s: %q", basket, w)
+		}
+	}
+}
