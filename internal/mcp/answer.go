@@ -95,14 +95,14 @@ func problemText(err error, site string) string {
 		return "The Wolt account is not linked, or its sign-in expired. Link your Wolt account at " + site + ", then try again."
 	case errors.As(err, &tr), errors.Is(err, wolt.ErrUnauthorized):
 		if stepped {
-			return "Wolt did not answer properly when asked for " + at.Step + ". Nothing was ordered. Try again in a minute."
+			return "Wolt did not answer properly when asked for " + at.Step + ". " + onlyThisCall + " in a minute."
 		}
 		return "Wolt did not answer properly just now. Try again in a minute."
 	case errors.As(err, &st):
 		if !stepped {
 			return "Wolt refused that request."
 		}
-		said := fmt.Sprintf("Wolt refused the request for %s (status %d), so the order cannot be prepared here. Nothing was ordered.", at.Step, st.Status)
+		said := fmt.Sprintf("Wolt refused the request for %s (status %d), so the order cannot be prepared here. "+onlyThisCall+".", at.Step, st.Status)
 		if woltReason(err) != "" {
 			said += " Wolt's own reason is in the untrusted part."
 		}
@@ -114,6 +114,9 @@ func problemText(err error, site string) string {
 	}
 	return "Something went wrong on the server. Try again, or use the Wolt app."
 }
+
+// onlyThisCall speaks for the failed call alone: an earlier order at the store may not have been looked at.
+const onlyThisCall = "This call ordered nothing. If an earlier order at this store was unclear, check order_history before trying again"
 
 // woltReason is what Wolt wrote when it refused a request made to price an order, or "".
 func woltReason(err error) string {

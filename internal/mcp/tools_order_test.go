@@ -376,7 +376,7 @@ func TestAnOrderStoppedByWoltSaysTheStepAndKeepsWoltsWordsApart(t *testing.T) {
 		t.Fatal(err)
 	}
 	said := got.Result.StructuredContent.Error
-	if !strings.Contains(said, "the saved cards (status 422)") || !strings.Contains(said, "Nothing was ordered") || strings.Contains(said, words) {
+	if !strings.Contains(said, "the saved cards (status 422)") || !claimsOnlyThisCall(said) || strings.Contains(said, words) {
 		t.Errorf("said %q", said)
 	}
 	if got.Result.StructuredContent.Untrusted.Text != words {
@@ -395,19 +395,35 @@ func TestAPassingFailureWhilePricingAnOrderNamesTheStepAndSaysToTryAgain(t *test
 	}
 }
 
-func TestPrepareOrderNamesTheStorePageWhenWoltRefusesIt(t *testing.T) {
+// claimsOnlyThisCall reports whether said speaks for this call alone and points to an earlier order.
+func claimsOnlyThisCall(said string) bool {
+	return strings.Contains(said, "This call ordered nothing") && strings.Contains(said, "order_history") &&
+		!strings.Contains(said, "Nothing was ordered")
+}
+
+// The store page is read before any earlier order at the store is looked at, so the answer cannot
+// say there is none.
+func TestPrepareOrderNamesTheStorePageWhenWoltFailsThere(t *testing.T) {
 	t.Parallel()
-	e := newBasketEnvVia(t, false, func(next http.Handler) http.Handler {
-		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-			if strings.HasSuffix(r.URL.Path, "/dynamic/") {
-				w.WriteHeader(http.StatusUnprocessableEntity)
-				return
-			}
-			next.ServeHTTP(w, r)
+	for status, want := range map[int]string{
+		http.StatusUnprocessableEntity: "the store page (status 422)",
+		http.StatusServiceUnavailable:  "the store page",
+	} {
+		e := newBasketEnvVia(t, false, func(next http.Handler) http.Handler {
+			return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				if strings.HasSuffix(r.URL.Path, "/dynamic/") {
+					w.WriteHeader(status)
+					return
+				}
+				next.ServeHTTP(w, r)
+			})
 		})
-	})
-	_, _, err := prepareOrder(t.Context(), e.c, prepareIn{Store: "northside"})
-	if err == nil || !strings.Contains(problemText(err, site), "the store page (status 422)") {
-		t.Errorf("%v", err)
+		_, _, err := prepareOrder(t.Context(), e.c, prepareIn{Store: "northside-market"})
+		if err == nil {
+			t.Fatal("prepared")
+		}
+		if said := problemText(err, site); !strings.Contains(said, want) || !claimsOnlyThisCall(said) {
+			t.Errorf("%d: said %q", status, said)
+		}
 	}
 }
