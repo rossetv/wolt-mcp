@@ -184,6 +184,9 @@ func TestAKeyPutWhereItsFilesPathBelongsIsRefusedUnprinted(t *testing.T) {
 	key := bytes.Repeat([]byte{0xfb}, 32) // a byte that differs between the two base64 alphabets
 	for name, value := range map[string]string{
 		"hex":              hex.EncodeToString(key),
+		"named":            "key=" + base64.StdEncoding.EncodeToString(key),
+		"named and quoted": `MASTER_KEY: "` + base64.RawURLEncoding.EncodeToString(key) + `",`,
+		"exported":         "export KEY=" + base64.StdEncoding.EncodeToString(key),
 		"base64":           base64.StdEncoding.EncodeToString(key),
 		"base64 unpadded":  base64.RawStdEncoding.EncodeToString(key),
 		"base64 URL":       base64.URLEncoding.EncodeToString(key),
@@ -213,7 +216,8 @@ func TestAKeyPutWhereItsFilesPathBelongsIsRefusedUnprinted(t *testing.T) {
 }
 
 func TestAnOrdinaryPathToAMissingKeyFileIsNotTakenForAKey(t *testing.T) {
-	for _, path := range []string{"/run/secrets/wolt_mcp_key", "/home/someone/.config/wolt-mcp-key/key", "secrets/key"} {
+	for _, path := range []string{"/run/secrets/wolt_mcp_key", "/home/someone/.config/wolt-mcp-key/key", "secrets/key",
+		"C:/Users/someone/AppData/Roaming/wolt/mcpkey", "/run/a=b/wolt_mcp_key", "backup:2026/key"} {
 		env := webEnv()
 		env["WOLT_MCP_KEY_FILE"] = path
 		if _, err := run(t, Web, env); err != nil {

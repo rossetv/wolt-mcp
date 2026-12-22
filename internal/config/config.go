@@ -26,7 +26,9 @@ const (
 )
 
 var (
-	hexRun       = regexp.MustCompile(`[0-9a-fA-F]{32}`)
+	hexRun = regexp.MustCompile(`[0-9a-fA-F]{32}`)
+	// Two characters at least, so that a drive letter is not taken for a name.
+	namePrefix   = regexp.MustCompile(`^[\s"']*(?:export\s+)?[A-Za-z_][A-Za-z0-9_-]+["']?\s*[=:]`)
 	teamForm     = regexp.MustCompile(`^([a-z0-9-]+\.)+cloudflareaccess\.com$`)
 	audienceForm = regexp.MustCompile(`^[0-9a-f]{64}$`)
 	languageForm = regexp.MustCompile(`^[a-z]{2,3}$`)
@@ -161,11 +163,15 @@ func load(getenv func(string) string, userConfigDir func() (string, error), mode
 }
 
 // looksLikeKey reports whether value is a master key or nearly one: a long run of hex digits, or
-// base64 of about a key's size inside quotes, spaces or a trailing comma.
+// base64 of about a key's size inside quotes, spaces or a trailing comma, alone or after a name.
 func looksLikeKey(value string) bool {
 	if hexRun.MatchString(value) {
 		return true
 	}
+	return keySized(value) || keySized(value[len(namePrefix.FindString(value)):])
+}
+
+func keySized(value string) bool {
 	text := strings.TrimRight(strings.Trim(value, "\"' \t\r\n,"), "=")
 	for _, enc := range []*base64.Encoding{base64.RawStdEncoding, base64.RawURLEncoding} {
 		if key, err := enc.DecodeString(text); err == nil && len(key) >= 31 && len(key) <= 33 {
