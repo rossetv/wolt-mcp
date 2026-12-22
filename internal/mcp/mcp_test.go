@@ -539,4 +539,3 @@ func TestACancelledCallOfTheNewProtocolGetsNoAnswerAndDoesNotHoldTheStop(t *test
 	silent()
 	c.returned()
 }
-
