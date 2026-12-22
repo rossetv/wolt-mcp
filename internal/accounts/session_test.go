@@ -8,6 +8,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"os"
+	"path/filepath"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -46,7 +47,16 @@ type env struct {
 	id    string
 	// beforeToken, when set, runs once before the next token call reaches the fake Wolt.
 	beforeToken atomic.Pointer[func()]
+	hook        atomic.Pointer[pathHook]
 }
+
+type pathHook struct {
+	path string
+	f    func()
+}
+
+// onPath runs f once, after the next list of that path was asked for and before it is answered.
+func (e *env) onPath(path string, f func()) { e.hook.Store(&pathHook{path, f}) }
 
 func newEnv(t *testing.T) *env {
 	t.Helper()
@@ -56,6 +66,9 @@ func newEnv(t *testing.T) *env {
 			if f := e.beforeToken.Swap(nil); f != nil {
 				(*f)()
 			}
+		}
+		if h := e.hook.Load(); h != nil && h.path == r.URL.Path && e.hook.CompareAndSwap(h, nil) {
+			h.f()
 		}
 		e.dev.ServeHTTP(w, r)
 	}))
@@ -640,5 +653,175 @@ func TestSweepLeavesOldUnreadableRecordFilesInPlace(t *testing.T) {
 	e.sess.Sweep(context.Background())
 	if _, err := os.Stat(lost); err != nil {
 		t.Fatalf("a sweep removed an unreadable file, which may hold an open order under another key: %v", err)
+	}
+}
+
+// breakWrites makes every write of a record fail until the returned function is called.
+func (e *env) breakWrites(t *testing.T) (restore func()) {
+	t.Helper()
+	dir := filepath.Dir(e.store.path(e.id))
+	restore = func() { _ = os.Chmod(dir, 0o700) }
+	if err := os.Chmod(dir, 0o500); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(restore)
+	return restore
+}
+
+func TestRenewedTokensThatCouldNotBeSavedAreSavedBeforeWoltIsCalledAgain(t *testing.T) {
+	e := newEnv(t).linked(t)
+	e.clk.Advance(time.Hour)
+	// An ordinary refresh first: the token it stores works only once.
+	if _, err := e.sess.FreshToken(context.Background(), e.id); err != nil {
+		t.Fatal(err)
+	}
+	e.clk.Advance(time.Hour)
+	var restore func()
+	fail := func() { restore = e.breakWrites(t) }
+	e.beforeToken.Store(&fail)
+	if _, err := e.sess.FreshToken(context.Background(), e.id); err == nil {
+		t.Fatal("a failed save should be an error")
+	}
+	before := e.tokenCalls()
+	if _, err := e.sess.FreshToken(context.Background(), e.id); err == nil || e.tokenCalls() != before {
+		t.Fatalf("err=%v: Wolt must not be called while the new tokens are unsaved", err)
+	}
+	restore()
+	if err := e.sess.WithSession(context.Background(), e.id, probe(e)); err != nil {
+		t.Fatalf("after the disk recovered: %v", err)
+	}
+	if e.tokenCalls() != before {
+		t.Fatal("the kept tokens were good; Wolt should not have been asked again")
+	}
+}
+
+func TestALinkThatCouldNotBeSavedIsSavedLater(t *testing.T) {
+	e := newEnv(t)
+	var restore func()
+	fail := func() { restore = e.breakWrites(t) }
+	e.beforeToken.Store(&fail)
+	if err := e.sess.LinkWithCookie(context.Background(), e.id, devwolt.DevRefreshToken); err == nil {
+		t.Fatal("a failed save should be an error")
+	}
+	restore()
+	if err := e.sess.WithSession(context.Background(), e.id, probe(e)); err != nil {
+		t.Fatal(err)
+	}
+	if e.state(t).State != Linked {
+		t.Fatal("the link was not saved")
+	}
+}
+
+func TestAnUnsavedLinkIsDroppedByAnUnlink(t *testing.T) {
+	e := newEnv(t).linked(t)
+	var restore func()
+	fail := func() { restore = e.breakWrites(t) }
+	e.beforeToken.Store(&fail)
+	if err := e.sess.LinkWithCookie(context.Background(), e.id, devwolt.DevRefreshToken); err == nil {
+		t.Fatal("a failed save should be an error")
+	}
+	restore()
+	if err := e.store.Unlink(e.id); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := e.sess.FreshToken(context.Background(), e.id); !errors.Is(err, ErrNotLinked) {
+		t.Fatalf("err = %v, want ErrNotLinked", err)
+	}
+	if e.state(t).Session != nil {
+		t.Fatal("the unlinked account got a session back")
+	}
+}
+
+func TestADisconnectDuringALinkStillSavesIt(t *testing.T) {
+	e := newEnv(t)
+	ctx, cancel := context.WithCancel(context.Background())
+	hook := func() { cancel() }
+	e.beforeToken.Store(&hook)
+	if err := e.sess.LinkWithCookie(ctx, e.id, devwolt.DevRefreshToken); err != nil {
+		t.Fatal(err)
+	}
+	if e.state(t).State != Linked {
+		t.Fatal("the link was lost")
+	}
+}
+
+func TestShutdownWaitsForARefreshAndTheSweepStartsNoMore(t *testing.T) {
+	e := newEnv(t).linked(t)
+	old := e.state(t).Session.Access
+	e.clk.Advance(25 * time.Hour)
+	_ = e.store.Update(e.id, func(r *Record) error { r.LastUsed = e.clk.Now(); return nil })
+	ctx, cancel := context.WithCancel(context.Background())
+	release := make(chan struct{})
+	hold := func() { cancel(); <-release }
+	e.beforeToken.Store(&hold)
+	e.sess.Sweep(ctx) // returns on the cancel, with the refresh still at Wolt
+	if !e.state(t).Session.RefreshTried.IsZero() {
+		t.Error("a cancelled keep-alive counted as a failed one")
+	}
+	spent, stop := context.WithCancel(context.Background())
+	stop()
+	if err := e.sess.Drain(spent); !errors.Is(err, context.Canceled) {
+		t.Errorf("err = %v, want Drain to give up at its limit while a refresh is under way", err)
+	}
+	close(release)
+	if err := e.sess.Drain(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	if e.state(t).Session.Access == old {
+		t.Fatal("Drain returned before the new tokens were stored")
+	}
+	e.clk.Advance(25 * time.Hour)
+	_ = e.store.Update(e.id, func(r *Record) error { r.LastUsed = e.clk.Now(); return nil })
+	before := e.tokenCalls()
+	e.sess.Sweep(context.Background())
+	if e.tokenCalls() != before || !e.state(t).Session.RefreshTried.IsZero() {
+		t.Fatal("the sweep started a refresh after shutdown began")
+	}
+}
+
+func TestTwoAccountsRefreshingAtOnceEachGetTheirOwnToken(t *testing.T) {
+	e := newEnv(t).linked(t)
+	other := "ee55ff6600112233"
+	if err := e.store.Create(other, noon); err != nil {
+		t.Fatal(err)
+	}
+	link := "https://wolt.com/en/me/magic_login?token=" + devwolt.DevSignInToken
+	if err := e.sess.LinkWithSignInLink(context.Background(), other, link); err != nil {
+		t.Fatal(err)
+	}
+	e.clk.Advance(time.Hour)
+	e.dev.Delay(50 * time.Millisecond)
+	ids := []string{e.id, other}
+	got := make([]string, len(ids))
+	var wg sync.WaitGroup
+	for i, id := range ids {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			var err error
+			if got[i], err = e.sess.FreshToken(context.Background(), id); err != nil {
+				t.Error(err)
+			}
+		}()
+	}
+	wg.Wait()
+	for i, id := range ids {
+		r, err := e.store.Get(id)
+		if err != nil || got[i] != r.Session.Access {
+			t.Fatalf("account %d got a token that is not its own (%v)", i, err)
+		}
+	}
+}
+
+func TestAnUnlinkDuringARefreshStoresNoSession(t *testing.T) {
+	e := newEnv(t).linked(t)
+	e.clk.Advance(time.Hour)
+	unlink := func() { _ = e.store.Unlink(e.id) }
+	e.beforeToken.Store(&unlink)
+	if _, err := e.sess.FreshToken(context.Background(), e.id); !errors.Is(err, ErrNotLinked) {
+		t.Fatalf("err = %v, want ErrNotLinked", err)
+	}
+	if r := e.state(t); r.State != NotLinked || r.Session != nil {
+		t.Fatalf("state = %v, a session was stored for an unlinked account", r.State)
 	}
 }

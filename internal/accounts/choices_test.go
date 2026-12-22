@@ -5,6 +5,7 @@ import (
 	"errors"
 	"testing"
 
+	"github.com/rossetv/wolt-mcp/internal/devwolt"
 	"github.com/rossetv/wolt-mcp/internal/wolt"
 )
 
@@ -89,5 +90,42 @@ func TestNewestBasketWins(t *testing.T) {
 	}
 	if _, ok := newest(nil); ok {
 		t.Fatal("no baskets, no newest")
+	}
+}
+
+func TestAChoiceIsRefusedWhenTheAccountWasLinkedAgainSinceTheListWasRead(t *testing.T) {
+	e := newEnv(t).linked(t)
+	e.withBasket(t)
+	addresses, err := e.sess.Addresses(context.Background(), e.id)
+	if err != nil {
+		t.Fatal(err)
+	}
+	cards, err := e.sess.Cards(context.Background(), e.id)
+	if err != nil {
+		t.Fatal(err)
+	}
+	relink := func() {
+		if err := e.sess.LinkWithCookie(context.Background(), e.id, devwolt.DevRefreshToken); err != nil {
+			t.Error(err)
+		}
+	}
+	for name, c := range map[string]struct {
+		path   string
+		choose func() error
+	}{
+		"address": {"/v2/delivery/info", func() error {
+			return e.sess.ChooseAddress(context.Background(), e.id, addresses.Addresses[0].ID)
+		}},
+		"card": {"/order-xp/web/v1/pages/baskets", func() error {
+			return e.sess.ChooseCard(context.Background(), e.id, cards.Cards[0].ID)
+		}},
+	} {
+		e.onPath(c.path, relink)
+		if err := c.choose(); !errors.Is(err, ErrNoSuchChoice) {
+			t.Errorf("%s: err = %v, want ErrNoSuchChoice", name, err)
+		}
+		if s := e.state(t).Settings; s.AddressID != "" || s.CardID != "" {
+			t.Errorf("%s: a choice from before the link was saved: %+v", name, s)
+		}
 	}
 }

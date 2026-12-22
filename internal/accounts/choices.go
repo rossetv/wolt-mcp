@@ -52,16 +52,14 @@ func (s *Sessions) Addresses(ctx context.Context, id string) (AddressChoices, er
 
 // ChooseAddress saves one of the person's current addresses as the delivery address.
 func (s *Sessions) ChooseAddress(ctx context.Context, id, addressID string) error {
+	linked := s.linkCount(id)
 	c, err := s.Addresses(ctx, id)
 	if err != nil {
 		return err
 	}
 	for _, a := range c.Addresses {
 		if a.ID == addressID {
-			return s.store.Update(id, func(r *Record) error {
-				r.Settings.AddressID, r.Settings.AddressName = a.ID, a.Name
-				return nil
-			})
+			return s.choose(id, linked, func(set *Settings) { set.AddressID, set.AddressName = a.ID, a.Name })
 		}
 	}
 	return ErrNoSuchChoice
@@ -104,6 +102,7 @@ func (s *Sessions) ChooseCard(ctx context.Context, id, cardID string) error {
 			return nil
 		})
 	}
+	linked := s.linkCount(id)
 	c, err := s.Cards(ctx, id)
 	if err != nil {
 		return err
@@ -113,13 +112,28 @@ func (s *Sessions) ChooseCard(ctx context.Context, id, cardID string) error {
 	}
 	for _, card := range c.Cards {
 		if card.ID == cardID && card.Enabled {
-			return s.store.Update(id, func(r *Record) error {
-				r.Settings.CardID, r.Settings.CardLabel = card.ID, card.Label()
-				return nil
-			})
+			return s.choose(id, linked, func(set *Settings) { set.CardID, set.CardLabel = card.ID, card.Label() })
 		}
 	}
 	return ErrNoSuchChoice
+}
+
+func (s *Sessions) linkCount(id string) int {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.links[id]
+}
+
+// choose saves a choice made from a list read when the account had been linked that many times; a
+// list from before a new link may be another Wolt account's.
+func (s *Sessions) choose(id string, linked int, set func(*Settings)) error {
+	return s.store.Update(id, func(r *Record) error {
+		if s.linkCount(id) != linked {
+			return ErrNoSuchChoice
+		}
+		set(&r.Settings)
+		return nil
+	})
 }
 
 func newest(bs []wolt.Basket) (wolt.Basket, bool) {
