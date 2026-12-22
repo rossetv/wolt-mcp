@@ -1207,7 +1207,7 @@ func TestAHistoryOrderWithNoPaymentTimeIsNoProof(t *testing.T) {
 		store string // whose orders have no payment time
 		says  string
 	}{
-		"an order at the store":           {northside, "may be that order"},
+		"an order at the store":           {northside, "without a date"},
 		"the oldest order of a full page": {cornerID, "does not go back"},
 	} {
 		t.Run(name, func(t *testing.T) {

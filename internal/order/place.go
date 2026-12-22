@@ -479,6 +479,8 @@ func (p *Placer) noLaterOrder(ctx context.Context, account string, a accounts.At
 		}
 	}
 	later, short := "", false
+	// untold is an order at the store that cannot be placed in time, and lacking says what Wolt keeps back.
+	untold, lacking := "", ""
 	before := a.StartedAt.Add(-clockSkew)
 	err = p.session(ctx, account, func(ctx context.Context, tok string) error {
 		hist, more, err := p.Wolt.HistoryPage(ctx, tok, historyChecked)
@@ -490,6 +492,11 @@ func (p *Placer) noLaterOrder(ctx context.Context, account string, a accounts.At
 				continue
 			}
 			t, err := p.Wolt.OrderByID(ctx, tok, o.ID)
+			var status *wolt.StatusError
+			if errors.As(err, &status) && status.Status == http.StatusNotFound {
+				untold, lacking = o.ID, "details"
+				return nil
+			}
 			if err != nil {
 				return err
 			}
@@ -497,7 +504,11 @@ func (p *Placer) noLaterOrder(ctx context.Context, account string, a accounts.At
 				return nil
 			}
 			if t.StatusCode != "rejected" && t.StatusCode != "cancelled" {
-				later = o.ID
+				if t.PlacedAt.IsZero() {
+					untold, lacking = o.ID, "a date"
+				} else {
+					later = o.ID
+				}
 				return nil
 			}
 		}
@@ -525,6 +536,15 @@ func (p *Placer) noLaterOrder(ctx context.Context, account string, a accounts.At
 	if err != nil {
 		return &Refusal{Verb: VerbResolve, Reason: "the order history could not be checked for that order",
 			Advice: "Try again shortly, or call resolve_order with ordered: that never sends anything, and it is the safe choice when unsure."}
+	}
+	if untold != "" {
+		return &Refusal{Verb: VerbResolve, Reason: fmt.Sprintf(
+			"the order history lists %s at this store without %s, so it cannot be told whether it was made since the unclear order was started",
+			named("order", untold), lacking),
+			Advice: "Ask the person to look in the Wolt app. If the unclear order is there, or you cannot tell, call resolve_order with ordered: " +
+				"that never sends anything, and ordering here opens again once the basket at this store is gone. If they find no such order, " +
+				"do not record it as ordered: it cannot be recorded as not ordered here while that order is listed without " + lacking +
+				", so this server keeps ordering at this store blocked, and the person can order in the Wolt app."}
 	}
 	if later != "" {
 		return &Refusal{Verb: VerbResolve, Reason: fmt.Sprintf(
