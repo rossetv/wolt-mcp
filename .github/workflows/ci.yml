@@ -113,8 +113,7 @@ jobs:
 
   secret-scan:
     name: Secret scan (gitleaks)
-    if: github.event_name == 'pull_request' && needs.changes.outputs.code == 'true'
-    needs: changes
+    if: github.event_name == 'pull_request'
     runs-on: ubuntu-latest
 
     steps:
