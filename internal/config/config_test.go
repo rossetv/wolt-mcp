@@ -1,6 +1,9 @@
 package config
 
 import (
+	"bytes"
+	"encoding/base64"
+	"encoding/hex"
 	"errors"
 	"os"
 	"path/filepath"
@@ -174,5 +177,44 @@ func TestAKeyReachedThroughASymlinkIntoTheDataFolderIsRefused(t *testing.T) {
 	_, err := run(t, Web, env)
 	if err == nil || !strings.Contains(err.Error(), "KEY_FILE is wrong") {
 		t.Fatalf("a key inside the data folder by symlink was accepted: %v", err)
+	}
+}
+
+func TestAKeyPutWhereItsFilesPathBelongsIsRefusedUnprinted(t *testing.T) {
+	key := bytes.Repeat([]byte{0xfb}, 32) // a byte that differs between the two base64 alphabets
+	for name, value := range map[string]string{
+		"hex":              hex.EncodeToString(key),
+		"base64":           base64.StdEncoding.EncodeToString(key),
+		"base64 unpadded":  base64.RawStdEncoding.EncodeToString(key),
+		"base64 URL":       base64.URLEncoding.EncodeToString(key),
+		"base64 URL bare":  base64.RawURLEncoding.EncodeToString(key),
+		"space around hex": " " + hex.EncodeToString(key) + "\n",
+	} {
+		for mode, label := range map[Mode]string{Web: "web", Local: "local"} {
+			t.Run(name+" "+label, func(t *testing.T) {
+				env := webEnv()
+				env["WOLT_MCP_KEY_FILE"] = value
+				_, err := run(t, mode, env)
+				if err == nil || !strings.Contains(err.Error(), "WOLT_MCP_KEY_FILE is wrong") {
+					t.Fatalf("got %v", err)
+				}
+				if strings.Contains(err.Error(), strings.TrimSpace(value)[:8]) {
+					t.Fatal("the error holds part of the value")
+				}
+			})
+		}
+	}
+}
+
+func TestAKeyFileNamedLikeAKeyIsAcceptedOnceItExists(t *testing.T) {
+	t.Chdir(t.TempDir())
+	name := hex.EncodeToString(bytes.Repeat([]byte{0xfb}, 32))
+	if err := os.WriteFile(name, nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	env := webEnv()
+	env["WOLT_MCP_KEY_FILE"] = name
+	if _, err := run(t, Web, env); err != nil {
+		t.Fatal(err)
 	}
 }

@@ -3,6 +3,8 @@
 package config
 
 import (
+	"encoding/base64"
+	"encoding/hex"
 	"errors"
 	"fmt"
 	"net/url"
@@ -130,6 +132,12 @@ func load(getenv func(string) string, userConfigDir func() (string, error), mode
 	}
 	c.DataDir = str("DATA_DIR", dataDir)
 	c.KeyFile = str("KEY_FILE", keyFile)
+	// A key given where its file's path belongs would be shown, and used to name files, as a path.
+	if v := get("KEY_FILE"); isKey(v) {
+		if _, err := os.Stat(v); err != nil {
+			bad("WOLT_MCP_KEY_FILE is wrong: it must be the path of a file holding the key, not the key itself")
+		}
+	}
 	if inside(c.DataDir, c.KeyFile) {
 		bad("WOLT_MCP_KEY_FILE is wrong: it must be outside WOLT_MCP_DATA_DIR, so a copy of the data never carries the key")
 	}
@@ -150,6 +158,20 @@ func load(getenv func(string) string, userConfigDir func() (string, error), mode
 		return Config{}, errors.Join(problems...)
 	}
 	return c, nil
+}
+
+// isKey reports whether value reads as a master key, by the same rules as vault.LoadKeyFile.
+func isKey(value string) bool {
+	text := strings.TrimSpace(value)
+	if key, err := hex.DecodeString(text); err == nil {
+		return len(key) == 32
+	}
+	for _, enc := range []*base64.Encoding{base64.StdEncoding, base64.RawStdEncoding, base64.URLEncoding, base64.RawURLEncoding} {
+		if key, err := enc.DecodeString(text); err == nil {
+			return len(key) == 32
+		}
+	}
+	return false
 }
 
 // inside reports whether path is dir or under it, after making both absolute.
