@@ -25,6 +25,9 @@ func (g rig) visit(t *testing.T, path string) string {
 	req.Header.Set(access.Header, proof)
 	w := httptest.NewRecorder()
 	g.h.ServeHTTP(w, req)
+	if w.Code != http.StatusOK {
+		t.Fatalf("GET %s: status %d\n%s", path, w.Code, w.Body.String())
+	}
 	return w.Body.String()
 }
 
