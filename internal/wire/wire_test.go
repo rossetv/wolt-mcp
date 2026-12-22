@@ -56,13 +56,13 @@ func newOrderingApp(t *testing.T, ordering bool) (*App, *devwolt.Server) {
 		t.Fatal(err)
 	}
 	pretendWolt := devwolt.New(devwolt.Options{})
-	fake := httptest.NewServer(pretendWolt)
-	t.Cleanup(fake.Close)
 	cfg := config.Config{Mode: config.Web, Site: "https://wolt.example.test", Team: team,
 		AudienceSite: audiences[access.Site], AudienceMCP: audiences[access.MCP], Language: "en", MaxAccounts: 5,
 		IdleAfter: time.Hour, PurgeAfter: 2 * time.Hour, DataDir: dir, KeyFile: key, Ordering: ordering, QuoteTTL: 5 * time.Minute}
 	opts := []wolt.Option{wolt.WithLimiter(wolt.NewLimiter(1000, 1000, time.Now))}
-	for _, h := range []wolt.Host{wolt.HostRestaurant, wolt.HostConsumer, wolt.HostAuth, wolt.HostPayment} {
+	for h, name := range woltHosts {
+		fake := httptest.NewServer(asHost(t, name, pretendWolt))
+		t.Cleanup(fake.Close)
 		opts = append(opts, wolt.WithBaseURL(h, fake.URL))
 	}
 	app, err := New(cfg, Options{Log: slog.New(slog.NewTextHandler(io.Discard, nil)), Wolt: opts})
@@ -70,6 +70,35 @@ func newOrderingApp(t *testing.T, ordering bool) (*App, *devwolt.Server) {
 		t.Fatal(err)
 	}
 	return app, pretendWolt
+}
+
+var woltHosts = map[wolt.Host]string{
+	wolt.HostRestaurant: devwolt.HostRestaurant, wolt.HostConsumer: devwolt.HostConsumer,
+	wolt.HostAuth: devwolt.HostAuth, wolt.HostPayment: devwolt.HostPayment,
+}
+
+// asHost is one of Wolt's hosts on an address of its own: the stand-in hears the request under that
+// host's name and so has no answer for another host's path, which fails the test even where the code
+// under test would carry on without the answer.
+func asHost(t *testing.T, name string, standIn http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		r.Host = name
+		seen := &statusWriter{ResponseWriter: w}
+		standIn.ServeHTTP(seen, r)
+		if seen.status == http.StatusNotFound {
+			t.Errorf("%s has no answer for %s %s", name, r.Method, r.URL.Path)
+		}
+	})
+}
+
+type statusWriter struct {
+	http.ResponseWriter
+	status int
+}
+
+func (w *statusWriter) WriteHeader(status int) {
+	w.status = status
+	w.ResponseWriter.WriteHeader(status)
 }
 
 func do(t *testing.T, h http.Handler, method, path, body, proof string) *httptest.ResponseRecorder {
@@ -264,6 +293,12 @@ func TestAPreparedOrderIsPlacedOnceEvenWhenAskedTwice(t *testing.T) {
 	}); err != nil {
 		t.Fatal(err)
 	}
+	if out, failed := tool(t, web, "find_stores", `{"query":"market"}`); failed {
+		t.Fatalf("stores: %v", out)
+	}
+	if out, failed := tool(t, web, "search_items", `{"store":"northside-market","searches":["milk"]}`); failed {
+		t.Fatalf("items: %v", out)
+	}
 	if out, failed := tool(t, web, "update_basket", `{"store":"northside-market","lines":[{"item_id":"8d3adf81d8bd50a1bfaf646f","quantity":8}]}`); failed {
 		t.Fatalf("basket: %v", out)
 	}
@@ -273,14 +308,29 @@ func TestAPreparedOrderIsPlacedOnceEvenWhenAskedTwice(t *testing.T) {
 		t.Fatalf("prepare: %v", q)
 	}
 	args, _ := json.Marshal(map[string]any{"code": q["code"], "store_id": q["store_id"], "total": q["total"]})
+	var orderID any
 	for i := range 2 {
 		out, failed := tool(t, web, "place_order", string(args))
 		if failed || out["status"] != "placed" || out["order_id"] == "" {
 			t.Fatalf("place %d: %v %v", i, failed, out)
 		}
+		orderID = out["order_id"]
 	}
 	if n := len(pretendWolt.Purchases()); n != 1 {
 		t.Fatalf("%d purchases were sent, want 1", n)
+	}
+	track, _ := json.Marshal(map[string]any{"order_id": orderID})
+	for name, args := range map[string]string{"order_history": `{}`, "track_order": string(track)} {
+		if out, failed := tool(t, web, name, args); failed {
+			t.Errorf("%s: %v", name, out)
+		}
+	}
+	reached := map[string]bool{}
+	for _, c := range pretendWolt.Calls() {
+		reached[c.Host] = true
+	}
+	if len(reached) != len(woltHosts) {
+		t.Errorf("the flow must reach every host, and reached %v", reached)
 	}
 }
 
