@@ -48,6 +48,8 @@ type env struct {
 	// beforeToken, when set, runs once before the next token call reaches the fake Wolt.
 	beforeToken atomic.Pointer[func()]
 	hook        atomic.Pointer[pathHook]
+	// everyToken, when set, runs before each token call reaches the fake Wolt.
+	everyToken atomic.Pointer[func()]
 }
 
 type pathHook struct {
@@ -64,6 +66,9 @@ func newEnv(t *testing.T) *env {
 	ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.URL.Path == tokenPath {
 			if f := e.beforeToken.Swap(nil); f != nil {
+				(*f)()
+			}
+			if f := e.everyToken.Load(); f != nil {
 				(*f)()
 			}
 		}
@@ -838,7 +843,20 @@ func TestTwoAccountsRefreshingAtOnceEachGetTheirOwnToken(t *testing.T) {
 		t.Fatal(err)
 	}
 	e.clk.Advance(time.Hour)
-	e.dev.Delay(50 * time.Millisecond)
+	// Neither token call is answered until both are at Wolt.
+	var arrived atomic.Int32
+	both := make(chan struct{})
+	meet := func() {
+		if arrived.Add(1) == 2 {
+			close(both)
+		}
+		select {
+		case <-both:
+		case <-time.After(5 * time.Second):
+			t.Error("the two refreshes were not at Wolt at once")
+		}
+	}
+	e.everyToken.Store(&meet)
 	ids := []string{e.id, other}
 	got := make([]string, len(ids))
 	var wg sync.WaitGroup
