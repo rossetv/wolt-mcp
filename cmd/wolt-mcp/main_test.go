@@ -6,6 +6,7 @@ import (
 	"errors"
 	"io"
 	"log/slog"
+	"maps"
 	"net"
 	"net/http"
 	"net/http/httptest"
@@ -166,6 +167,73 @@ func TestTheLocalOrderingSettingIsTheOnePersonsOptIn(t *testing.T) {
 	}
 }
 
+// linkLocal links the local account to the pretend Wolt.
+func linkLocal(t *testing.T) {
+	t.Helper()
+	in := strings.NewReader("https://wolt.com/en/me/magic_login?token=" + devwolt.DevSignInToken + "\n")
+	if err := run(t.Context(), []string{"link"}, in, io.Discard, quiet); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// snapshot reads every file of the local account's folder.
+func snapshot(t *testing.T, dir string) map[string]string {
+	t.Helper()
+	entries, err := os.ReadDir(filepath.Join(dir, "accounts"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	files := map[string]string{}
+	for _, e := range entries {
+		b, err := os.ReadFile(filepath.Join(dir, "accounts", e.Name()))
+		if err != nil {
+			t.Fatal(err)
+		}
+		files[e.Name()] = string(b)
+	}
+	return files
+}
+
+func TestASavedAccountTheKeyCannotOpenIsRefusedAndLeftAlone(t *testing.T) {
+	for name, spoil := range map[string]func(t *testing.T, key string){
+		"another key": func(t *testing.T, key string) {
+			if err := os.Remove(key); err != nil {
+				t.Fatal(err)
+			}
+			if err := vault.GenerateKeyFile(key); err != nil {
+				t.Fatal(err)
+			}
+		},
+		"no key": func(t *testing.T, key string) {
+			if err := os.Remove(key); err != nil {
+				t.Fatal(err)
+			}
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			dir := localEnv(t)
+			linkLocal(t)
+			key := os.Getenv("WOLT_MCP_KEY_FILE")
+			spoil(t, key)
+			before := snapshot(t, dir)
+			keyBefore, _ := os.ReadFile(key)
+			for _, args := range [][]string{{"link"}, {"stdio"}, {"set", "limit", "20", "EUR"}} {
+				in := strings.NewReader("https://wolt.com/en/me/magic_login?token=" + devwolt.DevSignInToken + "\n")
+				err := run(t.Context(), args, in, io.Discard, quiet)
+				if err == nil || !strings.Contains(err.Error(), "put the right key back") {
+					t.Errorf("%v: got %v", args, err)
+				}
+			}
+			if !maps.Equal(before, snapshot(t, dir)) {
+				t.Error("the account folder was written to")
+			}
+			if keyAfter, _ := os.ReadFile(key); !bytes.Equal(keyBefore, keyAfter) {
+				t.Error("a key was made")
+			}
+		})
+	}
+}
+
 // renewal waits until the pretend Wolt is asked for new tokens.
 func renewal(t *testing.T, pretend *devwolt.Server, after int) {
 	t.Helper()
@@ -192,10 +260,7 @@ func stale(t *testing.T, store *accounts.Store, id string) (refresh string) {
 
 func TestALocalCommandStoresARenewalUnderWayBeforeItEnds(t *testing.T) {
 	_, pretend := localWolt(t)
-	in := strings.NewReader("https://wolt.com/en/me/magic_login?token=" + devwolt.DevSignInToken + "\n")
-	if err := run(t.Context(), []string{"link"}, in, io.Discard, quiet); err != nil {
-		t.Fatal(err)
-	}
+	linkLocal(t)
 	var old string
 	var store *accounts.Store
 	err := local(t.Context(), quiet, func(app *wire.App) error {

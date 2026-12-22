@@ -21,6 +21,7 @@ import (
 	"net/http"
 	"os"
 	"os/signal"
+	"path/filepath"
 	"runtime/debug"
 	"strings"
 	"syscall"
@@ -194,14 +195,22 @@ func healthURL(listen string) string {
 }
 
 // local wires the one-account mode and runs fn. The key file must already exist.
+// A saved account that will not open is refused, and nothing is written.
 func local(ctx context.Context, log *slog.Logger, fn func(*wire.App) error) error {
 	cfg, err := config.Load(config.Local)
 	if err != nil {
 		return fmt.Errorf("the settings are not all right:\n%w", err)
 	}
+	if err := keyLost(cfg); err != nil {
+		return err
+	}
 	app, err := wire.New(cfg, wire.Options{Log: log, Wolt: woltOptions})
 	if err != nil {
 		return fmt.Errorf("%w: run wolt-mcp link first", err)
+	}
+	// Create would set an unreadable record aside and start an empty one, losing the orders it remembers.
+	if _, err := app.Store.Get(accounts.LocalID); errors.Is(err, accounts.ErrUnreadable) {
+		return cannotOpen(cfg)
 	}
 	if err := app.Store.Create(accounts.LocalID, time.Now()); err != nil {
 		return err
@@ -221,11 +230,38 @@ func local(ctx context.Context, log *slog.Logger, fn func(*wire.App) error) erro
 	return fn(app)
 }
 
+// recordFile is where the store keeps the local account.
+func recordFile(cfg config.Config) string {
+	return filepath.Join(cfg.DataDir, "accounts", accounts.LocalID+".json")
+}
+
+func cannotOpen(cfg config.Config) error {
+	return fmt.Errorf("the key file does not match the saved account, or the account file is damaged: "+
+		"put the right key back, or move %s away to start again", recordFile(cfg))
+}
+
+// keyLost refuses a missing key file while an account saved with it is still there.
+func keyLost(cfg config.Config) error {
+	if _, err := os.Stat(cfg.KeyFile); !errors.Is(err, os.ErrNotExist) {
+		return nil
+	}
+	switch _, err := os.Stat(recordFile(cfg)); {
+	case errors.Is(err, os.ErrNotExist):
+		return nil
+	case err != nil:
+		return err
+	}
+	return cannotOpen(cfg)
+}
+
 // link reads one sign-in link or refresh cookie from in, never from the arguments, which others can see.
 func link(ctx context.Context, in io.Reader, out io.Writer, log *slog.Logger) error {
 	cfg, err := config.Load(config.Local)
 	if err != nil {
 		return fmt.Errorf("the settings are not all right:\n%w", err)
+	}
+	if err := keyLost(cfg); err != nil {
+		return err
 	}
 	if _, err := os.Stat(cfg.KeyFile); errors.Is(err, os.ErrNotExist) {
 		if err := vault.GenerateKeyFile(cfg.KeyFile); err != nil {
