@@ -45,10 +45,10 @@ type orderItemView struct {
 type orderView struct {
 	OrderID      string          `json:"order_id"`
 	StoreID      string          `json:"store_id"`
-	Store        string          `json:"store,omitempty"`  // what search_items and update_basket take as store
+	Store        string          `json:"store,omitempty"`      // what search_items and update_basket take as store
 	Placed       *Untrusted      `json:"placed,omitempty"`     // date and time, local, from Wolt's list
 	PlacedUTC    string          `json:"placed_utc,omitempty"` // only Wolt's order details give an exact time
-	Status       Untrusted       `json:"status"`           // in Wolt's words
+	Status       Untrusted       `json:"status"`               // in Wolt's words
 	OnItsWay     bool            `json:"on_its_way"`
 	ArrivesInMin *Untrusted      `json:"expected_arrival_minutes,omitempty"`
 	DeliveryCode *Untrusted      `json:"delivery_code,omitempty"`
