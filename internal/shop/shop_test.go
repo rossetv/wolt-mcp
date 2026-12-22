@@ -1,8 +1,12 @@
 package shop
 
 import (
+	"bytes"
 	"context"
+	"io"
+	"net/http"
 	"net/http/httptest"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -30,8 +34,18 @@ type env struct {
 
 func newEnv(t *testing.T) env {
 	t.Helper()
+	return newEnvVia(t, nil)
+}
+
+// newEnvVia is newEnv with a hook in front of the dev Wolt server.
+func newEnvVia(t *testing.T, hook func(http.Handler) http.Handler) env {
+	t.Helper()
 	fake := devwolt.New(devwolt.Options{})
-	ts := httptest.NewServer(fake)
+	var h http.Handler = fake
+	if hook != nil {
+		h = hook(h)
+	}
+	ts := httptest.NewServer(h)
 	t.Cleanup(ts.Close)
 	var opts []wolt.Option
 	for _, h := range []wolt.Host{wolt.HostRestaurant, wolt.HostConsumer, wolt.HostAuth, wolt.HostPayment} {
@@ -180,5 +194,50 @@ func TestQuoteWithoutABillKeepsTheBasket(t *testing.T) {
 	}
 	if bill.Priced || len(bill.Basket.Items) != 1 || bill.Subtotal.Amount != 149 || !bill.MinKnown {
 		t.Fatalf("%+v", bill)
+	}
+}
+
+// inKazakhstan is the stand-in with its stores in Kazakhstan; it keeps the last checkout request.
+func inKazakhstan(asked *string) func(http.Handler) http.Handler {
+	return func(next http.Handler) http.Handler {
+		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			if strings.HasSuffix(r.URL.Path, "/pages/checkout") {
+				body, _ := io.ReadAll(r.Body)
+				*asked, r.Body = string(body), io.NopCloser(bytes.NewReader(body))
+			}
+			rec := httptest.NewRecorder()
+			next.ServeHTTP(rec, r)
+			w.WriteHeader(rec.Code)
+			_, _ = w.Write([]byte(strings.NewReplacer(`"currency":"EUR"`, `"currency":"KZT"`,
+				`"country":"FIN"`, `"country":"KAZ"`).Replace(rec.Body.String())))
+		})
+	}
+}
+
+func TestQuoteTakesTheCurrencyFromTheStoreWhenTheBasketHasNone(t *testing.T) {
+	var asked string
+	e := newEnvVia(t, inKazakhstan(&asked))
+	ctx := context.Background()
+	kzt := Venue{ID: northside, Slug: "northside-market", Currency: "KZT"}
+	if _, _, err := Update(ctx, e.c, e.tok, "a", kzt, []Line{{ItemID: milkID, Quantity: 2}}); err != nil {
+		t.Fatal(err)
+	}
+	b := e.basket(t)
+	if b.Currency != "" || b.Country != "KAZ" {
+		t.Fatalf("the baskets page gives the country alone: %+v", b)
+	}
+	b.Country = ""
+	bill, err := Quote(ctx, e.c, e.tok, b, home)
+	if err != nil || !bill.Priced || !bill.MinKnown {
+		t.Fatalf("%v %+v", err, bill)
+	}
+	for _, m := range []wolt.Money{bill.Subtotal, bill.Minimum, bill.Short, bill.Checkout.Total} {
+		if m.Currency != "KZT" {
+			t.Errorf("currency of %+v", m)
+		}
+	}
+	if bill.Basket.Currency != "KZT" || bill.Basket.Country != "KAZ" ||
+		!strings.Contains(asked, `"currency":"KZT"`) || !strings.Contains(asked, `"country":"KAZ"`) {
+		t.Errorf("basket %+v asked %s", bill.Basket, asked)
 	}
 }

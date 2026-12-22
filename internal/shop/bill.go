@@ -26,7 +26,8 @@ type Bill struct {
 	Short    wolt.Money
 }
 
-// Quote prices the basket for delivery to addr, with no payment method. A failure of Wolt to give
+// Quote prices the basket for delivery to addr, with no payment method. A basket with no currency
+// takes the store's, and the returned Bill carries it. A failure of Wolt to give
 // the bill or the minimum order leaves those parts unset and is not an error; a refused token or a
 // cancelled context is returned, so the caller can refresh and try again.
 func Quote(ctx context.Context, c *wolt.Client, tok string, b wolt.Basket, addr wolt.Address) (Bill, error) {
@@ -35,16 +36,26 @@ func Quote(ctx context.Context, c *wolt.Client, tok string, b wolt.Basket, addr 
 		sum += l.Price
 	}
 	bill := Bill{Basket: b, Subtotal: wolt.Money{Amount: sum, Currency: b.Currency}}
-	if b.Currency == "" || b.Slug == "" {
+	if b.Slug == "" {
 		return bill, nil
 	}
 
 	info, err := c.VenueDynamic(ctx, tok, b.Slug, addr.Lat, addr.Lon)
-	if err != nil {
-		if fatal(ctx, err) {
-			return bill, err
+	if err != nil && fatal(ctx, err) {
+		return bill, err
+	}
+	// Wolt's baskets page carries no currency; the store page does.
+	if b.Currency == "" {
+		if info.Currency == "" {
+			return bill, nil
 		}
-	} else if info.OrderMinimum.Currency == b.Currency {
+		b.Currency = info.Currency
+		if b.Country == "" {
+			b.Country = info.Country
+		}
+		bill.Basket, bill.Subtotal.Currency = b, b.Currency
+	}
+	if err == nil && info.OrderMinimum.Currency == b.Currency {
 		bill.MinKnown, bill.Minimum = true, info.OrderMinimum
 		bill.Short = wolt.Money{Currency: b.Currency}
 		if gap := info.OrderMinimum.Amount - sum; gap > 0 {

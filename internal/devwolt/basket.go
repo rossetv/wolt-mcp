@@ -58,7 +58,7 @@ func (s *Server) basketsJSON() map[string]any {
 		}
 		out = append(out, map[string]any{"id": b.id, "total": euro(b.subtotal()), "timestamp_updated": b.updated, "items": items,
 			"venue": map[string]any{"id": b.venue.id, "name": b.venue.name, "slug": b.venue.slug, "country": "FIN",
-				"city_slug": "helsinki", "currency": "EUR", "language": "en", "product_line": "grocery", "available": true}})
+				"city_slug": "helsinki", "language": "en", "product_line": "grocery", "available": true}})
 	}
 	return map[string]any{"baskets": out}
 }

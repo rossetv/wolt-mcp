@@ -190,8 +190,10 @@ func viewBaskets(ctx context.Context, c *Call, in viewIn) (any, string, error) {
 			}
 			var bill shop.Bill
 			_, known := wolt.CurrencyExponent(b.Currency)
-			capped := known && haveAddr && priced >= maxPriced
-			if known && haveAddr && priced < maxPriced {
+			// An empty currency is not an unknown one: the quote takes the store's.
+			priceable := known || b.Currency == ""
+			capped := priceable && haveAddr && priced >= maxPriced
+			if priceable && haveAddr && priced < maxPriced {
 				priced++
 				if bill, err = d.Shop.Quote(ctx, tok, b, addr); err != nil {
 					return err
@@ -210,7 +212,7 @@ func viewBaskets(ctx context.Context, c *Call, in viewIn) (any, string, error) {
 			case capped:
 				skipped++
 				v.Message = "Not priced here, to keep the answer short; ask for this store alone to see its bill."
-			case known && !haveAddr && len(b.Items) > 0:
+			case priceable && !haveAddr && len(b.Items) > 0:
 				v.Message = "There is no saved delivery address, so the fees are not worked out; add one in the Wolt app."
 			}
 			out.Baskets = append(out.Baskets, v)
