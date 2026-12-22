@@ -125,8 +125,14 @@ func (w *world) DeleteBaskets(ctx context.Context, tok string, ids []string) err
 
 func newWorld(t *testing.T) *world {
 	t.Helper()
+	return newWorldVia(t, func(h http.Handler) http.Handler { return h })
+}
+
+// newWorldVia is newWorld with a hook in front of the dev Wolt server.
+func newWorldVia(t *testing.T, hook func(http.Handler) http.Handler) *world {
+	t.Helper()
 	fake := devwolt.New(devwolt.Options{})
-	ts := httptest.NewServer(fake)
+	ts := httptest.NewServer(hook(fake))
 	t.Cleanup(ts.Close)
 	var opts []wolt.Option
 	for _, h := range []wolt.Host{wolt.HostRestaurant, wolt.HostConsumer, wolt.HostAuth, wolt.HostPayment} {
@@ -1407,5 +1413,38 @@ func TestAnyDatedOrderNearTheEndOfAFullPageShowsHowFarItReaches(t *testing.T) {
 				t.Fatal(err)
 			}
 		})
+	}
+}
+
+// inKazakhstan is the stand-in with its stores in Kazakhstan.
+func inKazakhstan(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		rec := httptest.NewRecorder()
+		next.ServeHTTP(rec, r)
+		w.WriteHeader(rec.Code)
+		_, _ = w.Write([]byte(strings.NewReplacer(`"currency":"EUR"`, `"currency":"KZT"`,
+			`"country":"FIN"`, `"country":"KAZ"`).Replace(rec.Body.String())))
+	})
+}
+
+func TestATengeBasketWithNoCurrencyIsPreparedAndPlaced(t *testing.T) {
+	t.Parallel()
+	w := newWorldVia(t, inKazakhstan)
+	w.acc.rec.Settings.Limit = &wolt.Money{Amount: 100000, Currency: "KZT"}
+	venue := shop.Venue{ID: northside, Slug: "northside-market", Currency: "KZT"}
+	if _, _, err := shop.Update(context.Background(), w.c, w.acc.tok, "acct", venue, []shop.Line{{ItemID: milk, Quantity: 8}}); err != nil {
+		t.Fatal(err)
+	}
+	q := w.prepare(t, northside)
+	if q.Total.Currency != "KZT" || q.Bill.Basket.Currency != "KZT" {
+		t.Fatalf("quote in %q for a basket in %q", q.Total.Currency, q.Bill.Basket.Currency)
+	}
+	res, err := w.place(q)
+	if err != nil || res.Status != StatusPlaced || res.Charged != q.Total {
+		t.Fatalf("%+v, %v", res, err)
+	}
+	sent := w.fake.Purchases()
+	if len(sent) != 1 || !strings.Contains(string(sent[0]), `"currency":"KZT"`) || !strings.Contains(string(sent[0]), `/kaz/`) {
+		t.Fatalf("sent %s", sent)
 	}
 }

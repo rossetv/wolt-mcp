@@ -171,6 +171,8 @@ func (p *Preparer) build(ctx context.Context, tok, account string, v shop.Venue,
 	if !bill.Priced {
 		return Quote{}, refuse("Wolt did not give a bill for this basket")
 	}
+	// The bill's basket has the store's currency where Wolt's baskets page gives none.
+	b = bill.Basket
 	if bill.MinKnown && bill.Short.Amount > 0 {
 		return Quote{}, refuse("the basket is below the store's minimum order")
 	}
