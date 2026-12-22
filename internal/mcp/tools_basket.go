@@ -235,7 +235,7 @@ func viewBaskets(ctx context.Context, c *Call, in viewIn) (any, string, error) {
 }
 
 type clearIn struct {
-	Stores []string `json:"stores,omitempty" jsonschema:"store fields from find_stores whose baskets to remove; not with all"`
+	Stores []string `json:"stores,omitempty" jsonschema:"the store field from find_stores of each store whose basket to remove; not with all"`
 	All    bool     `json:"all,omitempty" jsonschema:"remove every open basket"`
 }
 
