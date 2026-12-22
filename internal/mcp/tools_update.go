@@ -184,6 +184,7 @@ func updateAnswer(ctx context.Context, c *Call, store string, asked []shop.Outco
 	}
 	marked := []basketView{view}
 	warning := markUnclear(ctx, c, marked)
+	warning += markHeld(ctx, c, marked)
 	view = marked[0]
 	out := updateOut{Store: store, Results: make([]lineResult, len(asked)), Basket: view}
 	said := "Basket at " + store + "."

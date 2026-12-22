@@ -117,6 +117,25 @@ func words(o updateOut) map[string]string {
 	return m
 }
 
+func TestUpdateSaysToCheckTheHistoryWhileOrderingIsHeld(t *testing.T) {
+	t.Parallel()
+	const want = "check the Wolt order history before paying or ordering again."
+	c := updEnv(t, &updAccounts{})
+	c.d.OrderingHeld = func(string) error {
+		return &accounts.HeldError{Until: time.Date(2026, 12, 23, 9, 30, 0, 0, time.UTC)}
+	}
+
+	out, said, err := updateBasket(t.Context(), c, UpdateIn{Store: updStore, Lines: []UpdateLine{{ItemID: updMilk, Quantity: qty(1)}}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, got := range []string{said, out.(updateOut).Basket.Warning} {
+		if !strings.Contains(got, want) {
+			t.Errorf("held: %q", got)
+		}
+	}
+}
+
 func TestUpdateSaysOneWordForEachLineAndOneBadLineStopsNoOther(t *testing.T) {
 	t.Parallel()
 	c := updEnv(t, &updAccounts{})
