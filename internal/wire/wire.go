@@ -137,8 +137,10 @@ func (a *App) Web() (http.Handler, error) {
 		return nil, err
 	}
 	mux := http.NewServeMux()
-	mux.Handle("/mcp", mcp.Handler(a.Deps))
-	mux.Handle("/", page)
+	limit := mcp.NewLimit(a.Deps)
+	mux.Handle("/mcp", limit.Handler(access.MCP, mcp.Handler(a.Deps)))
+	mux.Handle("/", limit.Handler(access.Site, page))
+	mux.Handle("/static/", page) // files from memory, so they take no seat
 	return mux, nil
 }
 
