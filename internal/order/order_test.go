@@ -521,3 +521,12 @@ func TestAFailedRequestToPriceAnOrderNamesItsStepAndARejectedTokenIsStillRefresh
 		}
 	}
 }
+
+func TestALimitInAnotherCurrencyPointsToSettingOneThatThePersonChooses(t *testing.T) {
+	t.Parallel()
+	f := happy()
+	f.set.Limit = &wolt.Money{Amount: 5000, Currency: "KZT"}
+	p, _ := prep(f)
+	_, err := p.Prepare(context.Background(), "acc", venue)
+	refusedAs(t, err, VerbPrepare, "limit is in KZT", "this order is in EUR", "set_order_limit", "limit in EUR", "person says the amount")
+}
