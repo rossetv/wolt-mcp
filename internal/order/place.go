@@ -232,7 +232,7 @@ func (p *Placer) Place(ctx context.Context, account, code, storeID string, total
 	}
 	res, ref := p.send(ctx, account, code, fresh, rec)
 	if ref != nil {
-		taken.Record(ref.Reason)
+		taken.Record(ref)
 		return Result{}, ref
 	}
 	taken.Record(res)
@@ -245,6 +245,9 @@ func usedAnswer(prior any) (Result, error) {
 	case Result:
 		r.Reused = true
 		return r, nil
+	case *Refusal:
+		again := *r
+		return Result{}, &again
 	case string:
 		return Result{}, refusePlace(prepareAgain, "%s", r)
 	}
@@ -564,8 +567,9 @@ func (p *Placer) send(ctx context.Context, account, code string, q Quote, seen a
 	case errors.Is(err, accounts.ErrBasketOrdered):
 		return Result{}, basketOrdered(VerbPlace)
 	case errors.Is(err, accounts.ErrStoreUnsettled), errors.Is(err, accounts.ErrCodeUsed):
-		return Result{}, &Refusal{Verb: VerbPlace, Advice: prepareAgain,
-			Reason: "an earlier order at this store stands in the way, so nothing was sent"}
+		return Result{}, &Refusal{Verb: VerbPlace,
+			Reason: "another order at this store was made or settled while this one was being priced, so nothing was sent by this call",
+			Advice: "Look at order_history and tell the person before preparing anything again: a new order could buy the same things twice."}
 	case err != nil:
 		return Result{Status: StatusNeedsApp, Reason: "the order could not be recorded, so nothing was ordered"}, nil
 	}

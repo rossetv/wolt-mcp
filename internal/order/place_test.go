@@ -1036,7 +1036,11 @@ func TestAnOrderAnotherProcessPlacedWhileThisOneWasPricedStopsThisOne(t *testing
 		}
 	}}
 	_, err = w.place(q)
-	refusedAs(t, err, VerbPlace, "nothing was sent")
+	words := []string{"another order at this store was made or settled", "nothing was sent by this call",
+		"order_history", "tell the person before preparing"}
+	refusedAs(t, err, VerbPlace, words...)
+	_, err = w.place(q) // the code used again must not fall back to asking for a new order
+	refusedAs(t, err, VerbPlace, words...)
 	if n := len(w.fake.Purchases()); n != 1 {
 		t.Fatalf("%d purchases", n)
 	}
