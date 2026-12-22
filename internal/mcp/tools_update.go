@@ -132,7 +132,7 @@ func updateBasket(ctx context.Context, c *Call, in UpdateIn) (any, string, error
 			basket.Currency = info.Currency
 		}
 		// Quote fails only for a refused token or a stopped call; the session refreshes and sets the same lines again.
-		if bill, err = d.Shop.Quote(ctx, tok, basket, addr); err != nil {
+		if bill, err = d.Shop.Quote(shop.WithStorePage(ctx, info), tok, basket, addr); err != nil {
 			return atStep("the bill", err)
 		}
 		return nil

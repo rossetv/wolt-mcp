@@ -499,3 +499,19 @@ func TestAWoltRequestThatFailsIsNamedInTheAnswerAndTheLog(t *testing.T) {
 		})
 	}
 }
+
+func TestUpdateReadsTheStorePageOnce(t *testing.T) {
+	t.Parallel()
+	wolts := devwolt.New(devwolt.Options{})
+	var pages atomic.Int32
+	c := updEnvVia(t, &updAccounts{}, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if strings.HasSuffix(r.URL.Path, "/dynamic/") {
+			pages.Add(1)
+		}
+		wolts.ServeHTTP(w, r)
+	}))
+	out := runUpdate(t, c, UpdateLine{ItemID: milkID, Quantity: qty(1)})
+	if n := pages.Load(); n != 1 || !out.Basket.Priced {
+		t.Errorf("%d store page reads, priced %v", n, out.Basket.Priced)
+	}
+}
