@@ -5,8 +5,8 @@ on:
     branches: [main]
   pull_request:
     branches: [main]
-  # Weekly rebuild and republish of main's latest commit, from scratch, so the
-  # image picks up base-image security fixes without waiting for a push.
+  # Weekly run of main's latest commit: checks it again and republishes it. The build uses the cache
+  # and digest-pinned bases, so base-image fixes arrive only when Dependabot's new digest is merged.
   schedule:
     - cron: "52 4 * * 1"
 
@@ -330,9 +330,9 @@ jobs:
           docker buildx imagetools inspect "ghcr.io/rossetv/wolt-mcp:sha-${{ github.sha }}"
 
       # Sign by digest, never by tag: a tag can be moved after signing, a
-      # digest cannot. The sha- tag is unique to this commit, so it resolves
-      # to the manifest list pushed above even if a later run has already
-      # moved :latest.
+      # digest cannot. A weekly run or a re-run writes the sha- tag again, but
+      # runs on main never overlap, so here it still names the manifest list
+      # pushed above.
       - name: Resolve manifest list digest
         id: manifest
         env:
