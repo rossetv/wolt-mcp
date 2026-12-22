@@ -10,8 +10,9 @@ on:
   schedule:
     - cron: "52 4 * * 1"
 
-# A new run cancels the one in flight for the same pull request. Runs on main queue instead:
-# one cancelled between pushing the image's tags and signing them would leave an unsigned image.
+# A new run cancels the one in flight for the same pull request. Runs on main are not cancelled,
+# since one stopped between pushing the image's tags and signing them would leave an unsigned image.
+# Only one of them waits its turn, though: a newer one replaces it.
 concurrency:
   group: ci-${{ github.ref }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
@@ -32,26 +33,17 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
         with:
           persist-credentials: false
-          # A pull request's run checks out the merge commit, whose first parent is the base. A
-          # push may bring several commits, so it diffs from the commit main was at before.
-          fetch-depth: ${{ github.event_name == 'push' && 0 || 2 }}
+          # A pull request's run checks out the merge commit, whose first parent is the base.
+          fetch-depth: 2
 
       - name: What changed
         id: select
         env:
           EVENT: ${{ github.event_name }}
-          BEFORE: ${{ github.event.before }}
-          FORCED: ${{ github.event.forced }}
         run: |
           set -o pipefail
-          base=
-          if [ "$EVENT" = pull_request ]; then
-            base=HEAD^1
-          # A new branch (all zeros), a forced push or a commit no longer held run everything.
-          elif [ "$FORCED" != true ] && [ -n "${BEFORE//0/}" ] && git cat-file -e "$BEFORE^{commit}" 2>/dev/null; then
-            base=$BEFORE
-          fi
-          if [ -n "$base" ] && changed="$(git -c core.quotepath=false diff --no-renames --name-only "$base" HEAD)"; then
+          # Only a pull request may skip a check: whatever can be published runs them all.
+          if [ "$EVENT" = pull_request ] && changed="$(git -c core.quotepath=false diff --no-renames --name-only HEAD^1 HEAD)"; then
             echo "$changed"
             # Documentation alone runs no code check.
             if grep -qvE '^(docs/|.*\.md$|LICENSE$)' <<< "$changed"; then
@@ -281,15 +273,14 @@ jobs:
   docker-merge:
     name: Docker manifest push
     needs: [docker-build, tests, lint, secret-scan, vulnerability-scan, dependency-review, changes]
-    # On main the tests, lint and vulnerability scan must have succeeded; they are skipped only when
-    # nothing but documentation changed. The secret scan and dependency review are pull-request
-    # checks, so skipped is fine for them, but a failed or cancelled check still stops the publish.
+    # The tests, lint and vulnerability scan must have succeeded on this commit. The secret scan and
+    # dependency review are pull-request checks, so skipped is fine for them, but a failed or
+    # cancelled check still stops the publish.
     if: >-
       ${{ !cancelled() && github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
           && needs.docker-build.result == 'success'
-          && (needs.changes.outputs.code != 'true'
-              || (needs.tests.result == 'success' && needs.lint.result == 'success'
-                  && needs.vulnerability-scan.result == 'success'))
+          && needs.tests.result == 'success' && needs.lint.result == 'success'
+          && needs.vulnerability-scan.result == 'success'
           && !contains(needs.*.result, 'failure') && !contains(needs.*.result, 'cancelled') }}
     runs-on: ubuntu-latest
 
