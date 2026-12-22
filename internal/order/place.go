@@ -608,14 +608,14 @@ func (p *Placer) send(ctx context.Context, account, code string, q Quote, seen a
 }
 
 // overWhenSeen reports whether every attempt on r at the store was already over, and its basket
-// gone, on seen.
+// gone, on seen, and has not changed state since.
 func overWhenSeen(r, seen *accounts.Record, storeID string) bool {
 	for _, a := range r.Attempts {
 		if a.Store != storeID {
 			continue
 		}
 		old := accounts.FindAttempt(seen, a.Key)
-		if old == nil || (old.State != accounts.AttemptFailed && (old.State != accounts.AttemptPlaced || old.BasketPending)) {
+		if old == nil || old.State != a.State || (old.State != accounts.AttemptFailed && (old.State != accounts.AttemptPlaced || old.BasketPending)) {
 			return false
 		}
 	}

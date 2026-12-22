@@ -1046,6 +1046,52 @@ func TestAnOrderAnotherProcessPlacedWhileThisOneWasPricedStopsThisOne(t *testing
 	}
 }
 
+// onSecondRead adds to the record just as it is read for the second time: after the store's gate has
+// passed, and before the order is priced.
+type onSecondRead struct {
+	AttemptStore
+	reads int
+	add   func()
+}
+
+func (o *onSecondRead) Get(id string) (accounts.Record, error) {
+	if o.reads++; o.reads == 2 {
+		o.add()
+	}
+	return o.AttemptStore.Get(id)
+}
+
+func TestAnEarlierOrderNotSettledForGoodWhenFirstReadStopsThisOne(t *testing.T) {
+	for name, tc := range map[string]struct {
+		seen, then accounts.Attempt // the other order as first read, and as the order is about to be recorded
+	}{
+		"its basket was still there": {
+			accounts.Attempt{State: accounts.AttemptPlaced, BasketPending: true},
+			accounts.Attempt{State: accounts.AttemptPlaced},
+		},
+		"recorded as not ordered, then confirmed": {
+			accounts.Attempt{State: accounts.AttemptFailed},
+			accounts.Attempt{State: accounts.AttemptPlaced},
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			w := newWorld(t)
+			q := w.milkOrder(t)
+			put := func(a accounts.Attempt) {
+				a.Key, a.Store, a.StartedAt, a.FinishedAt = "other", northside, noon, noon
+				w.acc.rec.Attempts = []accounts.Attempt{a}
+			}
+			read := &onSecondRead{AttemptStore: w.acc, add: func() { put(tc.seen) }}
+			w.p.Attempts = &aroundSend{AttemptStore: read, onUpdate: func() { put(tc.then) }}
+			_, err := w.place(q)
+			refusedAs(t, err, VerbPlace, "nothing was sent")
+			if n := len(w.fake.Purchases()); n != 0 {
+				t.Fatalf("%d purchases", n)
+			}
+		})
+	}
+}
+
 func TestSettingsChangedWhileAnOrderIsPricedStopIt(t *testing.T) {
 	for name, tc := range map[string]struct {
 		change func(*accounts.Settings)
