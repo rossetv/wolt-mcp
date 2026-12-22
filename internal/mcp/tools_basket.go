@@ -205,9 +205,12 @@ func viewBaskets(ctx context.Context, c *Call, in viewIn) (any, string, error) {
 				priced++
 				qctx, cancel := context.WithTimeout(ctx, quoteTime)
 				bill, err = d.Shop.Quote(qctx, tok, b, addr)
+				// Read before cancel; an answer that stalls partway fails without naming the deadline.
+				late := qctx.Err() != nil
 				cancel()
 				// Only this basket's time ran out: the call's own end and a refused token still stop all.
-				slow = errors.Is(err, context.DeadlineExceeded) && ctx.Err() == nil
+				slow = err != nil && late && ctx.Err() == nil &&
+					!errors.Is(err, wolt.ErrUnauthorized) && !errors.Is(err, wolt.ErrSignedOut)
 				if err != nil && !slow {
 					return err
 				}
