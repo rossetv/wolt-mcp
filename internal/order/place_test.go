@@ -867,6 +867,23 @@ func TestABasketTheSentOrderDoesNotCoverIsKept(t *testing.T) {
 	}
 }
 
+func TestABasketWhoseOptionsChangedWhileItWasOrderedIsKept(t *testing.T) {
+	t.Parallel()
+	w := newWorld(t)
+	q := w.milkOrder(t)
+	w.beforeSend = func() {
+		l := q.Bill.Basket.Items[0].WriteLine()
+		l.Options = json.RawMessage(`[{"id":"x"}]`)
+		if err := w.c.WriteBasket(context.Background(), w.acc.tok, northside, "EUR", []wolt.WriteLine{l}); err != nil {
+			t.Error(err)
+		}
+	}
+	res, err := w.place(q)
+	if err != nil || res.Status != StatusPlaced || !res.BasketLeft || !w.basketLeft(t, northside) {
+		t.Fatalf("result = %+v, %v", res, err)
+	}
+}
+
 func TestAnOrderedBasketIsLaterRemovedOnlyWhenWoltSaysItDidNotChange(t *testing.T) {
 	t.Parallel()
 	prepare := func(w *world) (string, error) {

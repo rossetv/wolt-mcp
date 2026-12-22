@@ -1057,15 +1057,20 @@ func unchangedSince(a accounts.Attempt) func(wolt.Basket) bool {
 type itemCount struct {
 	id           string
 	count, grams int
+	options      string
 }
 
-// lineCounts is how many lines there are of each item and amount, in whatever order they come.
+// lineCounts is how many lines there are of each item, amount and options, in whatever order they come.
+// Options are told apart as Wolt wrote them: the same ones written another way only keep a basket.
 func lineCounts(items []wolt.BasketItem) map[itemCount]int {
 	n := map[itemCount]int{}
 	for _, l := range items {
 		c := itemCount{id: l.ID, count: l.Count}
 		if l.Weighted != nil {
 			c.grams = l.Weighted.PurchasedGrams
+		}
+		if string(l.Options) != "[]" {
+			c.options = string(l.Options)
 		}
 		n[c]++
 	}
