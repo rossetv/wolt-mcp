@@ -216,8 +216,6 @@ func local(ctx context.Context, log *slog.Logger, fn func(*wire.App) error) erro
 	if _, err := app.Store.Get(accounts.LocalID); errors.Is(err, accounts.ErrUnreadable) {
 		return cannotOpen(cfg, "the key file does not match the saved account, or the account file is damaged: put the right key back")
 	}
-	// Only the stdio server's own setting turns local ordering on or off, so a link must not.
-	app.Sessions.KeepOrdering()
 	if err := app.Store.Create(accounts.LocalID, time.Now()); err != nil {
 		return err
 	}

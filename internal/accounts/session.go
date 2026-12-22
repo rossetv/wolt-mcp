@@ -82,9 +82,6 @@ func NewSessions(store *Store, client *wolt.Client, cfg Config) *Sessions {
 	return &Sessions{store: store, wolt: client, cfg: cfg, unsaved: map[string]unsaved{}, links: map[string]int{}}
 }
 
-// KeepOrdering sets Config.KeepOrdering, for local mode. Call it before the first link.
-func (s *Sessions) KeepOrdering() { s.cfg.KeepOrdering = true }
-
 // Client returns the shared Wolt client.
 func (s *Sessions) Client() *wolt.Client { return s.wolt }
 
