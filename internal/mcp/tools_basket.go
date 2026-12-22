@@ -152,13 +152,14 @@ func renderBill(lang string, b shop.Bill) (basketView, error) {
 	return v, nil
 }
 
-// refusedAt names what Wolt was asked for when it refused, for the person and the log; other errors pass.
-func refusedAt(step string, err error) error {
+// atStep names what Wolt was asked for when a request failed, for the person and the log. Only a
+// definite refusal is called one.
+func atStep(step string, err error) error {
+	at := &order.StepError{Step: step, Err: err}
 	var st *wolt.StatusError
 	if !errors.As(err, &st) {
-		return err
+		return at
 	}
-	at := &order.StepError{Step: step, Err: err}
 	said := fmt.Sprintf("Wolt refused the request for %s (status %d).", step, st.Status)
 	if woltReason(at) != "" {
 		said += " Wolt's own reason is in the untrusted part."
@@ -234,7 +235,7 @@ type viewOut struct {
 func viewBaskets(ctx context.Context, c *Call, in viewIn) (any, string, error) {
 	addr, haveAddr, err := deliveryAddress(ctx, c)
 	if err != nil {
-		return nil, "", refusedAt("the delivery addresses", err)
+		return nil, "", atStep("the delivery addresses", err)
 	}
 	d := c.Deps()
 	out := viewOut{Baskets: []basketView{}}
@@ -244,7 +245,7 @@ func viewBaskets(ctx context.Context, c *Call, in viewIn) (any, string, error) {
 		priced, skipped, late = 0, 0, 0
 		all, err := d.Wolt.Baskets(ctx, tok)
 		if err != nil {
-			return refusedAt("the baskets", err)
+			return atStep("the baskets", err)
 		}
 		for _, b := range all {
 			if in.Store != "" && !matchesStore(b, in.Store) || !plainBasket(b) {
@@ -388,7 +389,7 @@ func clearBaskets(ctx context.Context, c *Call, in clearIn) (any, string, error)
 		// so one made in between is not missed.
 		all, err := c.Deps().Wolt.Baskets(ctx, tok)
 		if err != nil {
-			return refusedAt("the baskets", err)
+			return atStep("the baskets", err)
 		}
 		var venues []string
 		for _, b := range all {
@@ -403,7 +404,7 @@ func clearBaskets(ctx context.Context, c *Call, in clearIn) (any, string, error)
 			defer shop.Lock(c.ID, v)()
 		}
 		if all, err = c.Deps().Wolt.Baskets(ctx, tok); err != nil {
-			return refusedAt("the baskets", err)
+			return atStep("the baskets", err)
 		}
 		var ids []string
 		for _, b := range all {
@@ -424,7 +425,16 @@ func clearBaskets(ctx context.Context, c *Call, in clearIn) (any, string, error)
 				}
 			}
 		}
-		return c.Deps().Wolt.DeleteBaskets(ctx, tok, ids)
+		if err := c.Deps().Wolt.DeleteBaskets(ctx, tok, ids); err != nil {
+			var st *wolt.StatusError
+			definite := errors.As(err, &st) || errors.Is(err, wolt.ErrUnauthorized)
+			err = atStep("the basket removal", err)
+			if !definite {
+				err = maybeDone(err, c.Deps().Site, "The baskets may already be removed; look with view_baskets before clearing again.")
+			}
+			return err
+		}
+		return nil
 	})
 	if err != nil {
 		return nil, "", err

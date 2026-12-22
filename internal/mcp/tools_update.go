@@ -68,7 +68,7 @@ func updateBasket(ctx context.Context, c *Call, in UpdateIn) (any, string, error
 	d := c.Deps()
 	addr, ok, err := deliveryAddress(ctx, c)
 	if err != nil {
-		return nil, "", refusedAt("the delivery addresses", err)
+		return nil, "", atStep("the delivery addresses", err)
 	}
 	if !ok {
 		return nil, "", refuse("There is no delivery address on the Wolt account yet. Add one in the Wolt app.")
@@ -97,7 +97,7 @@ func updateBasket(ctx context.Context, c *Call, in UpdateIn) (any, string, error
 	err = c.Session(ctx, func(ctx context.Context, tok string) error {
 		info, err := d.Wolt.VenueDynamic(ctx, tok, in.Store, addr.Lat, addr.Lon)
 		if err != nil {
-			return refusedAt("the store page", noSuchStore(err))
+			return noSuchStore(atStep("the store page", err))
 		}
 		// A basket cannot be written without one.
 		if info.Currency == "" {
@@ -126,14 +126,16 @@ func updateBasket(ctx context.Context, c *Call, in UpdateIn) (any, string, error
 			return nil
 		}
 		if err != nil {
-			return err
+			return atStep("the basket change", err)
 		}
 		if basket.Currency == "" {
 			basket.Currency = info.Currency
 		}
 		// Quote fails only for a refused token or a stopped call; the session refreshes and sets the same lines again.
-		bill, err = d.Shop.Quote(ctx, tok, basket, addr)
-		return err
+		if bill, err = d.Shop.Quote(ctx, tok, basket, addr); err != nil {
+			return atStep("the bill", err)
+		}
+		return nil
 	})
 	if err != nil {
 		if wrote {
@@ -159,10 +161,15 @@ func (noCurrency) Cause() string { return "the store gave no currency" }
 
 // maybeSaved adds to a failure after the write that the change may already be in the basket.
 func maybeSaved(err error, site string) error {
+	return maybeDone(err, site, "The change may already be saved; look with view_baskets before changing anything again.")
+}
+
+// maybeDone adds to a failure that what was sent may have taken effect all the same.
+func maybeDone(err error, site, may string) error {
 	if errors.Is(err, context.DeadlineExceeded) {
 		err = errTimeout
 	}
-	return errors.Join(refuse("%s The change may already be saved; look with view_baskets before changing anything again.", problemText(err, site)), err)
+	return errors.Join(refuse("%s %s", problemText(err, site), may), err)
 }
 
 func updateAnswer(ctx context.Context, c *Call, store string, asked []shop.Outcome, b shop.Bill, unread bool) (any, string, error) {
