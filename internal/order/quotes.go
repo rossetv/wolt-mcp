@@ -68,10 +68,12 @@ type Quote struct {
 	// placed holds the keys of the attempts at the store that the record showed as placed before the
 	// order was priced: an order it does not name went through without the person knowing of it.
 	placed []string
+	// login is the accounts.LoginKey of the Wolt login it was priced under; empty when not known.
+	login string
 }
 
 // Fingerprint summarises what a person is agreeing to: the lines, every fee and total, the card
-// and the address (its id, name and position), and the notices and restrictions that are ticked on the person's behalf. Two equal fingerprints mean the order is as it was shown.
+// and the address (its id, name, position and the Wolt login it is saved in), and the notices and restrictions that are ticked on the person's behalf. Two equal fingerprints mean the order is as it was shown.
 func Fingerprint(b shop.Bill, cardID string, addr wolt.Address, acks []string) string {
 	h := sha256.New()
 	enc := json.NewEncoder(h)
@@ -82,10 +84,11 @@ func Fingerprint(b shop.Bill, cardID string, addr wolt.Address, acks []string) s
 		Total, Payable  wolt.Money
 		Card, Address   string
 		AddressName     string
+		User            string
 		Lat, Lon        float64
 		Acks            []string
 	}{b.Basket.VenueID, b.Basket.Currency, b.Basket.Items, b.Checkout.Rows, b.Checkout.Total,
-		b.Checkout.Payable, cardID, addr.ID, addr.Name, addr.Lat, addr.Lon, acks})
+		b.Checkout.Payable, cardID, addr.ID, addr.Name, addr.UserID, addr.Lat, addr.Lon, acks})
 	return hex.EncodeToString(h.Sum(nil))
 }
 

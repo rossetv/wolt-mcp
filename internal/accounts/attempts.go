@@ -35,6 +35,9 @@ type Attempt struct {
 	FinishedAt    time.Time    `json:"finished_at,omitzero"`
 	OrderID       string       `json:"order_id,omitempty"`
 	Outcome       string       `json:"outcome,omitempty"`
+	// Login is LoginKey of the Wolt login that the order was made with: what Wolt answers under another
+	// one says nothing of this attempt. Empty when it was not known.
+	Login string `json:"login,omitempty"`
 	// Evidence is what an unclear outcome was settled on, in the caller's words.
 	Evidence string `json:"evidence,omitempty"`
 }
@@ -89,6 +92,15 @@ func BasketOrdered(rec *Record, basketID string) bool {
 // AttemptKey is the hex SHA-256 of an order code; the code itself is never stored.
 func AttemptKey(code string) string {
 	sum := sha256.Sum256([]byte(code))
+	return hex.EncodeToString(sum[:])
+}
+
+// LoginKey is the hex SHA-256 of Wolt's id of a login, or "" for none; the id itself is never stored.
+func LoginKey(userID string) string {
+	if userID == "" {
+		return ""
+	}
+	sum := sha256.Sum256([]byte(userID))
 	return hex.EncodeToString(sum[:])
 }
 
