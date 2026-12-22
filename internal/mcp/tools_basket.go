@@ -2,9 +2,11 @@ package mcp
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"slices"
 	"strings"
+	"time"
 
 	"github.com/rossetv/wolt-mcp/internal/shop"
 	"github.com/rossetv/wolt-mcp/internal/wolt"
@@ -22,6 +24,11 @@ func registerBasket(r *registry) {
 
 // maxPriced bounds how many baskets one view_baskets call asks Wolt to price, so the call fits its time.
 var maxPriced = 5
+
+// quoteTime bounds each basket's pricing, so that maxPriced slow ones still end inside the call.
+var quoteTime = 5 * time.Second
+
+const noFees = "Wolt did not give the fees for this basket; they are shown in the Wolt app."
 
 type viewIn struct {
 	Store string `json:"store,omitempty" jsonschema:"the store field from find_stores; leave out for every open basket"`
@@ -109,7 +116,7 @@ func renderBill(lang string, b shop.Bill) (basketView, error) {
 		case b.Unlisted:
 			v.Message = "The store no longer sells an item in this basket, so there are no fees to show; remove that line to see them."
 		default:
-			v.Message = "Wolt did not give the fees for this basket; they are shown in the Wolt app."
+			v.Message = noFees
 		}
 		return v, nil
 	}
@@ -193,9 +200,15 @@ func viewBaskets(ctx context.Context, c *Call, in viewIn) (any, string, error) {
 			// An empty currency is not an unknown one: the quote takes the store's.
 			priceable := known || b.Currency == ""
 			capped := priceable && haveAddr && priced >= maxPriced
+			slow := false
 			if priceable && haveAddr && priced < maxPriced {
 				priced++
-				if bill, err = d.Shop.Quote(ctx, tok, b, addr); err != nil {
+				qctx, cancel := context.WithTimeout(ctx, quoteTime)
+				bill, err = d.Shop.Quote(qctx, tok, b, addr)
+				cancel()
+				// Only this basket's time ran out: the call's own end and a refused token still stop all.
+				slow = errors.Is(err, context.DeadlineExceeded) && ctx.Err() == nil
+				if err != nil && !slow {
 					return err
 				}
 			} else {
@@ -209,6 +222,8 @@ func viewBaskets(ctx context.Context, c *Call, in viewIn) (any, string, error) {
 				return err
 			}
 			switch {
+			case slow:
+				v.Message = noFees
 			case capped:
 				skipped++
 				v.Message = "Not priced here, to keep the answer short; ask for this store alone to see its bill."

@@ -428,3 +428,34 @@ func TestViewBasketsPricesABasketInTheStoresCurrency(t *testing.T) {
 		t.Errorf("unknown currency: %+v", b)
 	}
 }
+
+// Not parallel: it shortens the time a basket is given.
+func TestViewBasketsLeavesAStoreThatHangsUnpricedAndPricesTheRest(t *testing.T) {
+	old := quoteTime
+	quoteTime = 200 * time.Millisecond
+	t.Cleanup(func() { quoteTime = old })
+	e := newBasketEnvVia(t, false, func(next http.Handler) http.Handler {
+		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			if strings.Contains(r.URL.Path, "/northside-market/dynamic") {
+				select {
+				case <-r.Context().Done():
+				case <-time.After(2 * time.Second):
+				}
+				return
+			}
+			next.ServeHTTP(w, r)
+		})
+	})
+	e.put(t, northsideID, milkID, "Whole milk 1 l", 1, 149)
+	e.put(t, cornerID, beerID, "Lager", 1, 189)
+	ctx, cancel := context.WithTimeout(t.Context(), time.Second)
+	defer cancel()
+	out, _, err := viewBaskets(ctx, e.c, viewIn{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	bs := out.(viewOut).Baskets
+	if len(bs) != 2 || bs[0].Priced || !strings.Contains(bs[0].Message, "did not give the fees") || !bs[1].Priced {
+		t.Errorf("baskets = %+v", bs)
+	}
+}
