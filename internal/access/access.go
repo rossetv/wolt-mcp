@@ -7,6 +7,8 @@ import (
 	"net/http"
 	"strings"
 	"time"
+	"unicode"
+	"unicode/utf8"
 
 	"github.com/golang-jwt/jwt/v5"
 )
@@ -78,11 +80,20 @@ func (c *Checker) Email(h http.Header, part Part) (string, error) {
 		return "", refusal{reason(err, keyErr), err}
 	}
 
-	email := strings.ToLower(strings.TrimSpace(got.Email))
+	email := strings.TrimSpace(got.Email)
 	if email == "" {
 		return "", errors.New("proof refused: it names no email address")
 	}
-	return email, nil
+	if strings.ContainsFunc(email, ambiguous) {
+		return "", errors.New("proof refused: its email address holds a character that is not accepted")
+	}
+	return strings.ToLower(email), nil
+}
+
+// ambiguous reports a character that would let two different addresses name one account:
+// one that lower-cases into ASCII, or the one that stands for any text that could not be decoded.
+func ambiguous(r rune) bool {
+	return r == utf8.RuneError || r >= utf8.RuneSelf && unicode.ToLower(r) < utf8.RuneSelf
 }
 
 // refusal keeps the library's error for errors.Is, but not its text, which quotes the unverified proof.
