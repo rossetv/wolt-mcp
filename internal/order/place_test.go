@@ -1258,7 +1258,7 @@ func TestAChargeThatIsNotKnownIsNotGivenAsTheAgreedTotal(t *testing.T) {
 
 // lockWaiter reports whether a goroutine that is inside caller is waiting for a store's lock.
 func lockWaiter(caller string) bool {
-	buf := make([]byte, 1<<16)
+	buf := make([]byte, 1<<22)
 	for _, g := range strings.Split(string(buf[:runtime.Stack(buf, true)]), "\n\n") {
 		if strings.Contains(g, "shop.Lock(") && strings.Contains(g, caller) && strings.Contains(g, "sync.(*Mutex).Lock") {
 			return true
@@ -1276,8 +1276,12 @@ func waitsForTheLock(t *testing.T, caller string, call func()) (done <-chan stru
 		call()
 	}()
 	// A goroutine waiting for a mutex shows only in the stacks, so they are polled: how long that
-	// takes changes no outcome.
+	// takes changes no outcome, and the deadline only ends a test that would otherwise hang.
+	deadline := time.Now().Add(10 * time.Second)
 	for !lockWaiter(caller) {
+		if time.Now().After(deadline) {
+			t.Fatalf("%s was not seen waiting for the store's lock", caller)
+		}
 		select {
 		case <-ch:
 			t.Fatalf("%s did not wait for the order being sent", caller)
