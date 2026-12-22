@@ -77,7 +77,16 @@ jobs:
         with:
           go-version-file: go.mod
 
+      # Before the tests' proxy, which would stop it.
+      - run: go mod download
+
+      # A proxy that refuses, loopback excepted: a test that forgets to replace a host fails instead of
+      # reaching it.
       - run: go test -race -p 4 ./...
+        env:
+          HTTPS_PROXY: http://127.0.0.1:9
+          HTTP_PROXY: http://127.0.0.1:9
+          NO_PROXY: 127.0.0.1,localhost
 
   lint:
     name: Lint (gofmt, go vet, golangci-lint)
