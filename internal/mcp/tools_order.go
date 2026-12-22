@@ -98,8 +98,25 @@ func orderRefusal(err error, site string) error {
 	return err
 }
 
-func prepareOrder(ctx context.Context, c *Call, in prepareIn) (any, string, error) {
+// lookFirst does not name order_history, which cannot answer either while the record is lost.
+const lookFirst = "may have gone through: check the order history in the Wolt app before ordering again."
+
+// lostRecord starts the answer to a person whose record is damaged or not there with first, what is known all
+// the same. The order package gives those errors only for a call that sent no order, and settled none in Resolve.
+func lostRecord(err error, site, first string) error {
+	if !errors.Is(err, accounts.ErrUnreadable) && !errors.Is(err, accounts.ErrNotFound) {
+		return err
+	}
+	var settled *order.SettledError
+	if errors.As(err, &settled) {
+		return &order.SettledError{Note: settled.Note, Err: lostRecord(settled.Err, site, first)}
+	}
+	return errors.Join(refuse("%s %s", first, problemText(err, site)), err)
+}
+
+func prepareOrder(ctx context.Context, c *Call, in prepareIn) (_ any, _ string, err error) {
 	d := c.Deps()
+	defer func() { err = lostRecord(err, d.Site, "This call ordered nothing, but an earlier order "+lookFirst) }()
 	addr, ok, err := deliveryAddress(ctx, c)
 	if err != nil {
 		return nil, "", &order.StepError{Step: "the delivery addresses", Err: err}
@@ -200,7 +217,9 @@ func placeOrder(ctx context.Context, c *Call, in placeIn) (_ any, said string, _
 	}
 	res, err := c.Deps().Orders.Place(ctx, c.ID, in.Code, in.StoreID, wolt.Money{Amount: amount, Currency: cur})
 	if err != nil {
-		return nil, "", orderRefusal(err, c.Deps().Site)
+		site := c.Deps().Site
+		return nil, "", lostRecord(orderRefusal(err, site), site,
+			"This call ordered nothing, but an earlier order, perhaps with this same code, "+lookFirst)
 	}
 	out := placeOut{Status: res.Status, OrderID: res.OrderID, Tracking: res.Tracking, Notes: res.Notes}
 	if res.Earlier != "" {
@@ -298,7 +317,8 @@ func resolveOrder(ctx context.Context, c *Call, in resolveIn) (any, string, erro
 	}
 	res, err := c.Deps().Orders.Resolve(ctx, c.ID, in.StoreID, ordered, in.Evidence)
 	if err != nil {
-		return nil, "", orderRefusal(err, c.Deps().Site)
+		site := c.Deps().Site
+		return nil, "", lostRecord(orderRefusal(err, site), site, "This call recorded nothing, and the order "+lookFirst)
 	}
 	// The notes are the order package's own words, never Wolt's or the caller's.
 	out := resolveOut{Outcome: in.Outcome, Tracking: res.Tracking, Notes: res.Notes}

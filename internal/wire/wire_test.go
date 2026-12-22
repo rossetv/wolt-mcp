@@ -334,25 +334,38 @@ func TestTheOrderToolsSayWhatToDoWhenTheRecordCannotBeRead(t *testing.T) {
 		t.Fatal(err)
 	}
 	record := filepath.Join(app.Config.DataDir, "accounts", app.Vault.AccountID("ann@example.test")+".json")
-	calls := map[string]string{
+	args := map[string]string{
+		"prepare_order": `{"store":"northside-market"}`,
 		"place_order":   `{"code":"ABCD","store_id":"8103c4446a50ecfeeda48265","total":{"amount":"15.50","currency":"EUR"}}`,
 		"resolve_order": `{"store_id":"8103c4446a50ecfeeda48265","outcome":"ordered","evidence":"an email"}`,
 	}
-	says := func(want string) {
+	says := func(name string, want ...string) {
 		t.Helper()
-		for name, args := range calls {
-			out, failed := tool(t, web, name, args)
-			said, _ := out["error"].(string)
-			if !failed || !strings.Contains(said, want) || strings.Contains(said, "Try again shortly") {
-				t.Errorf("%s: failed %v: %v", name, failed, out)
+		out, failed := tool(t, web, name, args[name])
+		said, _ := out["error"].(string)
+		// order_history cannot answer either while the record is like this.
+		if !failed || strings.Contains(said, "Try again shortly") || strings.Contains(said, "order_history") {
+			t.Errorf("%s: failed %v: %v", name, failed, out)
+		}
+		for _, s := range want {
+			if !strings.Contains(said, s) {
+				t.Errorf("%s: said %q, which lacks %q", name, said, s)
 			}
 		}
 	}
-	says("Link your Wolt account at " + app.Config.Site)
+	const orderedNothing, recordedNothing = "This call ordered nothing", "This call recorded nothing"
+	const mayHave, look = "may have gone through", "check the order history in the Wolt app before ordering again"
+	link := "Link your Wolt account at " + app.Config.Site
+	says("prepare_order", link)
+	says("place_order", orderedNothing, mayHave, look, link)
+	says("resolve_order", recordedNothing, mayHave, look, link)
 	if err := vault.WriteFileAtomic(record, []byte("damaged")); err != nil {
 		t.Fatal(err)
 	}
-	says("cannot be read. Open " + app.Config.Site)
+	damaged := "cannot be read. Open " + app.Config.Site
+	says("prepare_order", orderedNothing, mayHave, look, damaged)
+	says("place_order", orderedNothing, mayHave, look, damaged)
+	says("resolve_order", recordedNothing, mayHave, look, damaged)
 	if n := len(pretendWolt.Purchases()); n != 0 {
 		t.Fatalf("%d purchases", n)
 	}

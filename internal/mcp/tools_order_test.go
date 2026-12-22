@@ -517,6 +517,11 @@ func TestAnEarlierOrderSettledByACallIsInItsAnswer(t *testing.T) {
 	if got := problemText(orderRefusal(failed, site), site); !strings.HasPrefix(got, note) || !strings.Contains(got, "the bill") {
 		t.Errorf("failed: said %q", got)
 	}
+	d.Orders = &ordersFake{err: &order.SettledError{Note: note, Err: accounts.ErrUnreadable}}
+	_, _, err := placeOrder(t.Context(), &Call{ID: "ann", d: d}, in)
+	if got := problemText(err, site); !strings.HasPrefix(got, note+" This call ordered nothing") || !strings.Contains(got, "cannot be read") {
+		t.Errorf("the record lost meanwhile: said %q", got)
+	}
 }
 
 func TestAnswersSayToCheckTheHistoryWhileOrderingIsHeld(t *testing.T) {
