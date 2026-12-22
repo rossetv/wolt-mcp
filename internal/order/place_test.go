@@ -186,8 +186,8 @@ func (w *world) fill(t *testing.T, store string, lines ...shop.Line) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	// The basket was filled shortly before anything a test does next.
-	w.fake.SetBasketTime(store, w.now.Add(-time.Minute))
+	// The basket was filled well before anything a test does next.
+	w.fake.SetBasketTime(store, w.now.Add(-time.Hour))
 }
 
 // addRye is the person adding an item in the Wolt app, now.
@@ -901,15 +901,25 @@ func TestAnOrderedBasketIsLaterRemovedOnlyWhenWoltSaysItDidNotChange(t *testing.
 			}
 		},
 	}
+	at := func(when time.Time) func(*testing.T, *world) {
+		return func(_ *testing.T, w *world) { w.fake.SetBasketTime(northside, when) }
+	}
 	for path, order := range paths {
+		// The order's details list its lines, which tell that the basket holds the same where its time cannot.
+		listed := path == "settled by its details"
 		for since, tc := range map[string]struct {
 			change func(*testing.T, *world)
 			kept   bool
 		}{
-			"unchanged":                      {func(*testing.T, *world) {}, false},
-			"added to":                       {func(t *testing.T, w *world) { w.addRye(t) }, true},
-			"written as the attempt began":   {func(_ *testing.T, w *world) { w.fake.SetBasketTime(northside, noon) }, true},
-			"with no time given for changes": {func(_ *testing.T, w *world) { w.fake.SetBasketTime(northside, time.Unix(0, 0)) }, true},
+			"unchanged": {func(*testing.T, *world) {}, false},
+			"added to":  {func(t *testing.T, w *world) { w.addRye(t) }, true},
+			// While the order was priced, or later with this server's clock ahead of Wolt's.
+			"added to before the attempt began": {func(t *testing.T, w *world) {
+				w.addRye(t)
+				w.fake.SetBasketTime(northside, noon.Add(-9*time.Minute))
+			}, true},
+			"written as the attempt began":   {at(noon), !listed},
+			"with no time given for changes": {at(time.Unix(0, 0)), !listed},
 		} {
 			t.Run(path+", "+since, func(t *testing.T) {
 				t.Parallel()
@@ -934,6 +944,37 @@ func TestAnOrderedBasketIsLaterRemovedOnlyWhenWoltSaysItDidNotChange(t *testing.
 				}
 			})
 		}
+	}
+}
+
+// An order's details give neither the weight of a line nor its options, so they cannot vouch for one.
+func TestALineTheDetailsDoNotFullyTellIsNotTakenForTheOneOrdered(t *testing.T) {
+	t.Parallel()
+	details := []wolt.OrderItem{{ID: milk, Count: 1}}
+	for name, tc := range map[string]struct {
+		line wolt.BasketItem
+		want bool
+	}{
+		"plain":        {wolt.BasketItem{ID: milk, Count: 1, Options: json.RawMessage("[]")}, true},
+		"another":      {wolt.BasketItem{ID: rye, Count: 1}, false},
+		"more of it":   {wolt.BasketItem{ID: milk, Count: 2}, false},
+		"by weight":    {wolt.BasketItem{ID: milk, Count: 1, Weighted: &wolt.WeightedInfo{PurchasedGrams: 500}}, false},
+		"with options": {wolt.BasketItem{ID: milk, Count: 1, Options: json.RawMessage(`[{"id":"x"}]`)}, false},
+	} {
+		if got := holdsDetails(wolt.Basket{Items: []wolt.BasketItem{tc.line}}, details); got != tc.want {
+			t.Errorf("%s: %v", name, got)
+		}
+	}
+}
+
+func TestABasketWithMoreWeightOfWhatWasOrderedIsNotTakenForTheOneOrdered(t *testing.T) {
+	t.Parallel()
+	weighing := func(grams int) []wolt.BasketItem {
+		return []wolt.BasketItem{{ID: milk, Count: 1, Weighted: &wolt.WeightedInfo{PurchasedGrams: grams}}}
+	}
+	b := wolt.Basket{Items: weighing(900)}
+	if holdsLines(b, weighing(500)) || !holdsLines(b, weighing(900)) {
+		t.Error("the weight of a line is not told apart")
 	}
 }
 

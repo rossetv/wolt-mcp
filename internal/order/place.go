@@ -468,7 +468,7 @@ func (p *Placer) Resolve(ctx context.Context, account, storeID string, ordered b
 	id := checked(a.OrderID)
 	res := Result{Status: StatusPlaced, OrderID: id, Agreed: a.Total, Tracking: wolt.OrderLink(p.lang(), id),
 		Notes: []string{"Recorded that the order went through. Nothing new was sent.", agreedTotalNote(a.Total)}}
-	end, err := p.removeBasket(ctx, account, a, nil)
+	end, err := p.removeBasket(ctx, account, a, unchangedSince(a))
 	switch {
 	case errors.Is(err, errBasketChanged):
 		res.BasketLeft = true
@@ -516,7 +516,7 @@ func (p *Placer) gate(ctx context.Context, account, storeID, verb string) (settl
 				settled = placed
 			}
 		case a.State == accounts.AttemptPlaced && a.BasketPending:
-			end, err := p.removeBasket(ctx, account, a, nil)
+			end, err := p.removeBasket(ctx, account, a, unchangedSince(a))
 			if err != nil {
 				return settled, basketLeft(verb, a, err)
 			}
@@ -608,7 +608,9 @@ func (p *Placer) settleOpen(ctx context.Context, account string, a accounts.Atte
 		if err != nil {
 			return nil, unrecorded(verb)
 		}
-		end, err := p.removeBasket(ctx, account, placed, nil)
+		end, err := p.removeBasket(ctx, account, placed, func(b wolt.Basket) bool {
+			return unchangedSince(placed)(b) || holdsDetails(b, t.Items)
+		})
 		if err != nil {
 			return nil, basketLeft(verb, placed, err)
 		}
@@ -986,7 +988,9 @@ func (p *Placer) placed(ctx context.Context, account string, q Quote, a accounts
 	if res.Agreed.Amount != 0 {
 		res.Notes = append(res.Notes, agreedTotalNote(res.Agreed))
 	}
-	end, err := p.removeBasket(ctx, account, a, q.Bill.Basket.Items)
+	end, err := p.removeBasket(ctx, account, a, func(b wolt.Basket) bool {
+		return holdsLines(b, q.Bill.Basket.Items)
+	})
 	switch {
 	case errors.Is(err, errBasketChanged):
 		res.BasketLeft = true
@@ -1009,34 +1013,57 @@ var errBasketChanged = errors.New("order: the basket was, or may have been, chan
 // itself, another when a basket with another id is there.
 type basketEnd struct{ removed, another bool }
 
-// onlyOrdered reports whether b is known to hold nothing but what the attempt ordered: by the lines
-// ordered, just after the purchase, and later, when ordered is nil, by the time Wolt gives for its
-// last change.
-func onlyOrdered(b wolt.Basket, a accounts.Attempt, ordered []wolt.BasketItem) bool {
-	if ordered == nil {
-		// Wolt's time is in whole seconds, so a change in the second of the start may be a later one.
-		return b.Updated > 0 && b.Updated < a.StartedAt.Unix()
+// unchangedSince vouches for a basket that Wolt says was last changed well before the attempt. What the
+// person added while the order was priced, or while this server's clock ran ahead of Wolt's, can bear a
+// time shortly before its start.
+func unchangedSince(a accounts.Attempt) func(wolt.Basket) bool {
+	return func(b wolt.Basket) bool {
+		return b.Updated > 0 && b.Updated < a.StartedAt.Add(-clockSkew).Unix()
 	}
-	return maps.Equal(lineCounts(b.Items), lineCounts(ordered))
 }
 
 type itemCount struct {
-	id    string
-	count int
+	id           string
+	count, grams int
 }
 
-// lineCounts is how many lines there are of each item and count, in whatever order they come.
+// lineCounts is how many lines there are of each item and amount, in whatever order they come.
 func lineCounts(items []wolt.BasketItem) map[itemCount]int {
 	n := map[itemCount]int{}
 	for _, l := range items {
-		n[itemCount{l.ID, l.Count}]++
+		c := itemCount{id: l.ID, count: l.Count}
+		if l.Weighted != nil {
+			c.grams = l.Weighted.PurchasedGrams
+		}
+		n[c]++
 	}
 	return n
 }
 
+// holdsLines reports whether b holds just these lines.
+func holdsLines(b wolt.Basket, lines []wolt.BasketItem) bool {
+	return maps.Equal(lineCounts(b.Items), lineCounts(lines))
+}
+
+// holdsDetails reports whether b holds just the lines of an order's details, which give neither a
+// line's weight nor its options, so a basket with such a line is not vouched for.
+func holdsDetails(b wolt.Basket, items []wolt.OrderItem) bool {
+	for _, l := range b.Items {
+		if l.Weighted != nil || (len(l.Options) > 0 && string(l.Options) != "[]") {
+			return false
+		}
+	}
+	lines := make([]wolt.BasketItem, len(items))
+	for i, l := range items {
+		lines[i] = wolt.BasketItem{ID: l.ID, Count: l.Count}
+	}
+	return holdsLines(b, lines)
+}
+
 // removeBasket removes the basket a placed attempt was made from, if Wolt still lists it, and then
-// records that it is gone. One that onlyOrdered does not vouch for stays, as errBasketChanged.
-func (p *Placer) removeBasket(ctx context.Context, account string, a accounts.Attempt, ordered []wolt.BasketItem) (basketEnd, error) {
+// records that it is gone. One that onlyOrdered does not vouch for, as holding nothing but what was
+// ordered, stays, as errBasketChanged.
+func (p *Placer) removeBasket(ctx context.Context, account string, a accounts.Attempt, onlyOrdered func(wolt.Basket) bool) (basketEnd, error) {
 	var end basketEnd
 	if a.BasketID == "" {
 		return end, nil
@@ -1052,7 +1079,7 @@ func (p *Placer) removeBasket(ctx context.Context, account string, a accounts.At
 				end.another = end.another || (b.VenueID == a.Store && len(b.Items) > 0)
 				continue
 			}
-			if !onlyOrdered(b, a, ordered) {
+			if !onlyOrdered(b) {
 				return errBasketChanged
 			}
 			if err := p.Wolt.DeleteBaskets(ctx, tok, []string{a.BasketID}); err != nil {
