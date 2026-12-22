@@ -56,7 +56,7 @@ func newOrderingApp(t *testing.T, ordering bool) (*App, *devwolt.Server) {
 	cfg := config.Config{Mode: config.Web, Site: "https://wolt.example.test", Team: team,
 		AudienceSite: audiences[access.Site], AudienceMCP: audiences[access.MCP], Language: "en", MaxAccounts: 5,
 		IdleAfter: time.Hour, PurgeAfter: 2 * time.Hour, DataDir: dir, KeyFile: key, Ordering: ordering, QuoteTTL: 5 * time.Minute}
-	var opts []wolt.Option
+	opts := []wolt.Option{wolt.WithLimiter(wolt.NewLimiter(1000, 1000, time.Now))}
 	for _, h := range []wolt.Host{wolt.HostRestaurant, wolt.HostConsumer, wolt.HostAuth, wolt.HostPayment} {
 		opts = append(opts, wolt.WithBaseURL(h, fake.URL))
 	}
