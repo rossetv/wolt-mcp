@@ -4,10 +4,13 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
+	"log/slog"
 	"net/http"
 	"net/http/httptest"
+	"runtime"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -93,6 +96,29 @@ func catalogClient(t *testing.T, acc *addrAccounts) *sdk.ClientSession {
 // catalogClientVia is catalogClient with a hook in front of the dev Wolt server.
 func catalogClientVia(t *testing.T, acc *addrAccounts, hook func(http.Handler) http.Handler) *sdk.ClientSession {
 	t.Helper()
+	d := catalogDeps(t, acc, hook)
+	srv := newServer(d, sdk.NewSchemaCache(), []func(*registry){registerCatalog})
+	srv.AddReceivingMiddleware(func(next sdk.MethodHandler) sdk.MethodHandler {
+		return func(ctx context.Context, m string, r sdk.Request) (sdk.Result, error) {
+			return next(context.WithValue(ctx, callerKey{}, "acct"), m, r)
+		}
+	})
+	ct, st := sdk.NewInMemoryTransports()
+	ss, err := srv.Connect(t.Context(), st, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	cs, err := sdk.NewClient(&sdk.Implementation{Name: "t", Version: "1"}, nil).Connect(t.Context(), ct, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = cs.Close(); _ = ss.Wait() })
+	return cs
+}
+
+// catalogDeps wires the catalogue tools to a dev Wolt server behind hook.
+func catalogDeps(t *testing.T, acc *addrAccounts, hook func(http.Handler) http.Handler) *Deps {
+	t.Helper()
 	var h http.Handler = devwolt.New(devwolt.Options{})
 	if hook != nil {
 		h = hook(h)
@@ -113,23 +139,7 @@ func catalogClientVia(t *testing.T, acc *addrAccounts, hook func(http.Handler) h
 	d := newDeps(t, acc)
 	d.Pictures = testPictures
 	d.Wolt = w
-	srv := newServer(d, sdk.NewSchemaCache(), []func(*registry){registerCatalog})
-	srv.AddReceivingMiddleware(func(next sdk.MethodHandler) sdk.MethodHandler {
-		return func(ctx context.Context, m string, r sdk.Request) (sdk.Result, error) {
-			return next(context.WithValue(ctx, callerKey{}, "acct"), m, r)
-		}
-	})
-	ct, st := sdk.NewInMemoryTransports()
-	ss, err := srv.Connect(t.Context(), st, nil)
-	if err != nil {
-		t.Fatal(err)
-	}
-	cs, err := sdk.NewClient(&sdk.Implementation{Name: "t", Version: "1"}, nil).Connect(t.Context(), ct, nil)
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { _ = cs.Close(); _ = ss.Wait() })
-	return cs
+	return d
 }
 
 func linked() *addrAccounts {
@@ -480,5 +490,246 @@ func TestSearchItemsRunsAtMostThreeSearchesAtOnce(t *testing.T) {
 	}
 	if p := peak.Load(); p > 3 || p < 2 {
 		t.Errorf("peak concurrent searches = %d", p)
+	}
+}
+
+// hangWhen leaves the requests that match unanswered until the caller gives up.
+func hangWhen(match func(path string, body []byte) bool) func(http.Handler) http.Handler {
+	return func(next http.Handler) http.Handler {
+		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			body, _ := io.ReadAll(r.Body)
+			r.Body = io.NopCloser(bytes.NewReader(body))
+			if match(r.URL.Path, body) {
+				<-r.Context().Done()
+				return
+			}
+			next.ServeHTTP(w, r)
+		})
+	}
+}
+
+// short is a call with little time: a second to collect, and the margin kept for the answer.
+func short(t *testing.T, d *Deps) (context.Context, *Call) {
+	t.Helper()
+	ctx, cancel := context.WithTimeout(t.Context(), answerMargin+time.Second)
+	t.Cleanup(cancel)
+	return ctx, &Call{ID: "acct", d: d}
+}
+
+func TestFindStoresOutOfTimeListsWhatItHasAndMarksTheRest(t *testing.T) {
+	t.Parallel()
+	var details atomic.Int32
+	ctx, c := short(t, catalogDeps(t, linked(), hangWhen(func(path string, _ []byte) bool {
+		return strings.Contains(path, "/dynamic/") && details.Add(1) > 1
+	})))
+	out, said, err := findStores(ctx, c, findStoresIn{})
+	if err != nil || ctx.Err() != nil {
+		t.Fatalf("error %v, no time left to answer: %v", err, ctx.Err())
+	}
+	stores := out.(findStoresOut).Stores
+	if len(stores) < 2 || stores[0].Problem != "" || stores[0].Open == nil || !strings.Contains(said, "partial") {
+		t.Fatalf("%q %+v", said, stores)
+	}
+	for _, s := range stores[1:] {
+		if s.Problem == "" || s.Open != nil {
+			t.Errorf("unfinished store not marked: %+v", s)
+		}
+	}
+}
+
+func TestSearchItemsOutOfTimeKeepsTheFinishedSearchesAndMarksTheRest(t *testing.T) {
+	t.Parallel()
+	ctx, c := short(t, catalogDeps(t, linked(), hangWhen(func(_ string, body []byte) bool {
+		return bytes.Contains(body, []byte(`"q":"slow`))
+	})))
+	// Three slow ones fill every place, so the last search is never started.
+	out, said, err := searchItems(ctx, c, searchItemsIn{Store: "northside-market", Searches: []string{"milk", "slow1", "slow2", "slow3", "bread"}})
+	if err != nil || ctx.Err() != nil {
+		t.Fatalf("error %v, no time left to answer: %v", err, ctx.Err())
+	}
+	rs := out.(searchItemsOut).Results
+	if len(rs) != 5 || rs[0].Problem != "" || len(rs[0].Items) == 0 || !strings.Contains(said, "partial") {
+		t.Fatalf("%q %+v", said, rs)
+	}
+	for i, q := range []string{"slow1", "slow2", "slow3", "bread"} {
+		if r := rs[i+1]; r.Search != q || r.Problem == "" || r.Items == nil {
+			t.Errorf("unfinished search %s = %+v", q, r)
+		}
+	}
+}
+
+// stuckPictures never gets the apple picture.
+type stuckPictures struct{ Pictures }
+
+func (s stuckPictures) Fetch(ctx context.Context, u string) (images.Image, error) {
+	if strings.Contains(u, catApple) {
+		<-ctx.Done()
+		return images.Image{}, ctx.Err()
+	}
+	return s.Pictures.Fetch(ctx, u)
+}
+
+func TestGetItemImagesOutOfTimeKeepsTheLinksAndPicturesItHas(t *testing.T) {
+	t.Parallel()
+	d := catalogDeps(t, linked(), nil)
+	d.Pictures = stuckPictures{testPictures}
+	ctx, c := short(t, d)
+	out, shots, err := itemImages(ctx, c, itemImagesIn{Store: "northside-market", ItemIDs: []string{catRye, catApple, catMilk}})
+	if err != nil || ctx.Err() != nil {
+		t.Fatalf("error %v, no time left to answer: %v", err, ctx.Err())
+	}
+	byID := map[string]pictureOut{}
+	for _, p := range out.Pictures {
+		byID[p.ID] = p
+	}
+	if len(byID) != 3 || byID[catApple].Problem == "" || byID[catApple].Link == "" || byID[catApple].Shown {
+		t.Fatalf("pictures %+v", out.Pictures)
+	}
+	var shown int
+	for _, p := range out.Pictures {
+		if p.Shown {
+			shown++
+		}
+	}
+	if shown != len(shots) {
+		t.Errorf("%d marked shown, %d attached", shown, len(shots))
+	}
+}
+
+func TestOutOfTimeWithNothingCollectedIsStillAnError(t *testing.T) {
+	t.Parallel()
+	d := catalogDeps(t, linked(), hangWhen(func(path string, _ []byte) bool {
+		return strings.Contains(path, "search") || strings.Contains(path, "assortment")
+	}))
+	for name, call := range map[string]func(context.Context, *Call) error{
+		"find_stores": func(ctx context.Context, c *Call) error { _, _, err := findStores(ctx, c, findStoresIn{}); return err },
+		"search_items": func(ctx context.Context, c *Call) error {
+			_, _, err := searchItems(ctx, c, searchItemsIn{Store: "northside-market", Searches: []string{"milk", "bread"}})
+			return err
+		},
+		"get_item_images": func(ctx context.Context, c *Call) error {
+			_, _, err := itemImages(ctx, c, itemImagesIn{Store: "northside-market", ItemIDs: []string{catMilk}})
+			return err
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			ctx, c := short(t, d)
+			if err := call(ctx, c); !errors.Is(err, context.DeadlineExceeded) {
+				t.Errorf("error = %v", err)
+			}
+		})
+	}
+}
+
+// Not parallel: it counts the process's forced collections.
+func TestGetItemImagesGivesMemoryBackOnceAfterFetching(t *testing.T) {
+	d := catalogDeps(t, linked(), nil)
+	forced := func(ids ...string) uint32 {
+		var before, after runtime.MemStats
+		runtime.ReadMemStats(&before)
+		if _, _, err := itemImages(t.Context(), &Call{ID: "acct", d: d}, itemImagesIn{Store: "northside-market", ItemIDs: ids}); err != nil {
+			t.Fatal(err)
+		}
+		runtime.ReadMemStats(&after)
+		return after.NumForcedGC - before.NumForcedGC
+	}
+	if n := forced(catRye, catApple); n != 1 {
+		t.Errorf("%d collections for two pictures, want 1", n)
+	}
+	if n := forced("ffffffffffffffffffffffff"); n != 0 {
+		t.Errorf("%d collections with no picture", n)
+	}
+}
+
+// brokenPictures panics on the milk's link and cannot fetch any picture.
+type brokenPictures struct{ Pictures }
+
+func (b brokenPictures) Allowed(u string) error {
+	if strings.Contains(u, catMilk) {
+		panic("private words")
+	}
+	return b.Pictures.Allowed(u)
+}
+
+func (brokenPictures) Fetch(context.Context, string) (images.Image, error) {
+	return images.Image{}, errors.New("private words")
+}
+
+func TestFailedSearchesAndPicturesLogTheKindOfCauseAndNothingElse(t *testing.T) {
+	t.Parallel()
+	d := catalogDeps(t, linked(), func(next http.Handler) http.Handler {
+		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			body, _ := io.ReadAll(r.Body)
+			r.Body = io.NopCloser(bytes.NewReader(body))
+			if bytes.Contains(body, []byte(`"q":"boom"`)) {
+				http.Error(w, "private words", http.StatusBadRequest)
+				return
+			}
+			next.ServeHTTP(w, r)
+		})
+	})
+	var logs bytes.Buffer
+	d.Log = slog.New(slog.NewTextHandler(&logs, nil))
+	d.Pictures = brokenPictures{testPictures}
+	c := &Call{ID: "acct", d: d}
+	if _, _, err := searchItems(t.Context(), c, searchItemsIn{Store: "northside-market", Searches: []string{"boom", "milk"}}); err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := itemImages(t.Context(), c, itemImagesIn{Store: "northside-market", ItemIDs: []string{catApple}}); err != nil {
+		t.Fatal(err)
+	}
+	got := logs.String()
+	for _, want := range []string{`status 400"`, "panic=string", "cause=*errors.errorString"} {
+		if !strings.Contains(got, want) {
+			t.Errorf("log lacks %s: %s", want, got)
+		}
+	}
+	for _, never := range []string{"private words", "boom", "northside", "https://"} {
+		if strings.Contains(got, never) {
+			t.Errorf("log holds %q: %s", never, got)
+		}
+	}
+}
+
+func TestGetItemImagesWaitsItsTurnAndIsLoggedLikeTheOtherTools(t *testing.T) {
+	t.Parallel()
+	var logs bytes.Buffer
+	d := newDeps(t, linked())
+	d.Log = slog.New(slog.NewTextHandler(&logs, nil))
+	var turns *gate
+	srv := newServer(d, sdk.NewSchemaCache(), []func(*registry){registerCatalog, func(r *registry) { turns = r.gate }})
+	srv.AddReceivingMiddleware(func(next sdk.MethodHandler) sdk.MethodHandler {
+		return func(ctx context.Context, m string, r sdk.Request) (sdk.Result, error) {
+			ctx, cancel := context.WithTimeout(context.WithValue(ctx, callerKey{}, "acct"), 100*time.Millisecond)
+			defer cancel()
+			return next(ctx, m, r)
+		}
+	})
+	for range callsAtOnce {
+		leave, err := turns.enter(t.Context(), "acct")
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer leave()
+	}
+	ct, st := sdk.NewInMemoryTransports()
+	ss, err := srv.Connect(t.Context(), st, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	cs, err := sdk.NewClient(&sdk.Implementation{Name: "t", Version: "1"}, nil).Connect(t.Context(), ct, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// Every place is taken, and the id is one that needs no request to Wolt.
+	res, _, text := run(t, cs, "get_item_images", map[string]any{"store": "northside-market", "item_ids": []string{"x"}})
+	_ = cs.Close()
+	_ = ss.Wait()
+	if !res.IsError || !strings.Contains(text, "too long") {
+		t.Errorf("it did not wait its turn: %s", text)
+	}
+	if got := logs.String(); !strings.Contains(got, "tool=get_item_images") || !strings.Contains(got, "cause=") {
+		t.Errorf("log: %s", got)
 	}
 }

@@ -5,6 +5,8 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"runtime/debug"
+	"slices"
 	"sync"
 	"time"
 
@@ -22,6 +24,14 @@ const (
 	maxImages        = 6       // items in one get_item_images call
 	maxImageBytes    = 1 << 20 // all pictures of one answer together
 	searchesAtOnce   = 3       // searches of one search_items call that run together
+	// answerMargin is kept back from a call's time limit, to send what was collected.
+	answerMargin = time.Second
+)
+
+// What an answer cut short by the time limit says: on each unfinished part, and once for the whole.
+const (
+	notInTime   = "Not finished: the time limit was reached. Ask for it again."
+	partialSaid = " This answer is partial: the time limit was reached, and what has a problem saying so was not finished."
 )
 
 type findStoresIn struct {
@@ -29,7 +39,7 @@ type findStoresIn struct {
 }
 
 type storeOut struct {
-	Slug            string    `json:"store"` // the store id other tools take
+	Slug            string    `json:"store"` // what other tools take as store
 	Link            string    `json:"app_link"`
 	Open            *bool     `json:"open_now,omitempty"`
 	ClosesAt        string    `json:"closes_at,omitempty"`
@@ -37,6 +47,7 @@ type storeOut struct {
 	DeliveryFee     *Money    `json:"delivery_fee,omitempty"`
 	Rating          float64   `json:"rating,omitempty"`
 	Untrusted       Untrusted `json:"untrusted"`
+	Problem         string    `json:"problem,omitempty"` // why the details are missing
 }
 
 type findStoresOut struct {
@@ -45,7 +56,7 @@ type findStoresOut struct {
 }
 
 type searchItemsIn struct {
-	Store    string   `json:"store" jsonschema:"the store id from find_stores"`
+	Store    string   `json:"store" jsonschema:"the store field from find_stores"`
 	Searches []string `json:"searches" jsonschema:"up to 25 things to look for, one search each"`
 	Limit    int      `json:"limit,omitempty" jsonschema:"most items per search, default 8, at most 20"`
 }
@@ -78,7 +89,7 @@ type searchItemsOut struct {
 }
 
 type itemImagesIn struct {
-	Store   string   `json:"store" jsonschema:"the store id from find_stores"`
+	Store   string   `json:"store" jsonschema:"the store field from find_stores"`
 	ItemIDs []string `json:"item_ids" jsonschema:"up to 6 item ids from search_items"`
 }
 
@@ -87,6 +98,7 @@ type pictureOut struct {
 	Shown     bool      `json:"shown"`          // the picture is attached to this answer
 	Link      string    `json:"link,omitempty"` // opens the picture, for when the app does not show it
 	Untrusted Untrusted `json:"untrusted"`
+	Problem   string    `json:"problem,omitempty"` // why the picture was not fetched
 }
 
 type itemImagesOut struct {
@@ -100,7 +112,7 @@ func registerCatalog(r *registry) {
 		"The query may be empty. Gives each store's id (the store field other tools take), whether it is open, delivery time and fee, rating and a link that opens it in the Wolt app.",
 		findStores)
 	readTool(r, "search_items", "Search one store for several items at once (a whole shopping list, up to 25 searches). "+
-		"Takes the store id from find_stores. Gives each item's id, price, previous price, price per kg or litre, stock, most you can buy, whether it is sold by weight and whether it needs options chosen.",
+		"Takes the store field from find_stores. Gives each item's id, price, previous price, price per kg or litre, stock, most you can buy, whether it is sold by weight and whether it needs options chosen.",
 		searchItems)
 	registerItemImages(r)
 }
@@ -123,13 +135,16 @@ func address(ctx context.Context, c *Call) (wolt.Address, error) {
 }
 
 func findStores(ctx context.Context, c *Call, in findStoresIn) (any, string, error) {
+	ctx, cancel := collecting(ctx)
+	defer cancel()
 	addr, err := address(ctx, c)
 	if err != nil {
 		return nil, "", err
 	}
 	out := findStoresOut{DeliveredTo: Untrusted{Name: shortened(addr.Name)}}
+	partial := false
 	err = c.Session(ctx, func(ctx context.Context, tok string) error {
-		out.Stores = []storeOut{}
+		out.Stores, partial = []storeOut{}, false
 		found, err := c.d.Wolt.SearchStores(ctx, tok, shortened(in.Query), addr.Lat, addr.Lon)
 		if err != nil {
 			return err
@@ -150,6 +165,8 @@ func findStores(ctx context.Context, c *Call, in findStoresIn) (any, string, err
 				if fee, err := money(v.DeliveryFee); err == nil {
 					o.DeliveryFee = &fee
 				}
+			} else if outOfTime(ctx) && !signInRefused(err) {
+				o.Problem, partial = notInTime, true
 			} else if mustSee(ctx, err) {
 				return err
 			}
@@ -163,14 +180,31 @@ func findStores(ctx context.Context, c *Call, in findStoresIn) (any, string, err
 	if len(out.Stores) == 0 {
 		return out, "No store that delivers to the address in delivered_to matched.", nil
 	}
-	return out, fmt.Sprintf("%d stores deliver to the address in delivered_to; these results are for that address.", len(out.Stores)), nil
+	said := fmt.Sprintf("%d stores deliver to the address in delivered_to; these results are for that address.", len(out.Stores))
+	if partial {
+		said += partialSaid
+	}
+	return out, said, nil
 }
 
 // mustSee reports an error that stops a call: a refused token (so the session refreshes) or a stopped context.
 func mustSee(ctx context.Context, err error) bool {
-	return errors.Is(err, wolt.ErrUnauthorized) || errors.Is(err, wolt.ErrSignedOut) || ctx.Err() != nil ||
-		errors.Is(err, context.DeadlineExceeded)
+	return signInRefused(err) || ctx.Err() != nil || errors.Is(err, context.DeadlineExceeded)
 }
+
+func signInRefused(err error) bool {
+	return errors.Is(err, wolt.ErrUnauthorized) || errors.Is(err, wolt.ErrSignedOut)
+}
+
+// collecting is ctx ending a little early, so an answer cut short by time can still be sent.
+func collecting(ctx context.Context) (context.Context, context.CancelFunc) {
+	if end, ok := ctx.Deadline(); ok {
+		return context.WithDeadline(ctx, end.Add(-answerMargin))
+	}
+	return context.WithCancel(ctx)
+}
+
+func outOfTime(ctx context.Context) bool { return errors.Is(ctx.Err(), context.DeadlineExceeded) }
 
 // closingTime is Wolt's closing time in RFC 3339, or "" when it is not a time.
 func closingTime(s string) string {
@@ -211,6 +245,8 @@ func searchItems(ctx context.Context, c *Call, in searchItemsIn) (any, string, e
 		limit = defaultPerSearch
 	}
 	limit = min(limit, maxPerSearch)
+	ctx, cancel := collecting(ctx)
+	defer cancel()
 	addr, err := address(ctx, c)
 	if err != nil {
 		return nil, "", err
@@ -243,18 +279,23 @@ func searchItems(ctx context.Context, c *Call, in searchItemsIn) (any, string, e
 				// A panic here would not reach the handler's recover, which covers the request goroutine only.
 				defer func() {
 					if r := recover(); r != nil {
+						c.d.Log.Error("mcp panic", "tool", "search_items", "panic", fmt.Sprintf("%T", r))
 						results[i] = searchOut{Search: shortened(q), Items: []itemOut{}, Problem: problemText(errors.New("the search failed"), c.d.Site)}
 					}
 				}()
 				res, err := oneSearch(ctx, c, tok, in.Store, cur, q, limit)
-				if err != nil {
-					if mustSee(ctx, err) {
-						mu.Lock()
-						stop = errors.Join(stop, err)
-						mu.Unlock()
-						cancel()
-						return
-					}
+				switch {
+				case err == nil:
+				case outOfTime(ctx) && !signInRefused(err):
+					res.Problem = notInTime
+				case mustSee(ctx, err):
+					mu.Lock()
+					stop = errors.Join(stop, err)
+					mu.Unlock()
+					cancel()
+					return
+				default:
+					c.d.Log.Warn("mcp search failed", "cause", causeClass(err))
 					res.Problem = problemText(err, c.d.Site)
 				}
 				results[i] = res
@@ -264,22 +305,39 @@ func searchItems(ctx context.Context, c *Call, in searchItemsIn) (any, string, e
 		if stop != nil {
 			return stop
 		}
+		if outOfTime(ctx) {
+			finished := false
+			for i, r := range results {
+				if r.Items == nil { // never started
+					results[i] = searchOut{Search: shortened(in.Searches[i]), Items: []itemOut{}, Problem: notInTime}
+				}
+				finished = finished || results[i].Problem == ""
+			}
+			if !finished {
+				return ctx.Err()
+			}
+		}
 		out.Results = results
 		return nil
 	})
 	if err != nil {
 		return nil, "", err
 	}
-	n, failed := 0, 0
+	n, failed, unfinished := 0, 0, 0
 	for _, r := range out.Results {
 		n += len(r.Items)
-		if r.Problem != "" {
+		if r.Problem == notInTime {
+			unfinished++
+		} else if r.Problem != "" {
 			failed++
 		}
 	}
 	said := fmt.Sprintf("%d items found for %d searches.", n, len(out.Results))
 	if failed > 0 {
 		said += fmt.Sprintf(" %d searches failed; each says why under problem.", failed)
+	}
+	if unfinished > 0 {
+		said += partialSaid
 	}
 	return out, said, nil
 }
@@ -328,7 +386,8 @@ func itemView(d *Deps, it wolt.Item) (itemOut, error) {
 // registerItemImages adds get_item_images by hand: its answer carries pictures, which readTool's does not.
 func registerItemImages(r *registry) {
 	no := false
-	d := r.d
+	d, g := r.d, r.gate
+	r.names["get_item_images"] = true
 	sdk.AddTool(r.s, &sdk.Tool{
 		Name: "get_item_images",
 		Description: "Show pictures of up to 6 items of one store, by item id. Each comes with a link to the picture, " +
@@ -341,13 +400,21 @@ func registerItemImages(r *registry) {
 		}
 		ctx, cancel := context.WithTimeout(ctx, callTimeout)
 		defer cancel()
-		out, shots, err := itemImages(ctx, &Call{ID: id, d: d}, in)
+		var out itemImagesOut
+		var shots []images.Image
+		leave, err := g.enter(ctx, id)
+		if err == nil {
+			defer leave()
+			out, shots, err = itemImages(ctx, &Call{ID: id, d: d}, in)
+		}
 		if err != nil {
 			if errors.Is(err, context.DeadlineExceeded) {
 				err = errTimeout
 			}
 			text := problemText(err, d.Site)
-			return answer(text, map[string]string{"error": text}, true), nil, nil
+			res := answer(text, map[string]string{"error": text}, true)
+			res.SetError(err) // for the log line; the content above stays
+			return res, nil, nil
 		}
 		links := 0
 		for _, p := range out.Pictures {
@@ -356,6 +423,9 @@ func registerItemImages(r *registry) {
 			}
 		}
 		said := fmt.Sprintf("%d of %d pictures are attached; %d have a link.", len(shots), len(out.Pictures), links)
+		if slices.ContainsFunc(out.Pictures, func(p pictureOut) bool { return p.Problem != "" }) {
+			said += partialSaid
+		}
 		res := answer(said, out, false)
 		for _, s := range shots {
 			res.Content = append(res.Content, &sdk.ImageContent{Data: s.Data, MIMEType: s.MIMEType})
@@ -383,11 +453,14 @@ func itemImages(ctx context.Context, c *Call, in itemImagesIn) (itemImagesOut, [
 	if len(ids) == 0 {
 		return out, nil, nil
 	}
+	ctx, cancel := collecting(ctx)
+	defer cancel()
 	addr, err := address(ctx, c)
 	if err != nil {
 		return itemImagesOut{}, nil, err
 	}
 	var shots []images.Image
+	fetched := false
 	err = c.Session(ctx, func(ctx context.Context, tok string) error {
 		out.Pictures, out.NotFound, shots = []pictureOut{}, nil, nil
 		cur, err := currency(ctx, c, tok, in.Store, addr)
@@ -407,14 +480,25 @@ func itemImages(ctx context.Context, c *Call, in itemImagesIn) (itemImagesOut, [
 				p.Link = it.ImageURL
 				// One picture at a time, and none once the answer is full, so little is ever held in memory.
 				if total < maxImageBytes {
-					img, err := c.d.Pictures.Fetch(ctx, it.ImageURL)
-					if err != nil && ctx.Err() != nil {
-						return ctx.Err()
+					var img images.Image
+					err := ctx.Err()
+					if err == nil {
+						img, err = c.d.Pictures.Fetch(ctx, it.ImageURL)
+						fetched = fetched || err == nil
 					}
-					if err == nil && total+len(img.Data) <= maxImageBytes {
-						total += len(img.Data)
-						shots = append(shots, img)
-						p.Shown = true
+					switch {
+					case err == nil:
+						if total+len(img.Data) <= maxImageBytes {
+							total += len(img.Data)
+							shots = append(shots, img)
+							p.Shown = true
+						}
+					case outOfTime(ctx):
+						p.Problem = notInTime
+					case ctx.Err() != nil:
+						return ctx.Err()
+					default:
+						c.d.Log.Warn("mcp picture failed", "cause", causeClass(err))
 					}
 				}
 			}
@@ -427,5 +511,9 @@ func itemImages(ctx context.Context, c *Call, in itemImagesIn) (itemImagesOut, [
 		}
 		return nil
 	})
+	if fetched {
+		// Decoding leaves tens of megabytes resident in a small container: hand them back once, not per picture.
+		debug.FreeOSMemory()
+	}
 	return out, shots, err
 }
