@@ -280,6 +280,46 @@ func TestPurchaseStopsWhenWoltStillWantsAConsent(t *testing.T) {
 	}
 }
 
+func TestAStopBeforeTheOrderHasLeftSendsNothing(t *testing.T) {
+	for _, when := range []string{"while the consent check hangs", "as the consent check is answered", "as the order waits for its turn"} {
+		t.Run(when, func(t *testing.T) {
+			stop := make(chan struct{})
+			var buys, turns atomic.Int32
+			// The limiter reads the clock when it is made, for the consent check and then for the order.
+			clock := func() time.Time {
+				if turns.Add(1) == 3 && when == "as the order waits for its turn" {
+					close(stop)
+				}
+				return time.Now()
+			}
+			c := testClient(t, func(w http.ResponseWriter, r *http.Request) {
+				if r.URL.Path == "/v2/purchases" {
+					buys.Add(1)
+					return
+				}
+				_, _ = io.Copy(io.Discard, r.Body) // so the server notices the client leaving
+				if when != "as the order waits for its turn" {
+					close(stop)
+				}
+				if when == "while the consent check hangs" {
+					<-r.Context().Done()
+				}
+				_, _ = w.Write([]byte(`{"required_consents": []}`))
+			}, WithOrdering(), WithLimiter(NewLimiter(1000, 1000, clock)))
+			ctx, cancel := context.WithTimeout(context.Background(), time.Second)
+			defer cancel()
+			r := goldenRequest(t)
+			r.Stop = stop
+			if o := c.Purchase(ctx, "tok", r); o.Kind != OutcomeRefused || buys.Load() != 0 {
+				t.Errorf("outcome %+v, %d purchases", o, buys.Load())
+			}
+			if ctx.Err() != nil {
+				t.Error("the stop did not end the consent check")
+			}
+		})
+	}
+}
+
 func TestPurchaseRefusesWhenTheConsentCheckFails(t *testing.T) {
 	var buys atomic.Int32
 	c := testClient(t, func(w http.ResponseWriter, r *http.Request) {

@@ -120,7 +120,8 @@ type Placer struct {
 	SendTimeout time.Duration
 	// Now is the clock; time.Now when nil.
 	Now func() time.Time
-	// Stop is closed when the server begins to stop: no order is begun after that.
+	// Stop is closed when the server begins to stop: no order is begun after that, and one begun that
+	// has not left for Wolt is not sent.
 	Stop <-chan struct{}
 	// OrderingOff is set on a server without the ordering tools, so that Unclear, which needs only
 	// Attempts and is all that is used there, names none of them.
@@ -997,7 +998,7 @@ func (p *Placer) purchaseRequest(q Quote) wolt.PurchaseRequest {
 		VenueID: b.VenueID, Country: b.Country, Currency: q.Total.Currency,
 		ReturnURL: ret + "/checkout", PreEstimate: q.PreEstimate,
 		Items: q.Items, CardID: q.Card.ID, DeliveryInfoID: q.Address.ID,
-		Total: q.Total.Amount, DeliveryPrice: q.DeliveryPrice, CheckoutID: q.Bill.Checkout.ID,
+		Total: q.Total.Amount, DeliveryPrice: q.DeliveryPrice, CheckoutID: q.Bill.Checkout.ID, Stop: p.Stop,
 	}
 }
 

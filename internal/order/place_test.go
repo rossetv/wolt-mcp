@@ -1439,15 +1439,42 @@ func TestNoOrderIsBegunOnceTheServerIsStoppingAndOneBegunGoesOn(t *testing.T) {
 			t.Fatalf("%d purchases, attempts = %+v", n, a)
 		}
 	})
-	t.Run("once it is sent", func(t *testing.T) {
-		w := newWorld(t)
+	// stopAt stops the server as Wolt gets the request for path, before it is answered.
+	stopAt := func(t *testing.T, path string) *world {
 		stopping := make(chan struct{})
+		w := newWorldVia(t, func(next http.Handler) http.Handler {
+			return http.HandlerFunc(func(rw http.ResponseWriter, r *http.Request) {
+				if r.URL.Path == path {
+					close(stopping)
+				}
+				next.ServeHTTP(rw, r)
+			})
+		})
 		w.p.Stop = stopping
-		w.beforeSend = func() { close(stopping) }
-		if res, err := w.place(w.milkOrder(t)); err != nil || res.Status != StatusPlaced {
+		return w
+	}
+	t.Run("while Wolt is asked for consents", func(t *testing.T) {
+		w := stopAt(t, "/v1/post-checkout-config")
+		res, err := w.place(w.milkOrder(t))
+		if err != nil || res.Status != StatusNeedsApp {
 			t.Fatalf("result = %+v, %v", res, err)
 		}
+		if n, a := len(w.fake.Purchases()), w.acc.attempts(); n != 0 || len(a) != 1 || a[0].State != accounts.AttemptFailed {
+			t.Fatalf("%d purchases, attempts = %+v", n, a)
+		}
 	})
+	for mode, want := range map[devwolt.PurchaseMode]string{devwolt.PurchaseOK: StatusPlaced, devwolt.PurchaseCut: StatusUnknown} {
+		t.Run("once it is sent, "+want, func(t *testing.T) {
+			w := stopAt(t, "/v2/purchases")
+			w.fake.SetPurchaseMode(mode)
+			if res, err := w.place(w.milkOrder(t)); err != nil || res.Status != want {
+				t.Fatalf("result = %+v, %v", res, err)
+			}
+			if a := w.acc.attempts(); len(a) != 1 || string(a[0].State) != want {
+				t.Fatalf("attempts = %+v", a)
+			}
+		})
+	}
 }
 
 func TestAChargeAboveTheAgreedTotalIsSaidWithBothAmounts(t *testing.T) {
