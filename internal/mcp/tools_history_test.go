@@ -380,3 +380,22 @@ func TestAnOrderOnItsWayIsTimedInUTCAsOrderMessagesAre(t *testing.T) {
 		t.Errorf("tracking: %q", o.PlacedUTC)
 	}
 }
+
+func TestAFinishedOrdersUTCTimeComesFromTrackOrderByID(t *testing.T) {
+	t.Parallel()
+	e, _, delivered := historyEnv(t)
+	out, said, err := orderHistory(t.Context(), e.c, historyIn{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if o := out.(historyOut).Orders[1]; o.PlacedUTC != "" || !strings.Contains(said, "track_order with its id") {
+		t.Errorf("history: %q, said %q", o.PlacedUTC, said)
+	}
+	out, _, err = trackOrder(t.Context(), e.c, trackIn{OrderID: delivered})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if o := out.(trackOut).Orders[0]; o.PlacedUTC != "2026-12-01 12:00 UTC" {
+		t.Errorf("tracking: %q", o.PlacedUTC)
+	}
+}
