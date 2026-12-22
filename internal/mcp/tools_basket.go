@@ -153,10 +153,15 @@ func renderBill(lang string, b shop.Bill) (basketView, error) {
 	return v, nil
 }
 
+// basketStep marks a failed request of a basket tool, whose answer says nothing of orders.
+type basketStep struct{ error }
+
+func (e basketStep) Unwrap() error { return e.error }
+
 // atStep names what Wolt was asked for when a request failed, for the person and the log. Only a
 // definite refusal is called one.
 func atStep(step string, err error) error {
-	at := &order.StepError{Step: step, Err: err}
+	at := basketStep{&order.StepError{Step: step, Err: err}}
 	var st *wolt.StatusError
 	if !errors.As(err, &st) {
 		return at

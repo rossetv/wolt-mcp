@@ -490,6 +490,9 @@ func TestAWoltRequestThatFailsIsNamedInTheAnswerAndTheLog(t *testing.T) {
 				!strings.Contains(causeClass(err), tc.step+": ") || !strings.Contains(causeClass(err), strconv.Itoa(tc.status)) {
 				t.Errorf("said %q, cause %q", said, causeClass(err))
 			}
+			if strings.Contains(said, "order_history") || !tc.refused && !strings.Contains(said, "Try again in a minute.") {
+				t.Errorf("said %q", said)
+			}
 			if may := strings.Contains(said, "may already"); may != (tc.written != "") || !strings.Contains(said, tc.written) {
 				t.Errorf("said %q", said)
 			}

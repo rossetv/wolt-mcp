@@ -88,6 +88,8 @@ func problemText(err error, site string) string {
 	var st *wolt.StatusError
 	var at *order.StepError
 	stepped := errors.As(err, &at)
+	var basket basketStep
+	inBasket := errors.As(err, &basket)
 	switch {
 	case errors.As(err, &ref):
 		return ref.msg
@@ -99,7 +101,11 @@ func problemText(err error, site string) string {
 		return "The Wolt account is not linked, or its sign-in expired. Link your Wolt account " + linkHow(site) + ", then try again."
 	case errors.As(err, &tr), errors.Is(err, wolt.ErrUnauthorized):
 		if stepped {
-			return "Wolt did not answer properly when asked for " + at.Step + ". " + onlyThisCall + " in a minute."
+			after := onlyThisCall
+			if inBasket {
+				after = "Try again"
+			}
+			return "Wolt did not answer properly when asked for " + at.Step + ". " + after + " in a minute."
 		}
 		return "Wolt did not answer properly just now. Try again in a minute."
 	case errors.As(err, &st):
@@ -115,6 +121,8 @@ func problemText(err error, site string) string {
 		return "That id or store name is not one Wolt uses. Search again for it."
 	case errors.Is(err, errTimeout):
 		return "That took too long. Try again."
+	case inBasket:
+		return "Something went wrong on the server when asking for " + at.Step + ". Try again in a minute."
 	case stepped:
 		return "Something went wrong on the server when asking for " + at.Step + ". " + onlyThisCall + "."
 	}

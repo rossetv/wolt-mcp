@@ -103,6 +103,15 @@ func TestAnAnswerOfAnUnexpectedShapeNamesTheStep(t *testing.T) {
 	}
 }
 
+func TestABasketStepOfAnUnexpectedShapeSaysNothingOfOrders(t *testing.T) {
+	t.Parallel()
+	got := problemText(atStep("the bill", errors.New("json: cannot unmarshal")), site)
+	if !strings.Contains(got, "the bill") || !strings.Contains(got, "Try again in a minute.") ||
+		strings.Contains(got, "order") || strings.Contains(got, "json") {
+		t.Errorf("said %q", got)
+	}
+}
+
 func TestLocalModeSaysWhichCommandChoosesAnAddress(t *testing.T) {
 	t.Parallel()
 	d := newDeps(t, &basketAccounts{})
