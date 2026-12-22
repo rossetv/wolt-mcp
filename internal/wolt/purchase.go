@@ -330,13 +330,13 @@ func parsePurchase(raw json.RawMessage, err error, r PurchaseRequest) Outcome {
 		var ue *unauthorizedError
 		switch {
 		case errors.As(err, &ue):
-			return Outcome{Kind: OutcomeUnknown, OrderID: ue.answer.orderID, Reason: "the outcome of the order is not known"}
+			return unclear(ue.answer)
 		case errors.Is(err, ErrUnauthorized):
 			return Outcome{Kind: OutcomeRefused, Reason: "Wolt did not accept the sign-in, so nothing was ordered"}
 		case errors.As(err, &se):
 			// A refusal that names an order, or is too long to tell, may not have stopped it.
 			if se.answer.results {
-				return Outcome{Kind: OutcomeUnknown, OrderID: se.answer.orderID, Reason: "the outcome of the order is not known"}
+				return unclear(se.answer)
 			}
 			// Nothing is retried; whatever Wolt asks for (a card, a 3-D Secure step) can be finished in the app.
 			why := se.Words()
@@ -377,6 +377,15 @@ func parsePurchase(raw json.RawMessage, err error, r PurchaseRequest) Outcome {
 		charged.Amount = res.Amount
 	}
 	return Outcome{Kind: OutcomeSuccess, OrderID: res.ID.OID, Charged: charged, ETA: cleanWords(res.PreEstimate)}
+}
+
+// unclear is the outcome of a refused answer that may stand for an order.
+func unclear(a refusedAnswer) Outcome {
+	why := "the outcome of the order is not known"
+	if a.words != "" {
+		why += "; Wolt said: " + a.words
+	}
+	return Outcome{Kind: OutcomeUnknown, OrderID: a.orderID, Reason: why}
 }
 
 // namedOrder is the id of the order an answer names, or "".

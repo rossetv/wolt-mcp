@@ -344,6 +344,16 @@ func TestPurchaseUnauthorisedAnswerThatNamesAnOrderIsUnknown(t *testing.T) {
 	}
 }
 
+func TestPurchaseUnclearRefusalKeepsWoltsWords(t *testing.T) {
+	for _, status := range []int{401, 402} {
+		c, _, _ := buyer(t, status, `{"msg": "Card\u0007declined", "results": {}}`)
+		o := c.Purchase(context.Background(), "tok", goldenRequest(t))
+		if o.Kind != OutcomeUnknown || !strings.Contains(o.Reason, "not known") || !strings.Contains(o.Reason, "Card declined") {
+			t.Errorf("status %d: outcome = %+v", status, o)
+		}
+	}
+}
+
 func TestPurchaseKeepsTheOrderIdOfAnAnswerWithAnOddField(t *testing.T) {
 	for name, amount := range map[string]string{"a fraction": `31.9`, "a string": `"3190"`} {
 		t.Run(name, func(t *testing.T) {
