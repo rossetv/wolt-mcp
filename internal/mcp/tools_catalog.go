@@ -139,7 +139,7 @@ func address(ctx context.Context, c *Call) (wolt.Address, error) {
 	if len(ch.Addresses) > 0 {
 		return ch.Addresses[0], nil
 	}
-	return wolt.Address{}, refuse("No delivery address is saved on the Wolt account. Ask the person to add one in Wolt and choose it at %s.", c.d.Site)
+	return wolt.Address{}, refuse("No delivery address is saved on the Wolt account. Ask the person to add one in Wolt and choose it %s.", chooseHow(c.d.Site, "address"))
 }
 
 func findStores(ctx context.Context, c *Call, in findStoresIn) (any, string, error) {
