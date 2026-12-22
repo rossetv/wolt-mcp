@@ -66,7 +66,9 @@ func main() {
 	// Packages that log through the default logger (the order code) then write the same JSON lines.
 	slog.SetDefault(log)
 	if err := run(ctx, os.Args[1:], os.Stdin, os.Stdout, log); err != nil {
-		log.Error("wolt-mcp stopped", "err", err)
+		if !errors.Is(err, errSaid) {
+			log.Error("wolt-mcp stopped", "err", err)
+		}
 		stop()
 		os.Exit(1)
 	}
@@ -84,7 +86,9 @@ func run(ctx context.Context, args []string, in io.Reader, out io.Writer, log *s
 	case args[0] == "link" && len(args) == 1:
 		return stopped(ctx, link(ctx, in, out, log))
 	case args[0] == "set" && len(args) >= 2:
-		return local(ctx, log, func(app *wire.App) error { return set(ctx, app, args[1:], out) })
+		return local(ctx, log, func(app *wire.App) error {
+			return setStopped(ctx, set(ctx, app, args[1:], out), args[1:], out)
+		})
 	}
 	return errors.New(usage)
 }
@@ -93,6 +97,23 @@ func run(ctx context.Context, args []string, in io.Reader, out io.Writer, log *s
 func stopped(ctx context.Context, err error) error {
 	if ctx.Err() != nil && errors.Is(err, context.Canceled) {
 		return nil
+	}
+	return err
+}
+
+// errSaid ends the program as failed with nothing more to log: the person has been told.
+var errSaid = errors.New("stopped")
+
+// setStopped tells a person who stopped a set command what became of their change.
+func setStopped(ctx context.Context, err error, args []string, out io.Writer) error {
+	switch {
+	case ctx.Err() == nil:
+	case errors.Is(err, context.Canceled):
+		// Only asking Wolt can be cancelled, and that comes before anything is saved.
+		_, _ = fmt.Fprintln(out, "Stopped. Nothing was changed.")
+		return errSaid
+	case err == nil && len(args) > 1:
+		_, _ = fmt.Fprintln(out, "Stopped, but the change was made.")
 	}
 	return err
 }

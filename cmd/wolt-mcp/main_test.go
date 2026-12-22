@@ -611,3 +611,32 @@ func TestAStopWhileLinkAsksWoltIsAnsweredAndDoesNotCutTheExchange(t *testing.T) 
 		t.Fatalf("said %q", said.String())
 	}
 }
+
+func TestAStoppedSetSaysThatItChangedNothing(t *testing.T) {
+	_, pretend := localWolt(t)
+	linkLocal(t)
+	pretend.Delay(200 * time.Millisecond)
+	ctx, stop := context.WithCancel(t.Context())
+	defer stop()
+	asked := len(pretend.Calls())
+	go func() { renewal(t, pretend, asked); stop() }()
+	var out bytes.Buffer
+	err := run(ctx, []string{"set", "address", "000000000000000000000000"}, nil, &out, quiet)
+	if !errors.Is(err, errSaid) || !strings.Contains(out.String(), "Nothing was changed") {
+		t.Fatalf("got %v, said %q", err, out.String())
+	}
+}
+
+func TestAStopThatCameTooLateForASetSaysThatTheChangeWasMade(t *testing.T) {
+	localEnv(t)
+	linkLocal(t)
+	ctx, stop := context.WithCancel(t.Context())
+	stop()
+	var out bytes.Buffer
+	if err := run(ctx, []string{"set", "limit", "20", "EUR"}, nil, &out, quiet); err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(out.String(), "the change was made") {
+		t.Fatalf("said %q", out.String())
+	}
+}
