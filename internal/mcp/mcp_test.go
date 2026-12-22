@@ -3,6 +3,7 @@ package mcp
 import (
 	"bytes"
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
@@ -298,6 +299,26 @@ func TestOverLoopbackOnlyALoopbackOrTheSitesHostIsAccepted(t *testing.T) {
 	}
 }
 
+// refusedByWolt is the client's error for an answer with that status and message, from a stand-in.
+func refusedByWolt(t *testing.T, status int, words string) error {
+	t.Helper()
+	ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.WriteHeader(status)
+		_ = json.NewEncoder(w).Encode(map[string]string{"message": words})
+	}))
+	defer ts.Close()
+	var opts []wolt.Option
+	for _, h := range []wolt.Host{wolt.HostRestaurant, wolt.HostConsumer, wolt.HostAuth, wolt.HostPayment} {
+		opts = append(opts, wolt.WithBaseURL(h, ts.URL))
+	}
+	_, err := wolt.New(opts...).Baskets(t.Context(), "token")
+	var st *wolt.StatusError
+	if !errors.As(err, &st) || st.Words() != words {
+		t.Fatalf("the stand-in gave %v, want a refusal saying %q", err, words)
+	}
+	return err
+}
+
 // explained is an error that says its cause in words safe to log.
 type explained struct{}
 
@@ -310,7 +331,7 @@ func TestAFailedToolCallLogsItsCauseAndNothingThePersonOrWoltSaid(t *testing.T) 
 		err  error
 		want string
 	}{
-		"a Wolt status":     {fmt.Errorf("ann@example.test: %w", &wolt.StatusError{Status: 418, Body: []byte("secret words")}), "status 418"},
+		"a Wolt status":     {fmt.Errorf("ann@example.test: %w", refusedByWolt(t, 418, "secret words")), "status 418"},
 		"a known sentinel":  {fmt.Errorf("secret words: %w", accounts.ErrExpired), accounts.ErrExpired.Error()},
 		"anything else":     {&url.Error{Op: "Get", URL: "https://example.test/secret", Err: &net.DNSError{Name: "secret"}}, "*net.DNSError"},
 		"a tool's refusal":  {refuse("secret words"), "mcp.refusal"},
