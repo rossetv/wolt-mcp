@@ -440,13 +440,13 @@ func startStdio(t *testing.T) *stdioClient {
 	out, serverOut := io.Pipe()
 	// Nothing read or written here can hang the run: a silent server fails the test instead.
 	watchdog := time.AfterFunc(10*time.Second, func() { out.CloseWithError(errors.New("no answer in time")) })
-	t.Cleanup(func() { watchdog.Stop(); stop(); in.Close(); out.Close() })
+	t.Cleanup(func() { watchdog.Stop(); stop(); _ = in.Close(); _ = out.Close() })
 	c.in, c.out = in, json.NewDecoder(out)
 	go func() { c.ended <- serve(ctx, s, &sdk.IOTransport{Reader: serverIn, Writer: serverOut}) }()
 
-	c.send(`{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-06-18","capabilities":{},"clientInfo":{"name":"t","version":"1"}}}`)
+	c.send(`{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-06-18","capabilities":{},"clientInfo":{"name":"t","version":"1"}}}`) //nolint:misspell // protocol method name
 	c.answered(1)
-	c.send(`{"jsonrpc":"2.0","method":"notifications/initialized"}`)
+	c.send(`{"jsonrpc":"2.0","method":"notifications/initialized"}`) //nolint:misspell // protocol method name
 	return c
 }
 
@@ -469,6 +469,20 @@ func (c *stdioClient) answered(id int) string {
 		c.t.Fatalf("got %s, want the answer to call %d", raw, id)
 	}
 	return string(raw)
+}
+
+// silentToTheEnd starts reading at once, so that an unwanted answer is seen instead of blocking the pipe.
+// The function it gives waits for the output to close with nothing more on it.
+func (c *stdioClient) silentToTheEnd() func() {
+	var more json.RawMessage
+	read := make(chan error, 1)
+	go func() { read <- c.out.Decode(&more) }()
+	return func() {
+		c.t.Helper()
+		if err := <-read; !errors.Is(err, io.EOF) {
+			c.t.Errorf("got %s (%v), want the output to end with nothing more", more, err)
+		}
+	}
 }
 
 func (c *stdioClient) returned() {
@@ -520,10 +534,30 @@ func TestACancelledCallOfTheNewProtocolGetsNoAnswerAndDoesNotHoldTheStop(t *test
 	c.send(`{"jsonrpc":"2.0","id":3,"method":"ping"}`)
 	c.answered(3)
 	c.stop()
+	silent := c.silentToTheEnd()
 	close(c.release)
+	silent()
 	c.returned()
-	var more json.RawMessage
-	if err := c.out.Decode(&more); err == nil {
-		t.Errorf("the cancelled call was answered: %s", more)
+}
+
+func TestACancelledListenOfTheNewProtocolGetsNoAnswer(t *testing.T) {
+	t.Parallel()
+	c := startStdio(t)
+	c.send(`{"jsonrpc":"2.0","id":2,"method":"subscriptions/listen","params":{"notifications":{},"_meta":{` +
+		`"io.modelcontextprotocol/protocolVersion":"2026-07-28","io.modelcontextprotocol/clientCapabilities":{}}}}`)
+	var ack struct{ Method string }
+	if err := c.out.Decode(&ack); err != nil || ack.Method != "notifications/subscriptions/acknowledged" {
+		t.Fatalf("got %q %v, want the listen acknowledged", ack.Method, err)
 	}
+	c.send(`{"jsonrpc":"2.0","method":"notifications/cancelled","params":{"requestId":2}}`)
+	c.send(`{"jsonrpc":"2.0","id":3,"method":"ping"}`)
+	// The answer to the listen, if one is written, may come on either side of this one.
+	var first struct{ ID int }
+	if err := c.out.Decode(&first); err != nil || first.ID != 3 {
+		t.Fatalf("got the answer to call %d (%v), want only the ping's", first.ID, err)
+	}
+	silent := c.silentToTheEnd()
+	c.stop()
+	silent()
+	c.returned()
 }

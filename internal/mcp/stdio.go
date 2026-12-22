@@ -39,7 +39,7 @@ func serve(ctx context.Context, s *sdk.Server, t sdk.Transport) error {
 
 // drainConn is a transport's connection that knows which calls still wait for their answer, and refuses the
 // ones that arrive after the stop. Wrapped, the SDK's connection is not told the protocol version, so what
-// that decided for a cancelled call is decided here.
+// that decided for a cancelled call is decided here, and batches are no longer refused on newer versions.
 type drainConn struct {
 	sdk.Connection
 	t    sdk.Transport
@@ -52,7 +52,8 @@ type drainConn struct {
 	drained  chan struct{} // closed once draining with nothing left to write
 }
 
-type openCall struct{ quiet, cancelled bool }
+// A listen is answered only by being cancelled, which closing the session does, so the stop does not wait for it.
+type openCall struct{ quiet, cancelled, listen bool }
 
 func (c *drainConn) Connect(ctx context.Context) (sdk.Connection, error) {
 	conn, err := c.t.Connect(ctx)
@@ -69,12 +70,10 @@ func (c *drainConn) Read(ctx context.Context) (jsonrpc.Message, error) {
 		}
 		c.mu.Lock()
 		refused := c.stop.Err() != nil
-		switch {
-		case refused:
+		if refused {
 			c.writing++
-		// It is answered only by being cancelled, which closing the session does.
-		case req.Method != "subscriptions/listen":
-			c.open[req.ID] = openCall{quiet: protocolOf(req) >= quietCancel}
+		} else {
+			c.open[req.ID] = openCall{quiet: protocolOf(req) >= quietCancel, listen: req.Method == "subscriptions/listen"}
 		}
 		c.mu.Unlock()
 		if !refused {
@@ -139,8 +138,13 @@ func (c *drainConn) written() {
 
 // check closes drained when the time has come. The caller holds mu.
 func (c *drainConn) check() {
-	if !c.draining || c.writing > 0 || len(c.open) > 0 {
+	if !c.draining || c.writing > 0 {
 		return
+	}
+	for _, call := range c.open {
+		if !call.listen {
+			return
+		}
 	}
 	select {
 	case <-c.drained:
