@@ -197,6 +197,35 @@ func TestABillIsAskedWithThePriceAndWeightPerPieceOfAnItemPricedByWeight(t *test
 	}
 }
 
+func TestQuoteKeepsThePriceOfALineWhoseWeightWoltDoesNotGive(t *testing.T) {
+	e := newEnv(t)
+	ctx := context.Background()
+	if err := e.c.WriteBasket(ctx, e.tok, northside, "EUR", []wolt.WriteLine{
+		{ID: appleID, Name: "Apples", Count: 1, Price: 230, Weighted: &wolt.WeightedInfo{Count: 1}}}); err != nil {
+		t.Fatal(err)
+	}
+	bill, err := Quote(ctx, e.c, e.tok, e.basket(t), home)
+	if err != nil || !bill.Priced || bill.Subtotal.Amount != 230 || bill.Basket.Items[0].Price != 230 {
+		t.Fatalf("%v %+v", err, bill)
+	}
+}
+
+func TestQuoteShowsAWeighedLineAtTheStoresPriceAndLeavesTheCallersBasketAlone(t *testing.T) {
+	e := newEnv(t)
+	b := wolt.Basket{VenueID: northside, Slug: "northside-market", Currency: "EUR", Items: []wolt.BasketItem{
+		{ID: appleID, Count: 1, Price: 100, Available: true, Weighted: &wolt.WeightedInfo{Count: 1, PurchasedGrams: 700}}}}
+	if err := e.c.WriteBasket(context.Background(), e.tok, northside, "EUR", []wolt.WriteLine{b.Items[0].WriteLine()}); err != nil {
+		t.Fatal(err)
+	}
+	bill, err := Quote(context.Background(), e.c, e.tok, b, home)
+	if err != nil || bill.Basket.Items[0].Price != 230 || bill.Subtotal.Amount != 230 || bill.Short.Amount != 1000-230 {
+		t.Fatalf("%v %+v", err, bill)
+	}
+	if b.Items[0].Price != 100 {
+		t.Error("the caller's basket was changed")
+	}
+}
+
 func TestQuoteMetMinimumHasNoGap(t *testing.T) {
 	e := newEnv(t)
 	ctx := context.Background()

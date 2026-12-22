@@ -483,6 +483,32 @@ func TestAWeighedItemIsOrderedByItsWeightForTheTotalWithTheHold(t *testing.T) {
 	}
 }
 
+// A basket keeps the price that a line was added at.
+func TestAWeighedItemIsOrderedAtTheStoresPriceAndNotTheBaskets(t *testing.T) {
+	w := newWorld(t)
+	err := w.c.WriteBasket(context.Background(), w.acc.tok, northside, "EUR", []wolt.WriteLine{
+		{ID: milk, Name: "Milk", Count: 8, Price: 8 * 149},
+		{ID: apples, Name: "Apples", Count: 1, Price: 150, Weighted: &wolt.WeightedInfo{Count: 1, PurchasedGrams: 700}},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	w.fake.SetBasketTime(northside, w.now.Add(-time.Hour))
+	q := w.prepare(t, northside)
+	if got := q.Bill.Checkout.Rows[0].Amount.Amount; got != 8*149+230 || q.Bill.Subtotal.Amount != got {
+		t.Errorf("billed %d for the items, shown as %d", got, q.Bill.Subtotal.Amount)
+	}
+	if _, err := w.place(q); err != nil {
+		t.Fatal(err)
+	}
+	if !bytes.Contains(w.fake.Purchases()[0], []byte(`"baseprice":329,"end_amount":230,`)) {
+		t.Errorf("purchase = %s", w.fake.Purchases()[0])
+	}
+	if w.basketLeft(t, northside) {
+		t.Error("the basket is still there after the order")
+	}
+}
+
 func TestAWeighedBasketWhoseWeightChangedIsNotOrdered(t *testing.T) {
 	w := newWorld(t)
 	w.fill(t, northside, shop.Line{ItemID: milk, Quantity: 8}, shop.Line{ItemID: apples, Grams: 700})

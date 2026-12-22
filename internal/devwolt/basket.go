@@ -143,9 +143,6 @@ func (w weight) of(it *item) bool {
 		w == weight{Count: 1, Grams: w.Grams, InputType: "grams", PerKg: it.perKg, GramsStep: it.gramsStep}
 }
 
-// hold is what Wolt reserves on the card, on top of the price, in case more is delivered: a fifth of it.
-func (w weight) hold() int64 { return (w.PerKg*int64(w.Grams) + 2500) / 5000 }
-
 func (s *Server) checkout(w http.ResponseWriter, r *http.Request) {
 	var in struct {
 		Plan struct {
@@ -153,17 +150,21 @@ func (s *Server) checkout(w http.ResponseWriter, r *http.Request) {
 				ID string `json:"id"`
 			} `json:"venue"`
 			Items []struct {
-				ID       string  `json:"id"`
-				Weighted *weight `json:"weighted"`
+				ID        string  `json:"id"`
+				EndAmount int64   `json:"end_amount"`
+				Weighted  *weight `json:"weighted"`
 			} `json:"menu_items"`
 		} `json:"purchase_plan"`
 	}
 	if !readBody(w, r, &in) {
 		return
 	}
-	var hold int64
+	// As Wolt does, bill the prices that were sent, whatever the basket or the catalogue says, and hold a
+	// fifth more for what is sold by weight.
+	var sent, hold int64
 	if st := storeByID(in.Plan.Venue.ID); st != nil {
 		for _, l := range in.Plan.Items {
+			sent += l.EndAmount
 			if l.Weighted == nil {
 				continue
 			}
@@ -171,7 +172,7 @@ func (s *Server) checkout(w http.ResponseWriter, r *http.Request) {
 				fail(w, http.StatusBadRequest, "bad_weight")
 				return
 			}
-			hold += l.Weighted.hold()
+			hold += (l.EndAmount + 2) / 5
 		}
 	}
 	s.mu.Lock()
@@ -179,6 +180,9 @@ func (s *Server) checkout(w http.ResponseWriter, r *http.Request) {
 	var sub int64
 	if b != nil {
 		sub = b.subtotal()
+		if len(in.Plan.Items) > 0 {
+			sub = sent
+		}
 	}
 	s.mu.Unlock()
 	if b == nil {

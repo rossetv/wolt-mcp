@@ -93,7 +93,7 @@ func TestCheckoutHoldsAFifthMoreForAWeighedLineOnlyUnderItsOwnName(t *testing.T)
 	e.authed("POST", "/order-xp/v1/baskets", basketBody(`{"id":"`+apples+`","name":"x","count":1,"options":[],"price":165,"weighted_item_info":{"count":1,"purchased_weight_in_grams":500}}`))
 	payable := func(weight string) (int, float64) {
 		code, out := e.authed("POST", "/order-xp/web/v2/pages/checkout",
-			`{"purchase_plan":{"venue":{"id":"`+northside+`"},"menu_items":[{"id":"`+apples+`",`+weight+`}]}}`)
+			`{"purchase_plan":{"venue":{"id":"`+northside+`"},"menu_items":[{"id":"`+apples+`","end_amount":165,`+weight+`}]}}`)
 		amount, _ := out["payable_amount"].(float64)
 		return code, amount
 	}

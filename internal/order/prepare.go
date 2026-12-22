@@ -400,8 +400,11 @@ func weighable(l wolt.BasketItem, it wolt.Item) error {
 	// update_basket sets grams, which is not how Wolt counts these.
 	case it.WeightInput != wolt.ByGrams:
 		return refuse("%s is priced by weight but not bought in grams, which cannot be ordered here", named("item", l.ID))
-	case it.PricePerKg == nil, l.Count != 1, l.Weighted.Count != 1, l.Weighted.PurchasedGrams <= 0:
-		return refuse("the weight of %s could not be read", named("item", l.ID))
+	case it.Weigh(l.Weighted) == nil, it.GramsPerStep <= 0, l.Count != 1, l.Weighted.Count != 1:
+		return refuse("the weight or the price per kg of %s could not be read", named("item", l.ID))
+	case l.Weighted.PurchasedGrams%it.GramsPerStep != 0:
+		return &Refusal{Reason: fmt.Sprintf("%s is sold in steps of %d g, and the basket has %d g", named("item", l.ID), it.GramsPerStep, l.Weighted.PurchasedGrams),
+			Advice: "Set its grams to a multiple of that with update_basket, then prepare the order again."}
 	}
 	return nil
 }

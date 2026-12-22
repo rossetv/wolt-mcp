@@ -60,9 +60,10 @@ type WeighedLine struct {
 	GramsPerStep   int    `json:"grams_per_step"`
 }
 
-// Weigh joins the weight of the item's basket line with how the item is sold; nil when either is not by weight.
+// Weigh joins the weight of the item's basket line with how the item is sold; nil when either is not by weight, or
+// Wolt gave no weight or no price for it.
 func (it Item) Weigh(w *WeightedInfo) *WeighedLine {
-	if w == nil || it.WeightInput == "" || it.PricePerKg == nil {
+	if w == nil || w.PurchasedGrams <= 0 || it.WeightInput == "" || it.PricePerKg == nil || it.PricePerKg.Amount <= 0 {
 		return nil
 	}
 	return &WeighedLine{Count: w.Count, PurchasedGrams: w.PurchasedGrams, InputType: it.WeightInput,

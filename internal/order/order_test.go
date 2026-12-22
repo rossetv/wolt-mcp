@@ -144,9 +144,20 @@ func TestPrepareRefuses(t *testing.T) {
 		"now sold by weight":        func(f *fake) { f.item = byWeight(wolt.ByGrams) },
 		"weighed by the piece":      func(f *fake) { f.weigh("number_of_items", wolt.WeightedInfo{Count: 1, PurchasedGrams: 500}) },
 		"weighed in an unknown way": func(f *fake) { f.weigh("", wolt.WeightedInfo{Count: 1, PurchasedGrams: 500}) },
-		"no weight given":           func(f *fake) { f.weigh(wolt.ByGrams, wolt.WeightedInfo{Count: 1}) },
-		"weighed more than once":    func(f *fake) { f.weigh(wolt.ByGrams, wolt.WeightedInfo{Count: 2, PurchasedGrams: 500}) },
-		"no card":                   func(f *fake) { f.cards[0].Enabled = false },
+		"between two weights":       func(f *fake) { f.weigh(wolt.ByGrams, wolt.WeightedInfo{Count: 1, PurchasedGrams: 550}) },
+		"no price per kg": func(f *fake) {
+			f.weigh(wolt.ByGrams, wolt.WeightedInfo{Count: 1, PurchasedGrams: 500})
+			sold := f.item
+			f.item = func(it *wolt.Item) { sold(it); it.PricePerKg.Amount = 0 }
+		},
+		"no weight steps": func(f *fake) {
+			f.weigh(wolt.ByGrams, wolt.WeightedInfo{Count: 1, PurchasedGrams: 500})
+			sold := f.item
+			f.item = func(it *wolt.Item) { sold(it); it.GramsPerStep = 0 }
+		},
+		"no weight given":        func(f *fake) { f.weigh(wolt.ByGrams, wolt.WeightedInfo{Count: 1}) },
+		"weighed more than once": func(f *fake) { f.weigh(wolt.ByGrams, wolt.WeightedInfo{Count: 2, PurchasedGrams: 500}) },
+		"no card":                func(f *fake) { f.cards[0].Enabled = false },
 	}
 	for name, mutate := range cases {
 		t.Run(name, func(t *testing.T) {
@@ -157,7 +168,7 @@ func TestPrepareRefuses(t *testing.T) {
 			r, ok := IsRefusal(err)
 			next := "Wolt app"
 			switch name {
-			case "no basket", "empty basket", "below minimum", "line gone", "no longer sold", "no longer sold by weight", "now sold by weight":
+			case "no basket", "empty basket", "below minimum", "line gone", "no longer sold", "no longer sold by weight", "now sold by weight", "between two weights":
 				next = "update_basket"
 			case "no limit":
 				next = "set_order_limit"
