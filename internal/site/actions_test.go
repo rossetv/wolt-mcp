@@ -9,6 +9,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"time"
 
 	"github.com/rossetv/wolt-mcp/internal/access"
 	"github.com/rossetv/wolt-mcp/internal/accounts"
@@ -275,4 +276,21 @@ func TestActionsNeedAnAccessProof(t *testing.T) {
 	if w.Code != http.StatusUnauthorized || len(g.lk.calls) != 0 {
 		t.Errorf("status %d, calls %v", w.Code, g.lk.calls)
 	}
+}
+
+func TestAHeldAccountIsToldWhyOrderingStaysOffAndWhenItCanBeTurnedOn(t *testing.T) {
+	t.Parallel()
+	g := linkedRig(t, true, fakeChoices{}, accounts.Settings{})
+	g.accs.held = &accounts.HeldError{Until: time.Date(2026, 3, 2, 9, 30, 0, 0, time.UTC)}
+	g.accs.writeErr = g.accs.held
+	wantNotice(t, g.post(t, "alex@example.com", "/ordering", url.Values{"ordering": {"on"}}), "order_held")
+	req := httptest.NewRequest("GET", "https://wolt.example.test/?notice=order_held", nil)
+	proof, err := pretend.Proof("alex@example.com", access.Site)
+	if err != nil {
+		t.Fatal(err)
+	}
+	req.Header.Set(access.Header, proof)
+	w := httptest.NewRecorder()
+	g.h.ServeHTTP(w, req)
+	contains(t, w, "order history", "2 March 2026 at 09:30 UTC")
 }

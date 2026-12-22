@@ -1,6 +1,7 @@
 package main
 
 import (
+	"bufio"
 	"bytes"
 	"context"
 	"errors"
@@ -13,11 +14,15 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
+	"github.com/rossetv/wolt-mcp/internal/access"
 	"github.com/rossetv/wolt-mcp/internal/accounts"
 	"github.com/rossetv/wolt-mcp/internal/config"
+	"github.com/rossetv/wolt-mcp/internal/devaccess"
 	"github.com/rossetv/wolt-mcp/internal/devwolt"
 	"github.com/rossetv/wolt-mcp/internal/vault"
 	"github.com/rossetv/wolt-mcp/internal/wire"
@@ -277,7 +282,11 @@ func TestASavedAccountTheKeyCannotOpenIsRefusedAndLeftAlone(t *testing.T) {
 			keyBefore, _ := os.ReadFile(key)
 			for _, args := range [][]string{{"link"}, {"stdio"}, {"set", "limit", "20", "EUR"}} {
 				in := strings.NewReader("https://wolt.com/en/me/magic_login?token=" + devwolt.DevSignInToken + "\n")
-				err := run(t.Context(), args, in, io.Discard, quiet)
+				var out bytes.Buffer
+				err := run(t.Context(), args, in, &out, quiet)
+				if out.Len() != 0 {
+					t.Errorf("%v: said %q before refusing", args, out.String())
+				}
 				want := "does not match"
 				if name == "no key" {
 					want = "is missing"
@@ -293,6 +302,26 @@ func TestASavedAccountTheKeyCannotOpenIsRefusedAndLeftAlone(t *testing.T) {
 				t.Error("a key was made")
 			}
 		})
+	}
+}
+
+func TestAHeldAccountStopsStdioFromStartingAndSaysWhatToDo(t *testing.T) {
+	dir := localEnv(t)
+	linkLocal(t)
+	if err := os.WriteFile(filepath.Join(dir, "accounts", accounts.LocalID+".json.unreadable"), []byte("damaged"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("WOLT_MCP_ORDERING", "on")
+	err := run(t.Context(), []string{"stdio"}, nil, io.Discard, quiet)
+	var held *accounts.HeldError
+	if !errors.As(err, &held) {
+		t.Fatalf("got %v", err)
+	}
+	for _, want := range []string{"did not start", "WOLT_MCP_ORDERING is on", "could not be read", "Wolt order history",
+		held.UntilText(), "baskets", "WOLT_MCP_ORDERING off"} {
+		if !strings.Contains(err.Error(), want) {
+			t.Errorf("%q does not say %q", err, want)
+		}
 	}
 }
 
@@ -538,21 +567,249 @@ func TestOnlyAMissingKeyFileSendsAPersonToLink(t *testing.T) {
 func TestAListenAddressThatCannotBeUsedNamesItsSetting(t *testing.T) {
 	for _, setting := range []string{"WOLT_MCP_LISTEN", "WOLT_MCP_HEALTH_LISTEN"} {
 		t.Run(setting, func(t *testing.T) {
-			localEnv(t)
+			webEnv(t)
 			if err := vault.GenerateKeyFile(os.Getenv("WOLT_MCP_KEY_FILE")); err != nil {
 				t.Fatal(err)
 			}
-			t.Setenv("WOLT_MCP_SITE_URL", "https://wolt.example.test")
-			t.Setenv("WOLT_MCP_ACCESS_TEAM", "example.cloudflareaccess.com")
-			t.Setenv("WOLT_MCP_ACCESS_AUD_SITE", strings.Repeat("a", 64))
-			t.Setenv("WOLT_MCP_ACCESS_AUD_MCP", strings.Repeat("c", 64))
-			t.Setenv("WOLT_MCP_LISTEN", "127.0.0.1:0")
-			t.Setenv("WOLT_MCP_HEALTH_LISTEN", "127.0.0.1:0")
 			t.Setenv(setting, "127.0.0.1:no-such-port")
 			err := run(t.Context(), nil, nil, io.Discard, quiet)
 			if err == nil || !strings.HasPrefix(err.Error(), setting+" ") {
 				t.Fatalf("got %v", err)
 			}
 		})
+	}
+}
+
+// webEnv is localEnv with every setting the web server needs.
+func webEnv(t *testing.T) {
+	t.Helper()
+	localEnv(t)
+	t.Setenv("WOLT_MCP_SITE_URL", "https://wolt.example.test")
+	t.Setenv("WOLT_MCP_ACCESS_TEAM", "example.cloudflareaccess.com")
+	t.Setenv("WOLT_MCP_ACCESS_AUD_SITE", strings.Repeat("a", 64))
+	t.Setenv("WOLT_MCP_ACCESS_AUD_MCP", strings.Repeat("c", 64))
+	t.Setenv("WOLT_MCP_LISTEN", "127.0.0.1:0")
+	t.Setenv("WOLT_MCP_HEALTH_LISTEN", "127.0.0.1:0")
+}
+
+func TestAWebServerWithNoKeyFileSaysWhichAndWhatToDo(t *testing.T) {
+	webEnv(t)
+	err := run(t.Context(), nil, nil, io.Discard, quiet)
+	if err == nil {
+		t.Fatal("expected an error")
+	}
+	for _, want := range []string{os.Getenv("WOLT_MCP_KEY_FILE"), "WOLT_MCP_KEY_FILE", "put back", "cannot read saved accounts", "unfinished order"} {
+		if !strings.Contains(err.Error(), want) {
+			t.Errorf("%q does not say %q", err, want)
+		}
+	}
+}
+
+func TestLinkChecksTheDataFolderBeforeItAsksForTheSignInValue(t *testing.T) {
+	dir := localEnv(t)
+	if err := os.Chmod(dir, 0o500); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.Chmod(dir, 0o700) })
+	var out bytes.Buffer
+	err := run(t.Context(), []string{"link"}, strings.NewReader("pasted"), &out, quiet)
+	if err == nil || !strings.Contains(err.Error(), "WOLT_MCP_DATA_DIR") || out.Len() != 0 {
+		t.Fatalf("got %v after asking %q", err, out.String())
+	}
+}
+
+func TestAStopWhileLinkAsksWoltIsAnsweredAndDoesNotCutTheExchange(t *testing.T) {
+	_, pretend := localWolt(t)
+	pretend.Delay(200 * time.Millisecond)
+	ctx, stop := context.WithCancel(t.Context())
+	defer stop()
+	in := strings.NewReader("https://wolt.com/en/me/magic_login?token=" + devwolt.DevSignInToken + "\n")
+	var mu sync.Mutex
+	var said strings.Builder
+	out := onWrite(func(p []byte) { mu.Lock(); defer mu.Unlock(); said.Write(p) })
+	go func() { renewal(t, pretend, 0); stop() }()
+	if err := run(ctx, []string{"link"}, in, out, quiet); err != nil {
+		t.Fatal(err)
+	}
+	mu.Lock()
+	defer mu.Unlock()
+	waiting := strings.Index(said.String(), "Waiting for Wolt")
+	stopping := strings.Index(said.String(), "stop when Wolt has answered")
+	if waiting < 0 || stopping < waiting || !strings.HasSuffix(said.String(), "linked\n") {
+		t.Fatalf("said %q", said.String())
+	}
+}
+
+func TestAStoppedSetSaysThatItChangedNothing(t *testing.T) {
+	_, pretend := localWolt(t)
+	linkLocal(t)
+	pretend.Delay(200 * time.Millisecond)
+	ctx, stop := context.WithCancel(t.Context())
+	defer stop()
+	asked := len(pretend.Calls())
+	go func() { renewal(t, pretend, asked); stop() }()
+	var out bytes.Buffer
+	err := run(ctx, []string{"set", "address", "000000000000000000000000"}, nil, &out, quiet)
+	if !errors.Is(err, errSaid) || !strings.Contains(out.String(), "Nothing was changed") {
+		t.Fatalf("got %v, said %q", err, out.String())
+	}
+}
+
+func TestAStopThatCameTooLateForASetSaysThatTheChangeWasMade(t *testing.T) {
+	localEnv(t)
+	linkLocal(t)
+	ctx, stop := context.WithCancel(t.Context())
+	stop()
+	var out bytes.Buffer
+	if err := run(ctx, []string{"set", "limit", "20", "EUR"}, nil, &out, quiet); err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(out.String(), "the change was made") {
+		t.Fatalf("said %q", out.String())
+	}
+}
+
+func TestAStopOfStdioDoesNotWaitWithoutLimitForACallUnderWay(t *testing.T) {
+	_, pretend := localWolt(t)
+	linkLocal(t)
+	was := requestWait
+	requestWait = 100 * time.Millisecond
+	t.Cleanup(func() { requestWait = was })
+	in, client, err := os.Pipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	answers, stdout, err := os.Pipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	wasIn, wasOut := os.Stdin, os.Stdout
+	os.Stdin, os.Stdout = in, stdout
+	t.Cleanup(func() {
+		os.Stdin, os.Stdout = wasIn, wasOut
+		_, _, _, _ = client.Close(), in.Close(), stdout.Close(), answers.Close()
+	})
+	lines := bufio.NewScanner(answers)
+	lines.Buffer(nil, 1<<20)
+	send := func(message string) {
+		t.Helper()
+		if _, err := io.WriteString(client, message+"\n"); err != nil {
+			t.Fatal(err)
+		}
+	}
+	answered := func(id string) {
+		t.Helper()
+		for lines.Scan() {
+			if strings.Contains(lines.Text(), `"id":`+id) {
+				return
+			}
+		}
+		t.Fatalf("no answer to %s: %v", id, lines.Err())
+	}
+	ctx, stop := context.WithCancel(t.Context())
+	defer stop()
+	// The lines the server logs when it leaves the call behind and when the call is over.
+	var left atomic.Bool
+	over := make(chan struct{})
+	log := slog.New(slog.NewTextHandler(onWrite(func(p []byte) {
+		if bytes.Contains(p, []byte("calls still under way")) {
+			left.Store(true)
+		}
+		if bytes.Contains(p, []byte("tool=view_baskets")) {
+			close(over)
+		}
+	}), nil))
+	ended := make(chan error, 1)
+	go func() { ended <- run(ctx, []string{"stdio"}, nil, io.Discard, log) }()
+	send(`{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-06-18","capabilities":{},"clientInfo":{"name":"t","version":"1"}}}`) //nolint:misspell // protocol method name
+	answered("1")
+	send(`{"jsonrpc":"2.0","method":"notifications/initialized"}`) //nolint:misspell // protocol method name
+	pretend.Delay(time.Second)
+	asked := len(pretend.Calls())
+	send(`{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"view_baskets","arguments":{}}}`)
+	renewal(t, pretend, asked)
+	stop()
+	select {
+	case err := <-ended:
+		if err != nil {
+			t.Fatal(err)
+		}
+	case <-time.After(600 * time.Millisecond):
+		t.Error("stdio waited for the call past its limit")
+		<-ended
+	}
+	if !left.Load() {
+		t.Error("nothing says that a call was cut off")
+	}
+	<-over // the call is left to itself: let it end before its folder is removed
+}
+
+// roundTripper is a function as an http.RoundTripper.
+type roundTripper func(*http.Request) (*http.Response, error)
+
+func (f roundTripper) RoundTrip(r *http.Request) (*http.Response, error) { return f(r) }
+
+func TestAStopThatEndsACallSaysHowManyAndNothingElse(t *testing.T) {
+	const team, email = "example.cloudflareaccess.com", "ann@example.test"
+	pretend, err := devaccess.New(team, map[access.Part]string{access.Site: strings.Repeat("a", 64), access.MCP: strings.Repeat("c", 64)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	// The keys are fetched to check the proof, which shows that the call has reached the server.
+	reached := make(chan struct{}, 1)
+	was := http.DefaultTransport
+	http.DefaultTransport = roundTripper(func(r *http.Request) (*http.Response, error) {
+		select {
+		case reached <- struct{}{}:
+		default:
+		}
+		return pretend.RoundTrip(r)
+	})
+	t.Cleanup(func() { http.DefaultTransport = was })
+	app, _ := webApp(t)
+	wait := [2]time.Duration{requestWait, drainWait}
+	requestWait, drainWait = 100*time.Millisecond, 200*time.Millisecond
+	t.Cleanup(func() { requestWait, drainWait = wait[0], wait[1] })
+	var logged bytes.Buffer
+	app.Log = slog.New(slog.NewTextHandler(&logged, nil))
+	proof, err := pretend.Proof(email, access.MCP)
+	if err != nil {
+		t.Fatal(err)
+	}
+	siteLn, healthLn := loopback(t)
+	ctx, stop := context.WithCancel(t.Context())
+	defer stop()
+	served := make(chan error, 1)
+	go func() { served <- serve(ctx, app, siteLn, healthLn) }()
+	call, err := (&net.Dialer{}).DialContext(t.Context(), "tcp", siteLn.Addr().String())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = call.Close() }()
+	// The body never comes, so the call stays under way.
+	if _, err := io.WriteString(call, "POST /mcp HTTP/1.1\r\nHost: wolt.example.test\r\nContent-Length: 100\r\n"+
+		access.Header+": "+proof+"\r\n\r\n"); err != nil {
+		t.Fatal(err)
+	}
+	<-reached
+	stop()
+	if err := <-served; err != nil {
+		t.Fatal(err)
+	}
+	said := logged.String()
+	if strings.Count(said, "under way") != 1 || !strings.Contains(said, "calls=1\n") || strings.Contains(said, email) {
+		t.Fatalf("logged %q", said)
+	}
+}
+
+func TestBothServersLimitWhatARequestsHeadersMayTakeAndWeigh(t *testing.T) {
+	web, well := newServers(http.NotFoundHandler(), http.NotFoundHandler())
+	for name, s := range map[string]*http.Server{"site": web, "health": well} {
+		if s.ReadHeaderTimeout <= 0 {
+			t.Errorf("%s: no header read timeout", name)
+		}
+		if s.MaxHeaderBytes <= 0 || s.MaxHeaderBytes >= http.DefaultMaxHeaderBytes {
+			t.Errorf("%s: header size limit %d", name, s.MaxHeaderBytes)
+		}
 	}
 }

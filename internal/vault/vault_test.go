@@ -129,6 +129,24 @@ func TestKeyFileFormats(t *testing.T) {
 	}
 }
 
+func TestAKeyFileThatCannotBeUsedSaysWhichAndWhatToDo(t *testing.T) {
+	p := filepath.Join(t.TempDir(), "key")
+	for name, content := range map[string]string{"empty": "", "short": "abab", "junk": "not a key!!"} {
+		if err := os.WriteFile(p, []byte(content), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		_, err := LoadKeyFile(p)
+		if err == nil {
+			t.Fatalf("%s accepted", name)
+		}
+		for _, want := range []string{p, "WOLT_MCP_KEY_FILE", "put back", "cannot read saved accounts", "unfinished order"} {
+			if !strings.Contains(err.Error(), want) {
+				t.Errorf("%s: %q does not say %q", name, err, want)
+			}
+		}
+	}
+}
+
 func TestGenerateKeyFile(t *testing.T) {
 	p := filepath.Join(t.TempDir(), "sub", "key")
 	if err := GenerateKeyFile(p); err != nil {

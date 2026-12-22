@@ -3,6 +3,7 @@ package accounts
 import (
 	"errors"
 	"fmt"
+	"log/slog"
 	"os"
 	"path/filepath"
 	"strings"
@@ -520,7 +521,7 @@ func TestNewRemovesOnlyOldLeftoversOfAnInterruptedWrite(t *testing.T) {
 	gone := put(".tmp-123456789", true)
 	kept := []string{
 		put(".tmp-42", false),
-		put("aa.json", true), put("aa.json.lock", true), put("aa.json.unreadable", true),
+		put("aa.json", true), put("aa.json.lock", true), put("aa.json.unreadable", false),
 		put(".tmp-12.json", true), put(".tmp-abc", true), put(".tmp-", true),
 		put(filepath.Join("sub", ".tmp-7"), true),
 	}
@@ -553,5 +554,121 @@ func TestAnUnreadableRecordsErrorGivesAFixedCause(t *testing.T) {
 	var c interface{ Cause() string }
 	if !errors.As(err, &c) || c.Cause() != ErrUnreadable.Error() {
 		t.Fatalf("no fixed cause in %v", err)
+	}
+}
+
+func TestOrderingStaysOffForADayAfterARecordThatCouldNotBeReadWasLastSaved(t *testing.T) {
+	s, dir := newStore(t)
+	path := filepath.Join(dir, "accounts", "aa.json")
+	_ = s.Create("bb", noon)
+	breakRecord(t, s, dir, "aa", "bb")
+	// The guard reads the real clock, as the file's own time does.
+	saved := time.Now().Add(-23 * time.Hour).Truncate(time.Second)
+	if err := os.Chtimes(path, saved, saved); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.Create("aa", noon); err != nil {
+		t.Fatal(err)
+	}
+	if fi, err := os.Stat(path + ".unreadable"); err != nil || !fi.ModTime().Equal(saved) {
+		t.Fatalf("setting aside must keep the last save's time: %v", err)
+	}
+	turn := func(id string, on bool) error {
+		return s.Update(id, func(r *Record) error { r.Settings.Ordering = on; return nil })
+	}
+	var held *HeldError
+	if err := turn("aa", true); !errors.As(err, &held) || !held.Until.Equal(saved.Add(24*time.Hour)) {
+		t.Fatalf("turning ordering on an hour short of a day: %v", err)
+	}
+	if r, _ := s.Get("aa"); r.Settings.Ordering {
+		t.Fatal("a refused change was saved")
+	}
+	if err := turn("aa", false); err != nil {
+		t.Fatalf("leaving ordering off: %v", err)
+	}
+	if err := turn("bb", true); err != nil {
+		t.Fatalf("another account was held: %v", err)
+	}
+	old := time.Now().Add(-25 * time.Hour)
+	if err := os.Chtimes(path+".unreadable", old, old); err != nil {
+		t.Fatal(err)
+	}
+	if err := turn("aa", true); err != nil {
+		t.Fatalf("still held after a day: %v", err)
+	}
+}
+
+func TestOpeningTheStoreRemovesOnlySetAsideRecordsOlderThanTheKeptTime(t *testing.T) {
+	_, dir := newStore(t)
+	accts := filepath.Join(dir, "accounts")
+	if err := os.MkdirAll(accts, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	write := func(name string, age time.Duration) {
+		path := filepath.Join(accts, name)
+		if err := os.WriteFile(path, []byte("x"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		then := time.Now().Add(-age)
+		if err := os.Chtimes(path, then, then); err != nil {
+			t.Fatal(err)
+		}
+	}
+	const old, fresh = 121 * 24 * time.Hour, 119 * 24 * time.Hour
+	gone := []string{"abcdefgh.json.unreadable", "abcdefgh.json.unreadable.2", "bb.json.unreadable.13"}
+	kept := []string{"cc.json", "cc.json.lock", "dd.json.unreadable.bak", "dd.json.unreadable.1", "dd.json.unreadable.02",
+		"DD.json.unreadable", "notes.unreadable", "ee.json.unreadable.old"}
+	for _, n := range append(gone, kept...) {
+		write(n, old)
+	}
+	write("ffffffff.json.unreadable", fresh)
+	var logs strings.Builder
+	was := slog.Default()
+	slog.SetDefault(slog.New(slog.NewTextHandler(&logs, nil)))
+	defer slog.SetDefault(was)
+
+	New(nil, dir, 1)
+
+	for _, n := range gone {
+		if _, err := os.Stat(filepath.Join(accts, n)); !errors.Is(err, os.ErrNotExist) {
+			t.Errorf("%s was kept", n)
+		}
+	}
+	for _, n := range append(kept, "ffffffff.json.unreadable") {
+		if _, err := os.Stat(filepath.Join(accts, n)); err != nil {
+			t.Errorf("%s was removed", n)
+		}
+	}
+	if said := logs.String(); !strings.Contains(said, "ffffff (119 days old)") || strings.Contains(said, "fffffff") || !strings.Contains(said, "abcdef (121 days old)") {
+		t.Errorf("the log does not name them by short id and age: %s", said)
+	}
+}
+
+func TestOpeningTheStoreKeepsAnOldSetAsideRecordUntilItsReplacementIsOld(t *testing.T) {
+	s, dir := newStore(t)
+	const old = 121 * 24 * time.Hour
+	for id, made := range map[string]time.Time{"new": time.Now(), "shut": time.Now(), "old": time.Now().Add(-old)} {
+		if err := s.Create(id, made); err != nil {
+			t.Fatal(err)
+		}
+		kept := filepath.Join(dir, "accounts", id+".json.unreadable")
+		if err := os.WriteFile(kept, []byte("x"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Chtimes(kept, time.Now().Add(-old), time.Now().Add(-old)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := os.WriteFile(filepath.Join(dir, "accounts", "shut.json"), []byte("x"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	New(s.v, dir, 5)
+
+	for id, want := range map[string]bool{"new": true, "shut": true, "old": false} {
+		_, err := os.Stat(filepath.Join(dir, "accounts", id+".json.unreadable"))
+		if got := err == nil; got != want {
+			t.Errorf("set-aside record of %q kept = %v, want %v", id, got, want)
+		}
 	}
 }

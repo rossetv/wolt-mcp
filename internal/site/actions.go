@@ -79,7 +79,10 @@ func (s *Site) HandleActions(l Linker, st Settings) {
 			noLimit = rec.Settings.Limit == nil
 			return nil
 		})
+		var held *accounts.HeldError
 		switch {
+		case errors.As(err, &held):
+			return "order_held", err
 		case err != nil:
 			return "not_saved", err
 		case on == "on" && noLimit:
@@ -209,8 +212,11 @@ func cause(err error) string {
 		status  *wolt.StatusError
 		refused *wolt.RefusedError
 		disk    syscall.Errno
+		held    *accounts.HeldError
 	)
 	switch {
+	case errors.As(err, &held):
+		return held.Cause()
 	case errors.As(err, &passing):
 		return passing.Error()
 	case errors.As(err, &status):

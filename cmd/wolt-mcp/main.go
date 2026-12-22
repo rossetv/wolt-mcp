@@ -24,6 +24,7 @@ import (
 	"path/filepath"
 	"runtime/debug"
 	"strings"
+	"sync/atomic"
 	"syscall"
 	"time"
 
@@ -66,7 +67,9 @@ func main() {
 	// Packages that log through the default logger (the order code) then write the same JSON lines.
 	slog.SetDefault(log)
 	if err := run(ctx, os.Args[1:], os.Stdin, os.Stdout, log); err != nil {
-		log.Error("wolt-mcp stopped", "err", err)
+		if !errors.Is(err, errSaid) {
+			log.Error("wolt-mcp stopped", "err", err)
+		}
 		stop()
 		os.Exit(1)
 	}
@@ -84,7 +87,9 @@ func run(ctx context.Context, args []string, in io.Reader, out io.Writer, log *s
 	case args[0] == "link" && len(args) == 1:
 		return stopped(ctx, link(ctx, in, out, log))
 	case args[0] == "set" && len(args) >= 2:
-		return local(ctx, log, func(app *wire.App) error { return set(ctx, app, args[1:], out) })
+		return local(ctx, log, func(app *wire.App) error {
+			return setStopped(ctx, set(ctx, app, args[1:], out), args[1:], out)
+		})
 	}
 	return errors.New(usage)
 }
@@ -97,6 +102,23 @@ func stopped(ctx context.Context, err error) error {
 	return err
 }
 
+// errSaid ends the program as failed with nothing more to log: the person has been told.
+var errSaid = errors.New("stopped")
+
+// setStopped tells a person who stopped a set command what became of their change.
+func setStopped(ctx context.Context, err error, args []string, out io.Writer) error {
+	switch {
+	case ctx.Err() == nil:
+	case errors.Is(err, context.Canceled):
+		// Only asking Wolt can be cancelled, and that comes before anything is saved.
+		_, _ = fmt.Fprintln(out, "Stopped. Nothing was changed.")
+		return errSaid
+	case err == nil && len(args) > 1:
+		_, _ = fmt.Fprintln(out, "Stopped, but the change was made.")
+	}
+	return err
+}
+
 func start(ctx context.Context, log *slog.Logger) error {
 	cfg, err := config.Load(config.Web)
 	if err != nil {
@@ -104,6 +126,9 @@ func start(ctx context.Context, log *slog.Logger) error {
 	}
 	app, err := wire.New(cfg, wire.Options{Log: log, Wolt: woltOptions})
 	if err != nil {
+		if _, statErr := os.Stat(cfg.KeyFile); errors.Is(statErr, os.ErrNotExist) {
+			return fmt.Errorf("%w: WOLT_MCP_KEY_FILE names that file; %s", err, vault.KeyRemedy)
+		}
 		return err
 	}
 	siteLn, err := net.Listen("tcp", cfg.Listen)
@@ -117,18 +142,30 @@ func start(ctx context.Context, log *slog.Logger) error {
 	return serve(ctx, app, siteLn, healthLn)
 }
 
+// newServers is the server of the site and /mcp, and the one of the health check.
+func newServers(site, health http.Handler) (web, well *http.Server) {
+	// Answers are whole bodies, never streams. WriteTimeout is for what is refused or served from memory: a request
+	// that is let in gets a longer time from mcp.Limit, since sending an order may take a minute after its pricing.
+	web = &http.Server{Handler: site, ReadHeaderTimeout: 10 * time.Second, ReadTimeout: 30 * time.Second,
+		WriteTimeout: 60 * time.Second, IdleTimeout: 90 * time.Second, MaxHeaderBytes: 16 << 10}
+	well = &http.Server{Handler: health, ReadHeaderTimeout: 5 * time.Second, WriteTimeout: 5 * time.Second,
+		IdleTimeout: 10 * time.Second, MaxHeaderBytes: 4 << 10}
+	return web, well
+}
+
 // serve runs the web server on these listeners until ctx is done, and closes them.
 func serve(ctx context.Context, app *wire.App, siteLn, healthLn net.Listener) error {
 	handler, err := app.Web()
 	if err != nil {
 		return errors.Join(err, siteLn.Close(), healthLn.Close())
 	}
-	// Answers are whole bodies, never streams. WriteTimeout is for what is refused or served from memory: a request
-	// that is let in gets a longer time from mcp.Limit, since sending an order may take a minute after its pricing.
-	web := &http.Server{Handler: handler, ReadHeaderTimeout: 10 * time.Second, ReadTimeout: 30 * time.Second,
-		WriteTimeout: 60 * time.Second, IdleTimeout: 90 * time.Second, MaxHeaderBytes: 16 << 10}
-	well := &http.Server{Handler: app.Health(), ReadHeaderTimeout: 5 * time.Second, WriteTimeout: 5 * time.Second,
-		IdleTimeout: 10 * time.Second, MaxHeaderBytes: 4 << 10}
+	var underWay atomic.Int64
+	counted := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		underWay.Add(1)
+		defer underWay.Add(-1)
+		handler.ServeHTTP(w, r)
+	})
+	web, well := newServers(counted, app.Health())
 
 	background, stopBackground := context.WithCancel(ctx)
 	defer stopBackground()
@@ -151,6 +188,9 @@ func serve(ctx context.Context, app *wire.App, siteLn, healthLn net.Listener) er
 	draining, over := context.WithTimeout(context.Background(), drainWait)
 	defer over()
 	if web.Shutdown(closing) != nil {
+		if n := underWay.Load(); n > 0 {
+			app.Log.Warn("stopping with calls still under way", "calls", n)
+		}
 		_ = web.Close()
 	}
 	if well.Shutdown(closing) != nil {
@@ -225,18 +265,36 @@ func local(ctx context.Context, log *slog.Logger, fn func(*wire.App) error) erro
 		return err
 	}
 	// Create would set an unreadable record aside and start an empty one, losing the orders it remembers.
-	if _, err := app.Store.Get(accounts.LocalID); errors.Is(err, accounts.ErrUnreadable) {
-		return cannotOpen(cfg, "the key file does not match the saved account, or the account file is damaged: put the right key back")
+	if err := canOpen(cfg, app.Store); err != nil {
+		return err
 	}
 	if err := app.Store.Create(accounts.LocalID, time.Now()); err != nil {
 		return err
 	}
+	// The drain's deadline counts from the stop, or from the end of the command when nothing stopped it.
+	draining, over := context.WithCancel(context.WithoutCancel(ctx))
+	limit := func() { time.AfterFunc(drainWait, over) }
+	unhook := context.AfterFunc(ctx, limit)
 	defer func() {
-		ctx, done := context.WithTimeout(context.WithoutCancel(ctx), drainWait)
-		defer done()
-		drain(ctx, app)
+		if unhook() {
+			limit()
+		}
+		drain(draining, app)
+		over()
 	}()
 	return fn(app)
+}
+
+// canOpen refuses a saved account that cannot be read. None yet is fine.
+func canOpen(cfg config.Config, store *accounts.Store) error {
+	_, err := store.Get(accounts.LocalID)
+	switch {
+	case errors.Is(err, accounts.ErrUnreadable):
+		return cannotOpen(cfg, "the key file does not match the saved account, or the account file is damaged: put the right key back")
+	case errors.Is(err, accounts.ErrNotFound):
+		return nil
+	}
+	return err
 }
 
 // recordFile is where the store keeps the local account.
@@ -271,9 +329,29 @@ func stdio(ctx context.Context, app *wire.App) error {
 		r.Settings.Ordering = app.Config.Ordering
 		return nil
 	}); err != nil {
+		var held *accounts.HeldError
+		if errors.As(err, &held) {
+			return fmt.Errorf("the server did not start, because WOLT_MCP_ORDERING is on and %w. "+
+				"To use baskets now, start it with WOLT_MCP_ORDERING off", err)
+		}
 		return err
 	}
-	return mcp.RunStdio(ctx, app.Deps)
+	served := make(chan error, 1)
+	go func() { served <- mcp.RunStdio(ctx, app.Deps) }()
+	select {
+	case err := <-served:
+		return err
+	case <-ctx.Done():
+	}
+	// A stop waits for the calls under way, but not so long that a client kills the process before the drain.
+	// A call left behind is cut off when the process ends, so an order being sent stays recorded as such.
+	select {
+	case err := <-served:
+		return err
+	case <-time.After(requestWait):
+		app.Log.Warn("stopping with calls still under way")
+		return ctx.Err()
+	}
 }
 
 // link reads one sign-in link or refresh cookie from in, never from the arguments, which others can see.
@@ -289,6 +367,16 @@ func link(ctx context.Context, in io.Reader, out io.Writer, log *slog.Logger) er
 		if err := vault.GenerateKeyFile(cfg.KeyFile); err != nil {
 			return err
 		}
+	}
+	// The sign-in value works once only: find a bad key or data folder before asking for it, not after.
+	early := cfg
+	early.Ordering = false // nothing about orders is touched before the paste
+	checked, err := wire.New(early, wire.Options{Log: log})
+	if err != nil {
+		return err
+	}
+	if err := canOpen(cfg, checked.Store); err != nil {
+		return err
 	}
 	if _, err := fmt.Fprintln(out, "Paste the sign-in link, or the value of the __wrtoken cookie, then press Enter and Ctrl-D."); err != nil {
 		return err
@@ -316,14 +404,27 @@ func link(ctx context.Context, in io.Reader, out io.Writer, log *slog.Logger) er
 		if strings.HasPrefix(pasted, "https://") {
 			do = app.Sessions.LinkWithSignInLink
 		}
+		if _, err := fmt.Fprintln(out, "Waiting for Wolt..."); err != nil {
+			return err
+		}
+		// The exchange goes on through a stop, so say why the command has not ended yet.
+		told := make(chan struct{})
+		unhook := context.AfterFunc(ctx, func() {
+			defer close(told)
+			_, _ = fmt.Fprintln(out, "The command will stop when Wolt has answered: the sign-in value works once only.")
+		})
+		err := do(ctx, accounts.LocalID, pasted)
+		if !unhook() {
+			<-told
+		}
 		msg := "linked"
-		switch err := do(ctx, accounts.LocalID, pasted); {
+		switch {
 		case errors.Is(err, accounts.ErrLinkUnchecked):
 			msg = "linked, but Wolt could not be reached to check it"
 		case err != nil:
 			return err
 		}
-		_, err := fmt.Fprintln(out, msg)
+		_, err = fmt.Fprintln(out, msg)
 		return err
 	})
 }

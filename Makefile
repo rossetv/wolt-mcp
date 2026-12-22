@@ -1,18 +1,22 @@
 .PHONY: check secrets test build dev hooks
 
+# A proxy that refuses, loopback excepted: a test that forgets to replace a host fails instead of reaching it.
+OFFLINE = HTTPS_PROXY=http://127.0.0.1:9 HTTP_PROXY=http://127.0.0.1:9 NO_PROXY=127.0.0.1,localhost
+
 # The secret scan, formatting, vet, lint and tests. CI also runs the race detector and govulncheck,
 # reviews dependency changes and builds the image.
 check: secrets
 	@test -z "$$(gofmt -l .)" || { echo "run gofmt on:"; gofmt -l .; exit 1; }
 	go vet ./...
 	golangci-lint run ./...
-	go test -p 4 ./...
+	$(MAKE) test
 
 secrets:
 	scripts/hooks/scan
 
 test:
-	go test -p 4 ./...
+	go mod download
+	$(OFFLINE) go test -p 4 ./...
 
 build:
 	CGO_ENABLED=0 go build -trimpath -o bin/wolt-mcp ./cmd/wolt-mcp
