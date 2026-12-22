@@ -128,6 +128,10 @@ func Quote(ctx context.Context, c *wolt.Client, tok string, b wolt.Basket, addr 
 		bill.Err = err
 		return bill, nil
 	}
+	// An answer with no total is no bill: it would read as an order that costs nothing.
+	if co.Total.Amount <= 0 {
+		return bill, nil
+	}
 	bill.Priced, bill.Checkout = true, co
 	return bill, nil
 }

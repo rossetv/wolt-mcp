@@ -424,6 +424,27 @@ func TestViewBasketsNamesTheLineTheStoreNoLongerSells(t *testing.T) {
 	}
 }
 
+func TestViewBasketsTakesABillWithNoTotalAsNoBill(t *testing.T) {
+	t.Parallel()
+	e := newBasketEnvVia(t, false, func(next http.Handler) http.Handler {
+		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			if strings.HasSuffix(r.URL.Path, "/pages/checkout") {
+				_, _ = w.Write([]byte(`{}`))
+				return
+			}
+			next.ServeHTTP(w, r)
+		})
+	})
+	e.put(t, northsideID, milkID, "Whole milk 1 l", 1, 149)
+	out, _, err := viewBaskets(t.Context(), e.c, viewIn{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if b := out.(viewOut).Baskets[0]; b.Priced || b.Total != nil || b.Message != noFees {
+		t.Errorf("priced %v total %v message %q", b.Priced, b.Total, b.Message)
+	}
+}
+
 // inTenge is the stand-in with its stores in Kazakhstan, one of them in a currency unknown here.
 func inTenge(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
