@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"net"
 	"net/http"
 	"net/url"
 )
@@ -51,13 +52,20 @@ func cleanTransport(err error) error {
 		return context.Canceled
 	}
 	var ue *url.Error
-	if errors.As(err, &ue) {
-		if ue.Timeout() || errors.Is(ue.Err, context.DeadlineExceeded) {
-			return &TransientError{Reason: "timeout"}
-		}
-		return &TransientError{Reason: ue.Op + ": " + ue.Err.Error()}
+	isURL := errors.As(err, &ue)
+	if isURL && (ue.Timeout() || errors.Is(ue.Err, context.DeadlineExceeded)) {
+		return &TransientError{Reason: "timeout"}
 	}
-	return &TransientError{Reason: err.Error()}
+	// Only a network or DNS error keeps its text: any other can quote what was answered.
+	why := "the connection failed"
+	var oe *net.OpError
+	if errors.As(err, &oe) {
+		why = oe.Error()
+	}
+	if isURL {
+		why = ue.Op + ": " + why
+	}
+	return &TransientError{Reason: why}
 }
 
 // statusError maps a non-2xx status to an error that holds only the status. A 409 is transient: a
