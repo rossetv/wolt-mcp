@@ -270,8 +270,8 @@ func mayHaveGone(a accounts.Attempt) string {
 // order is still exactly as shown. The request to Wolt is sent at most once per code, never retried,
 // and finishes even if ctx is cancelled. A code already used is answered from its attempt on the
 // record, even after a restart. A refusal is a *Refusal or one of the Err values of Quotes. When the
-// call first recorded an earlier code's order at the store as placed, or its basket as gone, the
-// result's Earlier says so, and a failure is a *SettledError.
+// call first recorded an earlier code's order at the store as placed, or its basket as gone, it sends
+// nothing: a used code's result says so in Earlier, and a failure is a *SettledError.
 func (p *Placer) Place(ctx context.Context, account, code, storeID string, total wolt.Money) (res Result, err error) {
 	defer shop.Lock(account, storeID)()
 	// The gate may settle this code's own attempt, so it runs before the attempt is read; its
@@ -287,8 +287,6 @@ func (p *Placer) Place(ctx context.Context, account, code, storeID string, total
 		case err != nil:
 			err = &SettledError{Note: earlierPlaced(*settled), Err: err}
 		default:
-			// An order just placed was made from the other basket, so nothing can be taken out of it.
-			settled.another = settled.another && res.Status != StatusPlaced
 			res.Earlier = earlierPlaced(*settled)
 		}
 	}()
@@ -312,6 +310,11 @@ func (p *Placer) Place(ctx context.Context, account, code, storeID string, total
 	}
 	if gateErr != nil {
 		return Result{}, gateErr
+	}
+	// The person agreed to this code without knowing that the earlier order went through.
+	if settled != nil {
+		return Result{}, refusePlace("Tell the person. Only if they truly want another order, call prepare_order for a new code.",
+			"nothing was sent by this call, as that earlier order went through")
 	}
 
 	fresh, err := p.preview(ctx, account, shop.Venue{ID: storeID}, VerbPlace)
@@ -345,6 +348,10 @@ func (p *Placer) Place(ctx context.Context, account, code, storeID string, total
 		return Result{}, ref
 	}
 	taken.Record(sent)
+	// Wolt can give the ordered basket a new id, which the store's other codes would still match.
+	if sent.Status == StatusPlaced {
+		qs.DropStore(account, storeID)
+	}
 	return sent, nil
 }
 
@@ -448,13 +455,19 @@ func (p *Placer) Resolve(ctx context.Context, account, storeID string, ordered b
 // gate settles what it can of the earlier attempts at the store and refuses while any may still
 // stand for an order: one whose outcome is not known, or a placed one whose basket is still there.
 // It never sends an order. It gives the placed attempt that it settled, if it did: one it recorded as
-// placed or whose basket was pending, and whose basket is now gone. The caller holds shop.Lock for
-// the store.
+// placed or whose basket was pending, and whose basket is now gone. The store's unused codes are then
+// dropped. The caller holds shop.Lock for the store.
 func (p *Placer) gate(ctx context.Context, account, storeID, verb string) (settled *settledAttempt, err error) {
 	rec, err := p.Attempts.Get(account)
 	if err != nil {
 		return nil, unreadable(verb)
 	}
+	defer func() {
+		// A code made before the order can still match its basket, back under a new id.
+		if settled != nil {
+			p.Preparer.Quotes.DropStore(account, storeID)
+		}
+	}()
 	for _, a := range rec.Attempts {
 		if a.Store != storeID {
 			continue

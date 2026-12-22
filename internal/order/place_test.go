@@ -977,12 +977,6 @@ func TestABasketInThePlaceOfAnOrderedOneIsSaidToHoldWhatWasOrdered(t *testing.T)
 		if !strings.Contains(q.Earlier, res.OrderID) || !strings.Contains(q.Earlier, takeOut) {
 			t.Fatalf("earlier = %q", q.Earlier)
 		}
-		// Once that basket is ordered too, there is nothing left to take out.
-		w.acc.rec.Attempts[0].BasketPending = true
-		again, err := w.place(q)
-		if err != nil || again.Status != StatusPlaced || !strings.Contains(again.Earlier, res.OrderID) || strings.Contains(again.Earlier, takeOut) {
-			t.Fatalf("result = %+v, %v", again, err)
-		}
 	})
 }
 
@@ -1691,6 +1685,71 @@ func TestSettlingAnOrderDropsTheOtherCodesForTheStore(t *testing.T) {
 				t.Fatalf("%d purchases", n)
 			}
 		})
+	}
+}
+
+// Wolt may give the basket that was ordered a new id: a code made before the order then still matches it.
+func TestACodeMadeBeforeAnOrderWentThroughSendsNoSecondOne(t *testing.T) {
+	t.Parallel()
+	for name, tc := range map[string]struct {
+		answer func(*testing.T, *world) // to the first order
+		says   []string
+	}{
+		"settled by the call that uses the code": {
+			func(_ *testing.T, w *world) { w.lose = true }, []string{"is placed", "take out what was already ordered", "nothing was sent", "prepare_order"}},
+		"placed with its basket left behind": {
+			func(_ *testing.T, w *world) { w.deleteFails = true }, []string{"is placed", "take out what was already ordered", "nothing was sent", "prepare_order"}},
+		"placed at once": {
+			func(t *testing.T, w *world) { w.beforeSend = func() { w.clear(t, northside) } }, nil},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			w := newWorld(t)
+			q, other := w.milkOrder(t), w.prepare(t, northside)
+			tc.answer(t, w)
+			first, err := w.place(q)
+			if err != nil {
+				t.Fatal(err)
+			}
+			w.lose, w.deleteFails, w.beforeSend = false, false, nil
+			if w.basketLeft(t, northside) {
+				w.clear(t, northside)
+			}
+			w.fill(t, northside, shop.Line{ItemID: milk, Quantity: 8})
+			_, err = w.place(other)
+			if n := len(w.fake.Purchases()); n != 1 {
+				t.Fatalf("%d purchases", n)
+			}
+			if tc.says != nil {
+				refusedAs(t, err, VerbPlace)
+				for _, s := range append(tc.says, first.OrderID) {
+					if !strings.Contains(err.Error(), s) {
+						t.Errorf("said %q, without %q", err, s)
+					}
+				}
+			}
+			// The code is gone for good, and one prepared now works.
+			if _, err := w.place(other); !errors.Is(err, ErrUnknown) {
+				t.Fatalf("the code again: %v", err)
+			}
+			if res, err := w.place(w.prepare(t, northside)); err != nil || res.Status != StatusPlaced {
+				t.Fatalf("a new code: %+v, %v", res, err)
+			}
+		})
+	}
+}
+
+func TestACodeGoesAheadWhenTheCallFindsTheEarlierOrderCancelled(t *testing.T) {
+	t.Parallel()
+	w := newWorld(t)
+	q, other := w.milkOrder(t), w.prepare(t, northside)
+	w.answer = &wolt.Outcome{Kind: wolt.OutcomeUnknown, OrderID: w.fake.AddOrder(northside, map[string]int{milk: 8}, "cancelled", noon)}
+	if res, err := w.place(q); err != nil || res.Status != StatusUnknown {
+		t.Fatalf("result = %+v, %v", res, err)
+	}
+	w.answer = nil
+	if res, err := w.place(other); err != nil || res.Status != StatusPlaced || len(w.fake.Purchases()) != 2 {
+		t.Fatalf("result = %+v, %v", res, err)
 	}
 }
 

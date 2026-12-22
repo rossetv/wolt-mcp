@@ -95,6 +95,7 @@ type sim struct {
 	orders         map[string]*orderRec
 	order          []string // their ids, oldest first
 	gen            map[string]int
+	quoted         map[string]int    // by code, how many orders there were when it was made
 	sent           map[basketKey]int // how many lines each basket had when it was last sent as an order
 
 	purchases int
@@ -107,7 +108,7 @@ func newSim() *sim {
 	f.baskets = nil
 	acc := &memAccounts{rec: accounts.Record{Settings: f.set}}
 	s := &sim{fake: f, acc: acc, end: &flakyStore{memAccounts: acc}, now: noon.Add(-time.Minute), lookup: "normal",
-		orders: map[string]*orderRec{}, gen: map[string]int{}, sent: map[basketKey]int{}}
+		orders: map[string]*orderRec{}, gen: map[string]int{}, sent: map[basketKey]int{}, quoted: map[string]int{}}
 	for _, id := range []string{"v1", "v2"} {
 		st := &shopSim{id: id, next: "ok"}
 		s.shops = append(s.shops, st)
@@ -341,11 +342,11 @@ func (s *sim) DeleteBaskets(_ context.Context, _ string, ids []string) error {
 
 // simSteps are the steps a run draws from; preparing and placing come up most, so runs reach far.
 var simSteps = []string{
-	"prepare", "prepare", "prepare", "place last", "place last", "place last", "place any", "later 1", "later 5", "later 11", "later 60",
+	"prepare", "prepare", "prepare", "place last", "place last", "place last", "place any", "place earlier", "place earlier", "later 1", "later 5", "later 11", "later 60",
 	"next ok", "next lost", "next cut", "next named", "next named-not", "next named-other", "next refused",
 	"lookup normal", "lookup cancelled", "lookup not found", "lookup error",
 	"delete fails", "delete works", "resolve ordered", "resolve not ordered", "resolve not ordered",
-	"refill new", "refill same", "refill same", "add now", "add while sending", "clear", "cancel",
+	"refill new", "refill same", "refill same", "add now", "add while sending", "clear", "new id", "new id", "new id", "cancel",
 	"restart", "write fails",
 }
 
@@ -353,19 +354,40 @@ var simSteps = []string{
 var concurrentSteps = slices.DeleteFunc(slices.Clone(simSteps), func(op string) bool { return op == "restart" || op == "write fails" })
 
 func (s *sim) step(ctx context.Context, op string, st *shopSim, codes *[]Quote, rng *rand.Rand) {
-	place := func(q Quote) { _, _ = s.p.Place(ctx, simAccount, q.Code, q.StoreID, q.Total) }
+	place := func(q Quote) {
+		s.mu.Lock()
+		before := len(s.order)
+		s.mu.Unlock()
+		res, err := s.p.Place(ctx, simAccount, q.Code, q.StoreID, q.Total)
+		s.mu.Lock()
+		defer s.mu.Unlock()
+		if err != nil || res.Status != StatusPlaced || res.Reused {
+			return
+		}
+		for _, id := range s.order[s.quoted[q.Code]:before] {
+			if o := s.orders[id]; o.store == q.StoreID && o.basket.id != "" && o.status != "cancelled" {
+				s.flag("a code at %s was ordered though order %s went through since it was made", q.StoreID, id)
+			}
+		}
+	}
 	switch kind, arg, _ := strings.Cut(op, " "); kind {
 	case "prepare":
 		if q, err := s.p.Prepare(ctx, simAccount, shop.Venue{ID: st.id}); err == nil {
 			*codes = append(*codes, q)
+			s.mu.Lock()
+			s.quoted[q.Code] = len(s.order)
+			s.mu.Unlock()
 		}
 	case "place":
 		if len(*codes) == 0 {
 			return
 		}
-		if arg == "last" {
+		switch arg {
+		case "last":
 			place((*codes)[len(*codes)-1])
-		} else {
+		case "earlier": // the one made before the last
+			place((*codes)[max(len(*codes)-2, 0)])
+		default:
 			place((*codes)[rng.IntN(len(*codes))])
 		}
 	case "restart":
@@ -412,6 +434,12 @@ func (s *sim) step(ctx context.Context, op string, st *shopSim, codes *[]Quote, 
 			st.addDuring = true
 		}
 		s.mu.Unlock()
+		s.pass(time.Second)
+	case "new": // Wolt gives the basket another id, with the same things in it
+		s.mu.Lock()
+		s.baskets = slices.DeleteFunc(s.baskets, func(b wolt.Basket) bool { return b.VenueID == st.id })
+		s.mu.Unlock()
+		s.refill(st, false)
 		s.pass(time.Second)
 	case "clear":
 		s.mu.Lock()
