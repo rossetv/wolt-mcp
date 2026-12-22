@@ -27,7 +27,6 @@ type UpdateIn struct {
 type lineResult struct {
 	ItemID string `json:"item_id"`
 	Result string `json:"result"`
-	Note   string `json:"note,omitempty"`
 }
 
 type updateOut struct {
@@ -46,14 +45,14 @@ var resultWords = map[shop.Result]string{
 	shop.NeedsOptions: "needs options (add it in the Wolt app)",
 	shop.NeedsGrams:   "this item is sold by weight; give grams",
 	shop.Invalid:      "invalid amount",
+	shop.HasOptions: "not changed, it has chosen options: change it in the Wolt app, " +
+		"or set it to 0, which also drops the options, then set the amount for a plain one",
 }
-
-const optionsKeptNote = "a line of this item with chosen options is still in the basket, unchanged"
 
 func registerUpdate(r *registry) {
 	writeTool(r, "update_basket",
 		"Set lines in the person's basket at one store: give each item's quantity (0 removes every line of it) or, for items sold by weight, grams. "+
-			"Lines not named stay, and setting a quantity leaves lines with chosen options as they are. Prices come only from Wolt. The answer says what happened to each line and shows the basket with Wolt's bill. "+
+			"Lines not named stay. An amount above 0 does not change an item that has chosen options (picked in the Wolt app). Prices come only from Wolt. The answer says what happened to each line and shows the basket with Wolt's bill. "+
 			"It changes the basket only; the person reviews and pays in the Wolt app.",
 		true, updateBasket)
 }
@@ -155,10 +154,6 @@ func updateAnswer(lang, store string, asked []shop.Outcome, b shop.Bill) (any, s
 		w := resultWords[o.Result]
 		out.Results[i] = lineResult{ItemID: o.ItemID, Result: w}
 		said += " " + shortened(o.ItemID) + ": " + w + "."
-		if o.OptionsKept {
-			out.Results[i].Note = optionsKeptNote
-			said += " " + optionsKeptNote + "."
-		}
 	}
 	if view.Total != nil {
 		said += " Total " + view.Total.String() + "."

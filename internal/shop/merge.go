@@ -37,14 +37,13 @@ const (
 	NeedsOptions Result = "needs_options"
 	NeedsGrams   Result = "needs_grams"
 	Invalid      Result = "invalid"
+	HasOptions   Result = "has_options"
 )
 
 // Outcome pairs a requested item with what happened to it.
 type Outcome struct {
 	ItemID string `json:"item_id"`
 	Result Result `json:"result"`
-	// OptionsKept is true when a set left a line of the item with chosen options as it was.
-	OptionsKept bool `json:"options_kept,omitempty"`
 }
 
 // Changed reports whether the outcome changed the basket.
@@ -53,8 +52,8 @@ func (r Result) Changed() bool {
 }
 
 // Merge applies the requested lines to the basket's current lines and returns the lines to write
-// and one outcome per request. A set leaves one line of the item without chosen options; lines with
-// chosen options, and lines not named, are returned exactly as they are. Prices come only
+// and one outcome per request. A set leaves one line of the item, but an item with a line with chosen
+// options is only ever removed, never set. Lines not named are returned exactly as they are. Prices come only
 // from items, Wolt's own data for the store. One bad request never stops the others.
 func Merge(current []wolt.BasketItem, items map[string]wolt.Item, req []Line) ([]wolt.WriteLine, []Outcome) {
 	lines := make([]wolt.WriteLine, len(current))
@@ -63,7 +62,7 @@ func Merge(current []wolt.BasketItem, items map[string]wolt.Item, req []Line) ([
 	}
 	outcomes := make([]Outcome, 0, len(req))
 	for _, r := range req {
-		res, kept := Invalid, false
+		res := Invalid
 		it, known := items[r.ItemID]
 		switch {
 		case r.Quantity < 0 || r.Grams < 0:
@@ -87,12 +86,16 @@ func Merge(current []wolt.BasketItem, items map[string]wolt.Item, req []Line) ([
 			if res == Invalid || res == NeedsGrams {
 				break
 			}
-			plain := func(l wolt.WriteLine) bool { return l.ID == r.ItemID && !hasOptions(l) }
-			kept = slices.ContainsFunc(lines, func(l wolt.WriteLine) bool { return l.ID == r.ItemID && hasOptions(l) })
-			if at := slices.IndexFunc(lines, plain); at >= 0 {
+			same := func(l wolt.WriteLine) bool { return l.ID == r.ItemID }
+			// A plain line beside one with options would add to the count, and replacing it would lose them.
+			if slices.ContainsFunc(lines, func(l wolt.WriteLine) bool { return same(l) && hasOptions(l) }) {
+				res = HasOptions
+				break
+			}
+			if at := slices.IndexFunc(lines, same); at >= 0 {
 				line.Substitution = lines[at].Substitution
 				lines[at] = line
-				lines = append(lines[:at+1], slices.DeleteFunc(lines[at+1:], plain)...)
+				lines = append(lines[:at+1], slices.DeleteFunc(lines[at+1:], same)...)
 				if res != Capped {
 					res = Updated
 				}
@@ -103,7 +106,7 @@ func Merge(current []wolt.BasketItem, items map[string]wolt.Item, req []Line) ([
 				}
 			}
 		}
-		outcomes = append(outcomes, Outcome{ItemID: r.ItemID, Result: res, OptionsKept: kept})
+		outcomes = append(outcomes, Outcome{ItemID: r.ItemID, Result: res})
 	}
 	return lines, outcomes
 }

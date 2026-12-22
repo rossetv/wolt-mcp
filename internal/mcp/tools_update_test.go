@@ -309,20 +309,26 @@ func TestUpdateEmptyingABasketSaysSoAndKeepsTheStoresNameAndLink(t *testing.T) {
 	}
 }
 
-func TestUpdateSaysWhenALineWithChosenOptionsStays(t *testing.T) {
+func TestUpdateLeavesAnItemWithChosenOptionsAloneAndSaysWhatToDo(t *testing.T) {
 	t.Parallel()
 	c := updEnv(t, &updAccounts{})
 	line := wolt.WriteLine{ID: updMilk, Count: 1, Name: "Milk", Price: 149, Options: json.RawMessage(`[{"id":"x"}]`)}
 	if err := c.d.Wolt.WriteBasket(t.Context(), c.d.Accounts.(*updAccounts).tok, northsideID, "EUR", []wolt.WriteLine{line}); err != nil {
 		t.Fatal(err)
 	}
-	out, said, err := updateBasket(t.Context(), c, UpdateIn{Store: updStore, Lines: []UpdateLine{{ItemID: updMilk, Quantity: qty(2)}}})
+	out, said, err := updateBasket(t.Context(), c, UpdateIn{Store: updStore, Lines: []UpdateLine{
+		{ItemID: updMilk, Quantity: qty(2)}, {ItemID: updRye, Quantity: qty(1)},
+	}})
 	if err != nil {
 		t.Fatal(err)
 	}
 	o := out.(updateOut)
-	if len(o.Basket.Lines) != 2 || !strings.Contains(o.Results[0].Note, "options") || !strings.Contains(said, o.Results[0].Note) {
+	w := words(o)
+	if !strings.Contains(w[updMilk], "set it to 0") || !strings.Contains(said, w[updMilk]) || w[updRye] != "added" {
 		t.Errorf("results %+v said %q", o.Results, said)
+	}
+	if len(o.Basket.Lines) != 2 || o.Basket.Lines[0].Quantity != 1 {
+		t.Errorf("lines = %+v", o.Basket.Lines)
 	}
 }
 
