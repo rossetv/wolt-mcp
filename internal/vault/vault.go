@@ -55,6 +55,11 @@ func New(master []byte) (*Vault, error) {
 	return &Vault{aead: aead, idKey: idKey}, nil
 }
 
+// KeyRemedy is what to tell a person whose key file cannot be used.
+const KeyRemedy = "put back the key the saved accounts were made with, or, only if no account was ever saved, " +
+	"write a new one of 64 hex characters (openssl rand -hex 32): a new key cannot read saved accounts, " +
+	"and the guard of an unfinished order would go with them"
+
 // LoadKeyFile reads a master key written as 64 hex characters or base64.
 // Errors describe the problem and never include the file's content.
 func LoadKeyFile(path string) ([]byte, error) {
@@ -62,25 +67,28 @@ func LoadKeyFile(path string) ([]byte, error) {
 	if err != nil {
 		return nil, fmt.Errorf("vault: reading key file: %w", err)
 	}
+	bad := func(format string, args ...any) error {
+		return fmt.Errorf("vault: the key file %s (WOLT_MCP_KEY_FILE) %s: %s", path, fmt.Sprintf(format, args...), KeyRemedy)
+	}
 	text := strings.TrimSpace(string(raw))
 	if text == "" {
-		return nil, errors.New("vault: key file is empty")
+		return nil, bad("is empty")
 	}
 	if key, err := hex.DecodeString(text); err == nil {
 		if len(key) != keySize {
-			return nil, fmt.Errorf("vault: key must be %d bytes, got %d", keySize, len(key))
+			return nil, bad("holds %d bytes, not %d", len(key), keySize)
 		}
 		return key, nil
 	}
 	for _, enc := range []*base64.Encoding{base64.StdEncoding, base64.RawStdEncoding, base64.URLEncoding, base64.RawURLEncoding} {
 		if key, err := enc.DecodeString(text); err == nil {
 			if len(key) != keySize {
-				return nil, fmt.Errorf("vault: key must be %d bytes, got %d", keySize, len(key))
+				return nil, bad("holds %d bytes, not %d", len(key), keySize)
 			}
 			return key, nil
 		}
 	}
-	return nil, errors.New("vault: key file is neither hex nor base64")
+	return nil, bad("is neither hex nor base64")
 }
 
 // OpenKeyFile loads the key file and builds a Vault from it.

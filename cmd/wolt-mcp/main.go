@@ -104,6 +104,9 @@ func start(ctx context.Context, log *slog.Logger) error {
 	}
 	app, err := wire.New(cfg, wire.Options{Log: log, Wolt: woltOptions})
 	if err != nil {
+		if _, statErr := os.Stat(cfg.KeyFile); errors.Is(statErr, os.ErrNotExist) {
+			return fmt.Errorf("%w: WOLT_MCP_KEY_FILE names that file; %s", err, vault.KeyRemedy)
+		}
 		return err
 	}
 	siteLn, err := net.Listen("tcp", cfg.Listen)

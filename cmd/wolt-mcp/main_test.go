@@ -538,21 +538,40 @@ func TestOnlyAMissingKeyFileSendsAPersonToLink(t *testing.T) {
 func TestAListenAddressThatCannotBeUsedNamesItsSetting(t *testing.T) {
 	for _, setting := range []string{"WOLT_MCP_LISTEN", "WOLT_MCP_HEALTH_LISTEN"} {
 		t.Run(setting, func(t *testing.T) {
-			localEnv(t)
+			webEnv(t)
 			if err := vault.GenerateKeyFile(os.Getenv("WOLT_MCP_KEY_FILE")); err != nil {
 				t.Fatal(err)
 			}
-			t.Setenv("WOLT_MCP_SITE_URL", "https://wolt.example.test")
-			t.Setenv("WOLT_MCP_ACCESS_TEAM", "example.cloudflareaccess.com")
-			t.Setenv("WOLT_MCP_ACCESS_AUD_SITE", strings.Repeat("a", 64))
-			t.Setenv("WOLT_MCP_ACCESS_AUD_MCP", strings.Repeat("c", 64))
-			t.Setenv("WOLT_MCP_LISTEN", "127.0.0.1:0")
-			t.Setenv("WOLT_MCP_HEALTH_LISTEN", "127.0.0.1:0")
 			t.Setenv(setting, "127.0.0.1:no-such-port")
 			err := run(t.Context(), nil, nil, io.Discard, quiet)
 			if err == nil || !strings.HasPrefix(err.Error(), setting+" ") {
 				t.Fatalf("got %v", err)
 			}
 		})
+	}
+}
+
+// webEnv is localEnv with every setting the web server needs.
+func webEnv(t *testing.T) {
+	t.Helper()
+	localEnv(t)
+	t.Setenv("WOLT_MCP_SITE_URL", "https://wolt.example.test")
+	t.Setenv("WOLT_MCP_ACCESS_TEAM", "example.cloudflareaccess.com")
+	t.Setenv("WOLT_MCP_ACCESS_AUD_SITE", strings.Repeat("a", 64))
+	t.Setenv("WOLT_MCP_ACCESS_AUD_MCP", strings.Repeat("c", 64))
+	t.Setenv("WOLT_MCP_LISTEN", "127.0.0.1:0")
+	t.Setenv("WOLT_MCP_HEALTH_LISTEN", "127.0.0.1:0")
+}
+
+func TestAWebServerWithNoKeyFileSaysWhichAndWhatToDo(t *testing.T) {
+	webEnv(t)
+	err := run(t.Context(), nil, nil, io.Discard, quiet)
+	if err == nil {
+		t.Fatal("expected an error")
+	}
+	for _, want := range []string{os.Getenv("WOLT_MCP_KEY_FILE"), "WOLT_MCP_KEY_FILE", "put back", "cannot read saved accounts", "unfinished order"} {
+		if !strings.Contains(err.Error(), want) {
+			t.Errorf("%q does not say %q", err, want)
+		}
 	}
 }
