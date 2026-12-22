@@ -740,7 +740,7 @@ func TestResolvingWithNothingUnclearIsRefused(t *testing.T) {
 	}
 	for _, ordered := range []bool{true, false} {
 		_, err := w.resolve(ordered)
-		refusedAs(t, err, VerbResolve)
+		refusedAs(t, err, VerbResolve, "check order_history and the Wolt app before ordering here again")
 	}
 	if a := w.acc.attempts(); len(a) != 1 || a[0].State != accounts.AttemptPlaced {
 		t.Fatalf("attempts = %+v", a)
@@ -800,6 +800,60 @@ func TestAPlacedOrderWhoseAnswerWasLostIsAnsweredFromTheRecordAfterARestart(t *t
 	if n := len(w.fake.Purchases()); n != 1 {
 		t.Fatalf("%d purchases", n)
 	}
+}
+
+func TestACodeUsedAgainTellsWhatIsLeftInTheStoresBasket(t *testing.T) {
+	t.Parallel()
+	again := func(t *testing.T, w *world, q Quote) (Result, int) {
+		t.Helper()
+		w.now = noon.Add(5 * time.Minute)
+		res, err := w.place(q)
+		if err != nil || res.Status != StatusPlaced || !res.Reused || res.Earlier != "" {
+			t.Fatalf("result = %+v, %v", res, err)
+		}
+		return res, strings.Count(strings.Join(res.Notes, " "), anotherBasket)
+	}
+	t.Run("the paid basket, until it is gone", func(t *testing.T) {
+		t.Parallel()
+		w := newWorld(t)
+		q := w.milkOrder(t)
+		w.unclearOrder(t, q)
+		w.addRye(t)
+		if res, others := again(t, w, q); !res.BasketLeft || others != 0 {
+			t.Errorf("result = %+v", res)
+		}
+		w.clear(t, northside)
+		if res, others := again(t, w, q); res.BasketLeft || others != 0 {
+			t.Errorf("once it is gone: %+v", res)
+		}
+	})
+	t.Run("another basket", func(t *testing.T) {
+		t.Parallel()
+		w := newWorld(t)
+		q := w.milkOrder(t)
+		w.unclearOrder(t, q)
+		w.clear(t, northside)
+		w.addRye(t)
+		if res, others := again(t, w, q); res.BasketLeft || others != 1 {
+			t.Errorf("result = %+v", res)
+		}
+	})
+	t.Run("nothing, though its removal could not be recorded", func(t *testing.T) {
+		t.Parallel()
+		w := newWorld(t)
+		q := w.milkOrder(t)
+		w.deleteFails = true
+		if res, err := w.place(q); err != nil || !res.BasketLeft {
+			t.Fatalf("result = %+v, %v", res, err)
+		}
+		w.deleteFails = false
+		store := &flakyStore{memAccounts: w.acc}
+		store.arm()
+		w.p.Attempts = store
+		if res, _ := again(t, w, q); res.BasketLeft || w.basketLeft(t, northside) {
+			t.Errorf("result = %+v", res)
+		}
+	})
 }
 
 func TestABasketThatCannotBeRemovedBlocksTheStoreUntilItIsGone(t *testing.T) {
@@ -1272,7 +1326,7 @@ func TestAnOrderSettledAsPlacedDuringItsSendIsNotMadeUnclearAgain(t *testing.T) 
 	}
 	q := w.milkOrder(t)
 	res, err := w.place(q)
-	if err != nil || res.Status != StatusPlaced || res.OrderID != id || res.Charged != (wolt.Money{}) || res.Agreed != q.Total {
+	if err != nil || res.Status != StatusPlaced || res.OrderID != id || !res.BasketLeft || res.Charged != (wolt.Money{}) || res.Agreed != q.Total {
 		t.Fatalf("result = %+v, %v", res, err)
 	}
 	if said := strings.Join(res.Notes, " "); !strings.Contains(said, "was unclear") || !strings.Contains(said, "needs nothing more") {

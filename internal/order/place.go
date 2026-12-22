@@ -362,8 +362,9 @@ func (p *Placer) Place(ctx context.Context, account, code, storeID string, total
 	// refusal counts only for a code that has none.
 	settled, gateErr := p.gate(ctx, account, storeID, VerbPlace)
 	// This code's own order is what the answer is about, not an earlier one.
+	var own *settledAttempt
 	if settled != nil && settled.Key == accounts.AttemptKey(code) {
-		settled = nil
+		own, settled = settled, nil
 	}
 	defer func() {
 		switch {
@@ -389,7 +390,14 @@ func (p *Placer) Place(ctx context.Context, account, code, storeID string, total
 		if a.Store != storeID {
 			return Result{}, ErrMismatch
 		}
-		return p.fromAttempt(*a), nil
+		res := p.fromAttempt(*a)
+		if own != nil {
+			res.BasketLeft = false // gone now, even where the record could not be brought up to date
+			if own.another {
+				res.Notes = append(res.Notes, anotherBasket)
+			}
+		}
+		return res, nil
 	}
 	qs := p.Preparer.Quotes
 	prior, used, err := qs.Prior(account, code, storeID)
@@ -485,7 +493,8 @@ func (p *Placer) Resolve(ctx context.Context, account, storeID string, ordered b
 		}
 	}
 	if open == nil {
-		return Result{}, &Refusal{Verb: VerbResolve, Reason: "there is no order of unclear outcome at this store", Advice: "Nothing needs settling here."}
+		return Result{}, &Refusal{Verb: VerbResolve, Reason: "this server has no order of unclear outcome on record at this store, so there is nothing to record",
+			Advice: "If an order may have gone through, check order_history and the Wolt app before ordering here again: Wolt can take a while to list a new order."}
 	}
 	ev := cleanEvidence(evidence)
 
@@ -984,7 +993,7 @@ func (p *Placer) settledAsPlaced(a accounts.Attempt) Result {
 	return Result{Status: StatusPlaced, OrderID: id, Agreed: a.Total, Tracking: wolt.OrderLink(p.lang(), id), Notes: []string{
 		"This order was recorded as placed while it was being sent. Do not place it again. Cancelling and refunds are done in the Wolt app.",
 		"Wolt's answer to this call was unclear: ask the person to look in the Wolt app that the order is there and needs nothing more, such as a card confirmation.",
-		agreedTotalNote(a.Total)}}
+		agreedTotalNote(a.Total)}, BasketLeft: a.BasketPending}
 }
 
 // overWhenSeen reports whether every attempt on r at the store was already over, and its basket
@@ -1179,7 +1188,7 @@ func (p *Placer) fromAttempt(a accounts.Attempt) Result {
 	case accounts.AttemptPlaced:
 		return Result{Status: StatusPlaced, OrderID: id, Agreed: a.Total, Tracking: wolt.OrderLink(p.lang(), id), Notes: []string{
 			"This code was used already: the order was placed then, and nothing new was sent. Cancelling and refunds are done in the Wolt app.",
-			agreedTotalNote(a.Total)}, Reused: true}
+			agreedTotalNote(a.Total)}, BasketLeft: a.BasketPending, Reused: true}
 	case accounts.AttemptFailed:
 		return Result{Status: StatusNeedsApp, Reason: a.Outcome, Notes: []string{
 			"This code was used already, and nothing was ordered with it. Prepare the order again, or finish it in the Wolt app."}, Reused: true}
