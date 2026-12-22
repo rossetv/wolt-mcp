@@ -643,6 +643,10 @@ func TestGetItemImagesGivesMemoryBackOnceAfterFetching(t *testing.T) {
 	if n := forced("ffffffffffffffffffffffff"); n != 0 {
 		t.Errorf("%d collections with no picture", n)
 	}
+	d.Pictures = brokenPictures{testPictures}
+	if n := forced(catApple); n != 1 {
+		t.Errorf("%d collections after a picture that could not be decoded, want 1", n)
+	}
 }
 
 func TestFindStoresMarksAndLogsStoresWhoseDetailsFail(t *testing.T) {

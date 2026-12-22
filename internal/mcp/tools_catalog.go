@@ -494,7 +494,7 @@ func itemImages(ctx context.Context, c *Call, in itemImagesIn) (itemImagesOut, [
 					err := ctx.Err()
 					if err == nil {
 						img, err = c.d.Pictures.Fetch(ctx, it.ImageURL)
-						fetched = fetched || err == nil
+						fetched = true
 					}
 					switch {
 					case err == nil:
