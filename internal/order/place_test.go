@@ -975,7 +975,7 @@ func TestALineTheDetailsDoNotFullyTellIsNotTakenForTheOneOrdered(t *testing.T) {
 		"plain":        {wolt.BasketItem{ID: milk, Count: 1, Options: json.RawMessage("[]")}, true},
 		"another":      {wolt.BasketItem{ID: rye, Count: 1}, false},
 		"more of it":   {wolt.BasketItem{ID: milk, Count: 2}, false},
-		"by weight":    {wolt.BasketItem{ID: milk, Count: 1, Weighted: &wolt.WeightedInfo{PurchasedGrams: 500}}, false},
+		"by weight":    {wolt.BasketItem{ID: milk, Count: 1, Weighted: &wolt.WeightedInfo{}}, false},
 		"with options": {wolt.BasketItem{ID: milk, Count: 1, Options: json.RawMessage(`[{"id":"x"}]`)}, false},
 	} {
 		if got := holdsDetails(wolt.Basket{Items: []wolt.BasketItem{tc.line}}, details); got != tc.want {
