@@ -92,7 +92,7 @@
 {{if .Cards}}
 <form method="post" action="/card">
 <label for="card_id">Pay with</label>
-<select id="card_id" name="card_id" required>
+<select id="card_id" name="card_id"{{if .CardUnset}} required{{end}}>
 {{if .CardUnset}}<option value="" disabled selected>Choose a card</option>{{end}}
 {{if .DefaultCard}}<option value=""{{if .CardDefault}} selected{{end}}>Wolt's default card</option>{{end}}
 {{range .Cards}}<option value="{{.ID}}"{{if .Selected}} selected{{end}}>{{.Name}}</option>{{end}}

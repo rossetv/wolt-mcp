@@ -206,3 +206,13 @@ func TestTheCookieFormStaysOpenAfterAnyFailureOfIt(t *testing.T) {
 	g.lk.err = accounts.ErrLinkRefused
 	has(t, g.after(t, "/link", url.Values{"link": {"x"}}), false, "<details open>")
 }
+
+// A browser treats the empty value of Wolt's default card as nothing chosen, and would not send a required list.
+func TestTheCardListIsRequiredOnlyWhileNothingInItIsChosen(t *testing.T) {
+	t.Parallel()
+	ch := fakeChoices{cards: []wolt.Card{{ID: "c1", Enabled: true, Default: true}}}
+	chosen := linkedRig(t, true, ch, accounts.Settings{CardID: "c1"}).visit(t, "/")
+	has(t, chosen, true, `<select id="card_id" name="card_id">`, "default card</option>")
+	unset := linkedRig(t, true, ch, accounts.Settings{CardID: "c0"}).visit(t, "/")
+	has(t, unset, true, `<select id="card_id" name="card_id" required>`, "Choose a card")
+}
