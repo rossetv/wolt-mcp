@@ -24,7 +24,7 @@ var notices = map[string]string{
 	"linked":         "Your Wolt account is linked.",
 	"unlinked":       "Your Wolt account is unlinked.",
 	"saved":          "Saved.",
-	"bad_limit":      "That limit was not saved. Write the currency as its three-letter code, such as EUR, and an amount above zero such as 25.50 or 25,50, with no spaces or currency sign.",
+	"bad_limit":      "That limit was not saved. Write the currency as its three-letter code, such as EUR, and an amount above zero such as 25.50 or 25,50, with no spaces, thousands separators or currency sign.",
 	"wolt_failed":    "Wolt did not answer. Try again in a moment.",
 	"wolt_refused":   "Wolt refused that request, so nothing was changed.",
 	"wolt_busy":      "Wolt is limiting requests right now. Wait a minute and try again.",
@@ -89,7 +89,7 @@ func badLimit(currency string) string {
 	case exp == 0:
 		return "That limit was not saved. Write it in " + currency + " as a whole number above zero, such as 2500, with no spaces, separators or currency sign."
 	}
-	return "That limit was not saved. Write it in " + currency + " as an amount above zero, such as 25.50 or 25,50, with no spaces or currency sign."
+	return "That limit was not saved. Write it in " + currency + " as an amount above zero, such as 25.50 or 25,50, with no spaces, thousands separators or currency sign."
 }
 
 type option struct {

@@ -232,3 +232,11 @@ func TestARefusalByWoltIsNotCalledSilence(t *testing.T) {
 		has(t, body, false, "did not answer")
 	}
 }
+
+func TestARefusedTwoDecimalLimitAsksForNoThousandsSeparators(t *testing.T) {
+	t.Parallel()
+	g := linkedRig(t, true, fakeChoices{}, accounts.Settings{})
+	for _, currency := range []string{"EUR", "EURO"} {
+		has(t, g.after(t, "/limit", url.Values{"limit": {"1,000.00"}, "currency": {currency}}), true, "thousands separators")
+	}
+}
