@@ -35,8 +35,12 @@ import (
 	"github.com/rossetv/wolt-mcp/internal/wolt"
 )
 
-// shutdownWait lets requests under way finish; it stays under the 10 seconds docker stop allows.
-const shutdownWait = 8 * time.Second
+// On the way out requests under way get requestWait, then sign-ins being renewed get what is left of
+// shutdownWait to be stored, so a slow request cannot take their share. docker stop allows 10 seconds.
+const (
+	requestWait  = 5 * time.Second
+	shutdownWait = 8 * time.Second
+)
 
 // maxInput bounds what link reads: a pasted link or cookie is far smaller.
 // softMemoryLimit makes the collector work harder before the heap grows past it.
@@ -131,7 +135,10 @@ func serve(ctx context.Context, app *wire.App, siteLn, healthLn net.Listener) er
 	case err = <-served:
 		err = fmt.Errorf("a server stopped: %w", err)
 	}
-	closing, done := context.WithTimeout(context.Background(), shutdownWait)
+	stopBackground()
+	whole, over := context.WithTimeout(context.Background(), shutdownWait)
+	defer over()
+	closing, done := context.WithTimeout(whole, requestWait)
 	defer done()
 	if web.Shutdown(closing) != nil {
 		_ = web.Close()
@@ -139,10 +146,17 @@ func serve(ctx context.Context, app *wire.App, siteLn, healthLn net.Listener) er
 	if well.Shutdown(closing) != nil {
 		_ = well.Close()
 	}
-	stopBackground()
 	<-kept
+	drain(whole, app)
 	app.Log.Info("stopped")
 	return err
+}
+
+// drain waits for sign-ins being renewed to be stored: Wolt may already have retired the old one.
+func drain(ctx context.Context, app *wire.App) {
+	if err := app.Sessions.Drain(ctx); err != nil {
+		app.Log.Error("stopping while a sign-in is still being renewed: that account may need linking again", "err", err)
+	}
 }
 
 // health asks the running server, for the image's health check, which has no shell to do it with.
@@ -199,6 +213,11 @@ func local(ctx context.Context, log *slog.Logger, fn func(*wire.App) error) erro
 	}); err != nil {
 		return err
 	}
+	defer func() {
+		ctx, done := context.WithTimeout(context.WithoutCancel(ctx), shutdownWait)
+		defer done()
+		drain(ctx, app)
+	}()
 	return fn(app)
 }
 

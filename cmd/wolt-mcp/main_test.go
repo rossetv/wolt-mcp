@@ -3,17 +3,22 @@ package main
 import (
 	"bytes"
 	"context"
+	"errors"
 	"io"
 	"log/slog"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/rossetv/wolt-mcp/internal/accounts"
+	"github.com/rossetv/wolt-mcp/internal/config"
 	"github.com/rossetv/wolt-mcp/internal/devwolt"
+	"github.com/rossetv/wolt-mcp/internal/vault"
 	"github.com/rossetv/wolt-mcp/internal/wire"
 	"github.com/rossetv/wolt-mcp/internal/wolt"
 )
@@ -23,10 +28,18 @@ var quiet = slog.New(slog.NewTextHandler(io.Discard, nil))
 // localEnv points the local mode at a fresh folder and a pretend Wolt.
 func localEnv(t *testing.T) string {
 	t.Helper()
+	dir, _ := localWolt(t)
+	return dir
+}
+
+// localWolt is localEnv that also gives the pretend Wolt.
+func localWolt(t *testing.T) (string, *devwolt.Server) {
+	t.Helper()
 	dir := t.TempDir()
 	t.Setenv("WOLT_MCP_DATA_DIR", dir)
 	t.Setenv("WOLT_MCP_KEY_FILE", filepath.Join(t.TempDir(), "key")) // beside the data, never inside it
-	fake := httptest.NewServer(devwolt.New(devwolt.Options{}))
+	pretend := devwolt.New(devwolt.Options{})
+	fake := httptest.NewServer(pretend)
 	t.Cleanup(fake.Close)
 	var opts []wolt.Option
 	for _, h := range []wolt.Host{wolt.HostRestaurant, wolt.HostConsumer, wolt.HostAuth, wolt.HostPayment} {
@@ -34,7 +47,7 @@ func localEnv(t *testing.T) string {
 	}
 	woltOptions = opts
 	t.Cleanup(func() { woltOptions = nil })
-	return dir
+	return dir, pretend
 }
 
 func TestLinkReadsStandardInputAndMakesTheKeyFile(t *testing.T) {
@@ -150,6 +163,95 @@ func TestTheLocalOrderingSettingIsTheOnePersonsOptIn(t *testing.T) {
 		if err != nil || got != (on == "on") {
 			t.Errorf("%s in %s: person's ordering %v, err %v", on, dir, got, err)
 		}
+	}
+}
+
+// renewal waits until the pretend Wolt is asked for new tokens.
+func renewal(t *testing.T, pretend *devwolt.Server, after int) {
+	t.Helper()
+	for deadline := time.Now().Add(5 * time.Second); len(pretend.Calls()) <= after; time.Sleep(time.Millisecond) {
+		if time.Now().After(deadline) {
+			t.Fatal("no renewal was asked for")
+		}
+	}
+}
+
+// stale makes the stored session due for renewal and gives its refresh token.
+func stale(t *testing.T, store *accounts.Store, id string) (refresh string) {
+	t.Helper()
+	if err := store.Update(id, func(r *accounts.Record) error {
+		r.Session.RefreshedAt = time.Now().Add(-48 * time.Hour)
+		r.Session.ExpiresAt = time.Now().Add(-47 * time.Hour)
+		refresh = r.Session.Refresh
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	return refresh
+}
+
+func TestALocalCommandStoresARenewalUnderWayBeforeItEnds(t *testing.T) {
+	_, pretend := localWolt(t)
+	in := strings.NewReader("https://wolt.com/en/me/magic_login?token=" + devwolt.DevSignInToken + "\n")
+	if err := run(t.Context(), []string{"link"}, in, io.Discard, quiet); err != nil {
+		t.Fatal(err)
+	}
+	var old string
+	var store *accounts.Store
+	err := local(t.Context(), quiet, func(app *wire.App) error {
+		store = app.Store
+		old = stale(t, store, accounts.LocalID)
+		pretend.Delay(200 * time.Millisecond)
+		ctx, stop := context.WithCancel(t.Context())
+		defer stop()
+		asked := len(pretend.Calls())
+		go func() { renewal(t, pretend, asked); stop() }()
+		return app.Sessions.WithSession(ctx, accounts.LocalID, func(context.Context, string) error { return nil })
+	})
+	if !errors.Is(err, context.Canceled) {
+		t.Fatalf("got %v", err)
+	}
+	if r, err := store.Get(accounts.LocalID); err != nil || r.Session.Refresh == old {
+		t.Fatalf("the new session was not stored: %v", err)
+	}
+}
+
+func TestStoppingTheServerStoresARenewalUnderWay(t *testing.T) {
+	dir, pretend := localWolt(t)
+	key := os.Getenv("WOLT_MCP_KEY_FILE")
+	if err := vault.GenerateKeyFile(key); err != nil {
+		t.Fatal(err)
+	}
+	app, err := wire.New(config.Config{Mode: config.Web, Site: "https://wolt.example.test", Team: "example.cloudflareaccess.com",
+		AudienceSite: strings.Repeat("a", 64), AudienceMCP: strings.Repeat("c", 64), Language: "en", MaxAccounts: 5,
+		IdleAfter: time.Hour, PurgeAfter: 2 * time.Hour, DataDir: dir, KeyFile: key}, wire.Options{Log: quiet, Wolt: woltOptions})
+	if err != nil {
+		t.Fatal(err)
+	}
+	const id = "0123456789abcdef"
+	if err := app.Store.Create(id, time.Now()); err != nil {
+		t.Fatal(err)
+	}
+	if err := app.Sessions.LinkWithCookie(t.Context(), id, devwolt.DevRefreshToken); err != nil {
+		t.Fatal(err)
+	}
+	old := stale(t, app.Store, id)
+	pretend.Delay(200 * time.Millisecond)
+	asked := len(pretend.Calls())
+	var listeners [2]net.Listener
+	for i := range listeners {
+		if listeners[i], err = (&net.ListenConfig{}).Listen(t.Context(), "tcp", "127.0.0.1:0"); err != nil {
+			t.Fatal(err)
+		}
+	}
+	ctx, stop := context.WithCancel(t.Context())
+	defer stop()
+	go func() { renewal(t, pretend, asked); stop() }()
+	if err := serve(ctx, app, listeners[0], listeners[1]); err != nil {
+		t.Fatal(err)
+	}
+	if r, err := app.Store.Get(id); err != nil || r.Session.Refresh == old {
+		t.Fatalf("the new session was not stored: %v", err)
 	}
 }
 
