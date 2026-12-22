@@ -19,6 +19,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/modelcontextprotocol/go-sdk/jsonrpc"
 	sdk "github.com/modelcontextprotocol/go-sdk/mcp"
 
 	"github.com/rossetv/wolt-mcp/internal/access"
@@ -538,4 +539,54 @@ func TestACancelledCallOfTheNewProtocolGetsNoAnswerAndDoesNotHoldTheStop(t *test
 	close(c.release)
 	silent()
 	c.returned()
+}
+
+// scriptedConn gives the messages it holds, one a read, and takes every answer.
+type scriptedConn struct {
+	sdk.Connection
+	msgs []jsonrpc.Message
+}
+
+func (c *scriptedConn) Read(context.Context) (jsonrpc.Message, error) {
+	msg := c.msgs[0]
+	c.msgs = c.msgs[1:]
+	return msg, nil
+}
+
+func (c *scriptedConn) Write(context.Context, jsonrpc.Message) error { return nil }
+
+func TestAStopWaitsForACallUnderWayButNotForAListen(t *testing.T) {
+	t.Parallel()
+	var msgs []jsonrpc.Message
+	for _, raw := range []string{`{"jsonrpc":"2.0","id":1,"method":"subscriptions/listen","params":{}}`, callSlow} {
+		msg, err := jsonrpc.DecodeMessage([]byte(raw))
+		if err != nil {
+			t.Fatal(err)
+		}
+		msgs = append(msgs, msg)
+	}
+	c := &drainConn{Connection: &scriptedConn{msgs: msgs}, stop: t.Context(), open: map[jsonrpc.ID]openCall{}, drained: make(chan struct{})}
+	for range msgs {
+		if _, err := c.Read(t.Context()); err != nil {
+			t.Fatal(err)
+		}
+	}
+	over := func() bool {
+		select {
+		case <-c.drained:
+			return true
+		default:
+			return false
+		}
+	}
+	c.drain()
+	if over() {
+		t.Fatal("the stop did not wait for the call under way")
+	}
+	if err := c.Write(t.Context(), &jsonrpc.Response{ID: msgs[1].(*jsonrpc.Request).ID}); err != nil {
+		t.Fatal(err)
+	}
+	if !over() {
+		t.Error("the stop still waits, with only the listen open")
+	}
 }
