@@ -62,6 +62,8 @@ type Quote struct {
 	PreEstimate     string // the delivery estimate Wolt showed, such as "30-40"
 	Expires         time.Time
 	Fingerprint     string
+	// Earlier says that this call recorded an earlier order at the store as placed; it is not kept.
+	Earlier string
 }
 
 // Fingerprint summarises what a person is agreeing to: the lines, every fee and total, the card

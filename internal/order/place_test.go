@@ -1448,3 +1448,95 @@ func TestATengeBasketWithNoCurrencyIsPreparedAndPlaced(t *testing.T) {
 		t.Fatalf("sent %s", sent)
 	}
 }
+
+// failingBaskets is Wolt failing to list the baskets after it has listed them once.
+type failingBaskets struct {
+	Wolt
+	listed bool
+}
+
+func (f *failingBaskets) Baskets(ctx context.Context, tok string) ([]wolt.Basket, error) {
+	if f.listed {
+		return nil, &wolt.TransientError{Reason: "status 503"}
+	}
+	f.listed = true
+	return f.Wolt.Baskets(ctx, tok)
+}
+
+// unclearOrder places an order whose answer is lost though Wolt named it, so the next call settles it.
+func (w *world) unclearOrder(t *testing.T, q Quote) string {
+	t.Helper()
+	w.lose = true
+	res, err := w.place(q)
+	if err != nil || res.Status != StatusUnknown || res.OrderID == "" {
+		t.Fatalf("result = %+v, %v", res, err)
+	}
+	w.lose = false
+	return res.OrderID
+}
+
+func TestACallThatSettlesAnEarlierOrderAsPlacedSaysSoWhateverComesNext(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	prepare := func(w *world) (string, error) {
+		q, err := w.p.Prepare(ctx, "acct", shop.Venue{ID: northside})
+		return q.Earlier, err
+	}
+	says := func(t *testing.T, told, id string) {
+		t.Helper()
+		if !strings.Contains(told, "order "+id+" is placed") || strings.Contains(told, "Add items with update_basket first") {
+			t.Errorf("told %q, want it to say that order %s is placed", told, id)
+		}
+	}
+	t.Run("then a failure", func(t *testing.T) {
+		t.Parallel()
+		w := newWorld(t)
+		id := w.unclearOrder(t, w.milkOrder(t))
+		w.p.Preparer.Wolt = &failingBaskets{Wolt: w.c}
+		_, err := prepare(w)
+		var at *StepError
+		if !errors.As(err, &at) {
+			t.Fatalf("err = %v", err)
+		}
+		says(t, err.Error(), id)
+	})
+	t.Run("then no basket", func(t *testing.T) {
+		t.Parallel()
+		w := newWorld(t)
+		id := w.unclearOrder(t, w.milkOrder(t))
+		_, err := prepare(w)
+		refusedAs(t, err, VerbPrepare, "no basket")
+		says(t, err.Error(), id)
+		// Only the call that settled it says so.
+		if _, err := prepare(w); strings.Contains(err.Error(), id) {
+			t.Errorf("err = %v", err)
+		}
+	})
+	t.Run("then a new basket", func(t *testing.T) {
+		t.Parallel()
+		w := newWorld(t)
+		q := w.milkOrder(t)
+		id := w.unclearOrder(t, q)
+		if err := w.c.DeleteBaskets(ctx, w.acc.tok, []string{q.Bill.Basket.ID}); err != nil {
+			t.Fatal(err)
+		}
+		w.fill(t, northside, shop.Line{ItemID: milk, Quantity: 8})
+		told, err := prepare(w)
+		if err != nil {
+			t.Fatal(err)
+		}
+		says(t, told, id)
+	})
+	t.Run("placing another code", func(t *testing.T) {
+		t.Parallel()
+		w := newWorld(t)
+		q, other := w.milkOrder(t), w.prepare(t, northside)
+		id := w.unclearOrder(t, q)
+		_, err := w.place(other)
+		refusedAs(t, err, VerbPlace)
+		says(t, err.Error(), id)
+		if n := len(w.fake.Purchases()); n != 1 {
+			t.Errorf("%d purchases", n)
+		}
+	})
+}

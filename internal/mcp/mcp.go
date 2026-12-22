@@ -274,7 +274,13 @@ func add[In any](r *registry, tool *sdk.Tool, run func(context.Context, *Call, I
 		}
 		if err != nil {
 			if errors.Is(err, context.DeadlineExceeded) {
-				err = errTimeout
+				// What the call recorded before it ran out of time is still said.
+				var settled *order.SettledError
+				if errors.As(err, &settled) {
+					settled.Err = errTimeout
+				} else {
+					err = errTimeout
+				}
 			}
 			text := problemText(err, d.Site)
 			body := map[string]any{"error": text}

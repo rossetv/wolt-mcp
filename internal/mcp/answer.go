@@ -79,6 +79,10 @@ func refuse(format string, a ...any) error { return refusal{fmt.Sprintf(format, 
 
 // problemText turns an error into a sentence that holds no Wolt body, token, URL, coordinate or address.
 func problemText(err error, site string) string {
+	var settled *order.SettledError
+	if errors.As(err, &settled) {
+		return settled.Note + " " + problemText(settled.Err, site)
+	}
 	var ref refusal
 	var tr *wolt.TransientError
 	var st *wolt.StatusError

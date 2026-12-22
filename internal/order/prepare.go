@@ -57,6 +57,18 @@ func (e *StepError) Error() string { return "order: asking for " + e.Step + ": "
 
 func (e *StepError) Unwrap() error { return e.Err }
 
+// SettledError is the failure of a call that first recorded an earlier order at the store as placed.
+type SettledError struct {
+	Note string
+	Err  error
+}
+
+func (e *SettledError) Error() string {
+	return e.Note + " " + strings.TrimPrefix(e.Err.Error(), "order: ")
+}
+
+func (e *SettledError) Unwrap() error { return e.Err }
+
 // named is "noun id" when id is shaped like a Wolt id, else "an noun"; only checked ids reach a
 // message. noun starts with a vowel.
 func named(noun, id string) string {

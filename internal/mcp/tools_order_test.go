@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"log/slog"
 	"net/http"
+	"slices"
 	"strings"
 	"testing"
 
@@ -425,5 +426,27 @@ func TestPrepareOrderNamesTheStorePageWhenWoltFailsThere(t *testing.T) {
 		if said := problemText(err, site); !strings.Contains(said, want) || !claimsOnlyThisCall(said) {
 			t.Errorf("%d: said %q", status, said)
 		}
+	}
+}
+
+func TestAnEarlierOrderSettledByACallIsInItsAnswer(t *testing.T) {
+	t.Parallel()
+	const note = "An earlier order was confirmed."
+	_, said := quoteAnswer(order.Quote{Earlier: note}, basketView{}, Money{})
+	if !strings.HasPrefix(said, note) {
+		t.Errorf("prepared: said %q", said)
+	}
+	in := placeIn{Code: "c", StoreID: "s", Total: Money{Amount: "10.00", Currency: "EUR"}}
+	d := newDeps(t, &accountsFake{})
+	for _, status := range []string{order.StatusPlaced, order.StatusNeedsApp, order.StatusUnknown} {
+		d.Orders = &ordersFake{res: order.Result{Status: status, Earlier: note}}
+		out, said, err := placeOrder(t.Context(), &Call{ID: "ann", d: d}, in)
+		if err != nil || !strings.HasPrefix(said, note) || !slices.Contains(out.(placeOut).Notes, note) {
+			t.Errorf("%s: said %q, %+v, %v", status, said, out, err)
+		}
+	}
+	failed := &order.SettledError{Note: note, Err: &order.StepError{Step: "the bill", Err: &wolt.TransientError{Reason: "timeout"}}}
+	if got := problemText(orderRefusal(failed), site); !strings.HasPrefix(got, note) || !strings.Contains(got, "the bill") {
+		t.Errorf("failed: said %q", got)
 	}
 }

@@ -69,6 +69,8 @@ type Result struct {
 	Reused bool
 	// BasketLeft is set on a placed order whose basket could not be removed.
 	BasketLeft bool
+	// Earlier says that this call recorded an earlier order at the store as placed; it is not recorded.
+	Earlier string
 }
 
 type personCheckedKey struct{}
@@ -170,13 +172,28 @@ const findOut = "Find out whether it went through before ordering here again: ch
 
 // Prepare prices the person's basket at the store and, when the order can be placed safely, keeps
 // a quote under a new single-use code. It refuses while an earlier order at the store is not
-// settled. A refusal is a *Refusal.
-func (p *Placer) Prepare(ctx context.Context, account string, v shop.Venue) (Quote, error) {
+// settled. A refusal is a *Refusal. When the call first recorded an earlier order there as placed,
+// the quote's Earlier says so, and a failure is a *SettledError.
+func (p *Placer) Prepare(ctx context.Context, account string, v shop.Venue) (q Quote, err error) {
 	defer shop.Lock(account, v.ID)()
-	if err := p.gate(ctx, account, v.ID, VerbPrepare); err != nil {
+	settled, err := p.gate(ctx, account, v.ID, VerbPrepare)
+	defer func() {
+		if settled == nil {
+			return
+		}
+		if err == nil {
+			q.Earlier = earlierPlaced(*settled)
+			return
+		}
+		if ref, ok := IsRefusal(err); ok && ref.Reason == noBasket {
+			ref.Advice = "Add items with update_basket only if the person wants to order something more."
+		}
+		err = &SettledError{Note: earlierPlaced(*settled), Err: err}
+	}()
+	if err != nil {
 		return Quote{}, err
 	}
-	q, err := p.preview(ctx, account, v, VerbPrepare)
+	q, err = p.preview(ctx, account, v, VerbPrepare)
 	if err != nil {
 		return Quote{}, err
 	}
@@ -186,12 +203,27 @@ func (p *Placer) Prepare(ctx context.Context, account string, v shop.Venue) (Quo
 // Place orders what the code was prepared for, if the store and total are the ones shown and the
 // order is still exactly as shown. The request to Wolt is sent at most once per code, never retried,
 // and finishes even if ctx is cancelled. A code already used is answered from its attempt on the
-// record, even after a restart. A refusal is a *Refusal or one of the Err values of Quotes.
-func (p *Placer) Place(ctx context.Context, account, code, storeID string, total wolt.Money) (Result, error) {
+// record, even after a restart. A refusal is a *Refusal or one of the Err values of Quotes. When the
+// call first recorded an earlier code's order at the store as placed, the result's Earlier says so,
+// and a failure is a *SettledError.
+func (p *Placer) Place(ctx context.Context, account, code, storeID string, total wolt.Money) (res Result, err error) {
 	defer shop.Lock(account, storeID)()
 	// The gate may settle this code's own attempt, so it runs before the attempt is read; its
 	// refusal counts only for a code that has none.
-	gateErr := p.gate(ctx, account, storeID, VerbPlace)
+	settled, gateErr := p.gate(ctx, account, storeID, VerbPlace)
+	// This code's own order is what the answer is about, not an earlier one.
+	if settled != nil && settled.Key == accounts.AttemptKey(code) {
+		settled = nil
+	}
+	defer func() {
+		switch {
+		case settled == nil:
+		case err != nil:
+			err = &SettledError{Note: earlierPlaced(*settled), Err: err}
+		default:
+			res.Earlier = earlierPlaced(*settled)
+		}
+	}()
 	rec, err := p.Attempts.Get(account)
 	if err != nil {
 		return Result{}, unreadable(VerbPlace)
@@ -235,7 +267,7 @@ func (p *Placer) Place(ctx context.Context, account, code, storeID string, total
 	if taken.Used {
 		return usedAnswer(taken.Prior)
 	}
-	res, ref := p.send(ctx, account, code, fresh, rec)
+	sent, ref := p.send(ctx, account, code, fresh, rec)
 	if ref != nil {
 		if ref.final {
 			taken.Record(ref)
@@ -244,8 +276,8 @@ func (p *Placer) Place(ctx context.Context, account, code, storeID string, total
 		}
 		return Result{}, ref
 	}
-	taken.Record(res)
-	return res, nil
+	taken.Record(sent)
+	return sent, nil
 }
 
 // usedAnswer is what a code that was used already gives, from what its first use recorded.
@@ -335,11 +367,12 @@ func (p *Placer) Resolve(ctx context.Context, account, storeID string, ordered b
 
 // gate settles what it can of the earlier attempts at the store and refuses while any may still
 // stand for an order: one whose outcome is not known, or a placed one whose basket is still there.
-// It never sends an order. The caller holds shop.Lock for the store.
-func (p *Placer) gate(ctx context.Context, account, storeID, verb string) error {
+// It never sends an order. It gives the attempt it recorded as placed, if it did and that attempt's
+// basket is gone. The caller holds shop.Lock for the store.
+func (p *Placer) gate(ctx context.Context, account, storeID, verb string) (settled *accounts.Attempt, err error) {
 	rec, err := p.Attempts.Get(account)
 	if err != nil {
-		return unreadable(verb)
+		return nil, unreadable(verb)
 	}
 	for _, a := range rec.Attempts {
 		if a.Store != storeID {
@@ -347,16 +380,27 @@ func (p *Placer) gate(ctx context.Context, account, storeID, verb string) error 
 		}
 		switch {
 		case a.State == accounts.AttemptSending || a.State == accounts.AttemptUnknown:
-			if err := p.settleOpen(ctx, account, a, verb); err != nil {
-				return err
+			placed, err := p.settleOpen(ctx, account, a, verb)
+			if err != nil {
+				return settled, err
+			}
+			if placed != nil {
+				settled = placed
 			}
 		case a.State == accounts.AttemptPlaced && a.BasketPending:
 			if err := p.removeBasket(ctx, account, a); err != nil {
-				return basketLeft(verb, a)
+				return settled, basketLeft(verb, a)
 			}
 		}
 	}
-	return nil
+	return settled, nil
+}
+
+// earlierPlaced tells of an earlier order that the call itself recorded as placed.
+func earlierPlaced(a accounts.Attempt) string {
+	return fmt.Sprintf("This call first confirmed an earlier order at this store, started %s for %s: %s is placed, and its basket is gone. "+
+		"See it with order_history, and do not order the same things again unless the person wants a second order.",
+		a.StartedAt.UTC().Format("2006-01-02 15:04 UTC"), moneyText(a.Total), named("order", checked(a.OrderID)))
 }
 
 func basketLeft(verb string, a accounts.Attempt) error {
@@ -366,8 +410,8 @@ func basketLeft(verb string, a accounts.Attempt) error {
 
 // settleOpen settles an attempt whose outcome is not known, by the order Wolt named for it and
 // nothing else. That order going ahead makes the attempt placed; rejected or cancelled makes it
-// failed. Anything else refuses.
-func (p *Placer) settleOpen(ctx context.Context, account string, a accounts.Attempt, verb string) error {
+// failed. Anything else refuses. It gives the attempt when it made it placed and removed its basket.
+func (p *Placer) settleOpen(ctx context.Context, account string, a accounts.Attempt, verb string) (*accounts.Attempt, error) {
 	id := ""
 	if checked(a.OrderID) != "" {
 		id = ": Wolt named it order " + a.OrderID
@@ -376,7 +420,7 @@ func (p *Placer) settleOpen(ctx context.Context, account string, a accounts.Atte
 		"an earlier order at this store, started %s for %s, may have gone through%s",
 		a.StartedAt.UTC().Format("2006-01-02 15:04 UTC"), moneyText(a.Total), id)}
 	if a.OrderID == "" {
-		return blocked
+		return nil, blocked
 	}
 	var t *wolt.Tracking
 	err := p.session(ctx, account, func(ctx context.Context, tok string) error {
@@ -385,25 +429,25 @@ func (p *Placer) settleOpen(ctx context.Context, account string, a accounts.Atte
 		return err
 	})
 	if err != nil || t == nil || t.OrderID != a.OrderID || t.StoreID != a.Store {
-		return blocked
+		return nil, blocked
 	}
 	switch {
 	case liveStatuses[t.StatusCode]:
 		placed, err := p.settle(account, a.Key, true, "confirmed by the order's details", "")
 		if err != nil {
-			return unrecorded(verb)
+			return nil, unrecorded(verb)
 		}
 		if err := p.removeBasket(ctx, account, placed); err != nil {
-			return basketLeft(verb, placed)
+			return nil, basketLeft(verb, placed)
 		}
-		return nil
+		return &placed, nil
 	case t.StatusCode == "rejected" || t.StatusCode == "cancelled":
 		if _, err := p.settle(account, a.Key, false, "the order's details show it rejected or cancelled", ""); err != nil {
-			return unrecorded(verb)
+			return nil, unrecorded(verb)
 		}
-		return nil
+		return nil, nil
 	}
-	return blocked
+	return nil, blocked
 }
 
 // settle ends an attempt whose outcome is not known, as placed or failed, and returns it as kept.
