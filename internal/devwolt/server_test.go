@@ -122,6 +122,23 @@ func TestBasketWriteReplacesAndDeleteRemoves(t *testing.T) {
 	}
 }
 
+func TestABasketSaysWhenItWasLastWritten(t *testing.T) {
+	e := newEnv(t)
+	updated := func() int64 {
+		_, out := e.authed("GET", "/order-xp/web/v1/pages/baskets", "")
+		return int64(out["baskets"].([]any)[0].(map[string]any)["timestamp_updated"].(float64))
+	}
+	before := time.Now().Unix()
+	e.authed("POST", "/order-xp/v1/baskets", basketBody(lineJSON(milk, 2, `,"price":298`)))
+	if at := updated(); at < before || at > time.Now().Unix() {
+		t.Fatalf("updated = %d, written at %d", at, before)
+	}
+	e.s.SetBasketTime(northside, time.Unix(1000, 0))
+	if at := updated(); at != 1000 {
+		t.Fatalf("updated = %d", at)
+	}
+}
+
 func TestBasketWriteNeedsAPrice(t *testing.T) {
 	e := newEnv(t)
 	if code, _ := e.authed("POST", "/order-xp/v1/baskets", basketBody(lineJSON(milk, 1, ""))); code != 400 {

@@ -184,6 +184,8 @@ func (w *world) fill(t *testing.T, store string, lines ...shop.Line) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	// The basket was filled shortly before anything a test does next.
+	w.fake.SetBasketTime(store, w.now.Add(-time.Minute))
 }
 
 func (w *world) prepare(t *testing.T, store string) Quote {
