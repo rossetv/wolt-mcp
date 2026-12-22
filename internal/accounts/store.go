@@ -95,7 +95,9 @@ type idMutex struct {
 func New(v *vault.Vault, dataDir string, maxAccounts int) *Store {
 	dir := filepath.Join(dataDir, "accounts")
 	vault.RemoveStaleTemps(dir)
-	return &Store{v: v, dir: dir, max: maxAccounts, mus: map[string]*idMutex{}}
+	s := &Store{v: v, dir: dir, max: maxAccounts, mus: map[string]*idMutex{}}
+	s.sweepSetAside(time.Now())
+	return s
 }
 
 func validID(id string) bool {

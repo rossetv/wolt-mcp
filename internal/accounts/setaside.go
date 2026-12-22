@@ -2,7 +2,10 @@ package accounts
 
 import (
 	"errors"
+	"fmt"
+	"log/slog"
 	"os"
+	"path/filepath"
 	"regexp"
 	"time"
 )
@@ -12,6 +15,45 @@ var setAsideName = regexp.MustCompile(`^([0-9a-z]{1,64})\.json\.unreadable(\.([2
 
 // holdAfterSetAside is how long ordering stays off after the last save of a record that was set aside.
 const holdAfterSetAside = 24 * time.Hour
+
+// keepSetAside is how long after its last save a set-aside record is kept: well past the usual purge of 90 days,
+// so there is time to put a lost key back.
+const keepSetAside = 120 * 24 * time.Hour
+
+// sweepSetAside removes the set-aside records kept long enough, and names those and the ones still here.
+func (s *Store) sweepSetAside(now time.Time) {
+	ents, err := os.ReadDir(s.dir)
+	if err != nil {
+		if !errors.Is(err, os.ErrNotExist) {
+			slog.Warn("set-aside account records could not be listed", "error", err.Error())
+		}
+		return
+	}
+	var kept, removed []string
+	for _, e := range ents {
+		m := setAsideName.FindStringSubmatch(e.Name())
+		if m == nil || !e.Type().IsRegular() {
+			continue
+		}
+		info, err := e.Info()
+		if err != nil {
+			continue
+		}
+		age := now.Sub(info.ModTime())
+		said := fmt.Sprintf("%s (%d days old)", ShortID(m[1]), int(age/(24*time.Hour)))
+		if age > keepSetAside && os.Remove(filepath.Join(s.dir, e.Name())) == nil {
+			removed = append(removed, said)
+		} else {
+			kept = append(kept, said)
+		}
+	}
+	if len(removed) > 0 {
+		slog.Warn("removed set-aside account records last saved over 120 days ago", "accounts", removed)
+	}
+	if len(kept) > 0 {
+		slog.Warn("account records that could not be opened are still set aside; they are removed 120 days after their last save", "accounts", kept)
+	}
+}
 
 // HeldError refuses to turn ordering on: a record of this account that may remember an order was set aside.
 type HeldError struct {

@@ -3,6 +3,7 @@ package accounts
 import (
 	"errors"
 	"fmt"
+	"log/slog"
 	"os"
 	"path/filepath"
 	"strings"
@@ -594,5 +595,51 @@ func TestOrderingStaysOffForADayAfterARecordThatCouldNotBeReadWasLastSaved(t *te
 	}
 	if err := turn("aa", true); err != nil {
 		t.Fatalf("still held after a day: %v", err)
+	}
+}
+
+func TestOpeningTheStoreRemovesOnlySetAsideRecordsOlderThanTheKeptTime(t *testing.T) {
+	_, dir := newStore(t)
+	accts := filepath.Join(dir, "accounts")
+	if err := os.MkdirAll(accts, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	write := func(name string, age time.Duration) {
+		path := filepath.Join(accts, name)
+		if err := os.WriteFile(path, []byte("x"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		then := time.Now().Add(-age)
+		if err := os.Chtimes(path, then, then); err != nil {
+			t.Fatal(err)
+		}
+	}
+	const old, fresh = 121 * 24 * time.Hour, 119 * 24 * time.Hour
+	gone := []string{"abcdefgh.json.unreadable", "abcdefgh.json.unreadable.2", "bb.json.unreadable.13"}
+	kept := []string{"cc.json", "cc.json.lock", "dd.json.unreadable.bak", "dd.json.unreadable.1", "dd.json.unreadable.02",
+		"DD.json.unreadable", "notes.unreadable", "ee.json.unreadable.old"}
+	for _, n := range append(gone, kept...) {
+		write(n, old)
+	}
+	write("ffffffff.json.unreadable", fresh)
+	var logs strings.Builder
+	was := slog.Default()
+	slog.SetDefault(slog.New(slog.NewTextHandler(&logs, nil)))
+	defer slog.SetDefault(was)
+
+	New(nil, dir, 1)
+
+	for _, n := range gone {
+		if _, err := os.Stat(filepath.Join(accts, n)); !errors.Is(err, os.ErrNotExist) {
+			t.Errorf("%s was kept", n)
+		}
+	}
+	for _, n := range append(kept, "ffffffff.json.unreadable") {
+		if _, err := os.Stat(filepath.Join(accts, n)); err != nil {
+			t.Errorf("%s was removed", n)
+		}
+	}
+	if said := logs.String(); !strings.Contains(said, "ffffff (119 days old)") || strings.Contains(said, "fffffff") || !strings.Contains(said, "abcdef (121 days old)") {
+		t.Errorf("the log does not name them by short id and age: %s", said)
 	}
 }
