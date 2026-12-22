@@ -477,20 +477,33 @@ func basketLeft(verb string, a accounts.Attempt, err error) error {
 }
 
 // settleOpen settles an attempt whose outcome is not known, by the order Wolt named for it and
-// nothing else. That order going ahead makes the attempt placed; rejected or cancelled makes it
+// nothing else, unless another attempt holds that id or the order was made before this attempt. That order going ahead makes the attempt placed; rejected or cancelled makes it
 // failed. Anything else refuses. It gives the attempt when it made it placed and removed its basket.
 func (p *Placer) settleOpen(ctx context.Context, account string, a accounts.Attempt, verb string) (*accounts.Attempt, error) {
 	blocked := &Refusal{Verb: verb, Advice: findOut, Reason: mayHaveGone(a)}
 	if a.OrderID == "" {
 		return nil, blocked
 	}
+	rec, err := p.Attempts.Get(account)
+	if err != nil {
+		return nil, unreadable(verb)
+	}
+	for _, o := range rec.Attempts {
+		if o.Key != a.Key && o.OrderID == a.OrderID {
+			return nil, blocked
+		}
+	}
 	var t *wolt.Tracking
-	err := p.session(ctx, account, func(ctx context.Context, tok string) error {
+	err = p.session(ctx, account, func(ctx context.Context, tok string) error {
 		var err error
 		t, err = p.Wolt.OrderByID(ctx, tok, a.OrderID)
 		return err
 	})
 	if err != nil || t == nil || t.OrderID != a.OrderID || t.StoreID != a.Store {
+		return nil, blocked
+	}
+	// The id in an unclear answer may be an earlier order's.
+	if !t.PlacedAt.IsZero() && t.PlacedAt.Before(a.StartedAt.Add(-clockSkew)) {
 		return nil, blocked
 	}
 	switch {
