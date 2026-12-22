@@ -2,7 +2,6 @@ package mcp
 
 import (
 	"errors"
-	"net/http"
 	"strings"
 	"testing"
 
@@ -105,17 +104,9 @@ func TestAnAnswerOfAnUnexpectedShapeNamesTheStep(t *testing.T) {
 
 func TestLocalModeSaysWhichCommandChoosesAnAddress(t *testing.T) {
 	t.Parallel()
-	e := newBasketEnvVia(t, false, func(next http.Handler) http.Handler {
-		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-			if strings.HasSuffix(r.URL.Path, "/delivery/info") {
-				_, _ = w.Write([]byte(`{"results":[]}`))
-				return
-			}
-			next.ServeHTTP(w, r)
-		})
-	})
-	e.c.d.Site = ""
-	_, _, err := deliveryAddress(t.Context(), e.c)
+	d := newDeps(t, &basketAccounts{})
+	d.Site = ""
+	_, err := address(t.Context(), &Call{ID: "a", d: d})
 	if err == nil || !strings.Contains(err.Error(), "wolt-mcp set address") {
 		t.Errorf("err = %v", err)
 	}
