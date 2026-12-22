@@ -9,6 +9,7 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	sdk "github.com/modelcontextprotocol/go-sdk/mcp"
 
@@ -515,5 +516,44 @@ func TestAnEarlierOrderSettledByACallIsInItsAnswer(t *testing.T) {
 	failed := &order.SettledError{Note: note, Err: &order.StepError{Step: "the bill", Err: &wolt.TransientError{Reason: "timeout"}}}
 	if got := problemText(orderRefusal(failed, site), site); !strings.HasPrefix(got, note) || !strings.Contains(got, "the bill") {
 		t.Errorf("failed: said %q", got)
+	}
+}
+
+func TestAnswersSayToCheckTheHistoryWhileOrderingIsHeld(t *testing.T) {
+	t.Parallel()
+	held := &accounts.HeldError{Until: time.Date(2026, 12, 23, 9, 30, 0, 0, time.UTC)}
+	const want = "check the Wolt order history"
+	e := newBasketEnv(t, false)
+	e.put(t, northsideID, milkID, "Whole milk 1 l", 1, 149)
+	d := e.c.d
+	asked := 0
+	d.OrderingHeld = func(string) error { asked++; return held }
+	d.Ordering, d.Orders = true, &ordersFake{err: &order.Refusal{Reason: "ordering is turned off for this person", Setting: order.SettingOrdering}}
+
+	out, said, err := viewBaskets(t.Context(), e.c, viewIn{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	warning := out.(viewOut).Baskets[0].Warning
+	for _, got := range []string{said, warning} {
+		if !strings.Contains(got, want) || !strings.Contains(got, "23 December 2026 at 09:30 UTC") {
+			t.Errorf("view: %q", got)
+		}
+	}
+	_, _, err = prepareOrder(t.Context(), e.c, prepareIn{Store: "northside-market"})
+	if err == nil || !strings.Contains(problemText(err, site), want) {
+		t.Errorf("prepare: %v", err)
+	}
+	d.Accounts = &limitAccounts{limit: &wolt.Money{Amount: 1, Currency: "EUR"}}
+	if _, said, err = setOrderLimit(t.Context(), e.c, limitIn{Amount: "25"}); err != nil || !strings.Contains(said, want) {
+		t.Errorf("limit: %q, %v", said, err)
+	}
+
+	// Ordering on for the person is not held, and finding out would read every record.
+	d.Accounts = orderingAccounts{basketAccounts: &basketAccounts{token: e.tok,
+		addresses: accounts.AddressChoices{Addresses: []wolt.Address{{ID: "addr1", Lat: 60.17, Lon: 24.94}}}}}
+	d.Orders, asked = &ordersFake{}, 0
+	if _, said, err = viewBaskets(t.Context(), e.c, viewIn{}); err != nil || asked != 0 || strings.Contains(said, want) {
+		t.Errorf("ordering on: asked %d, %q, %v", asked, said, err)
 	}
 }

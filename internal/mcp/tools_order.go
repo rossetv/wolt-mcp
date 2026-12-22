@@ -121,7 +121,15 @@ func prepareOrder(ctx context.Context, c *Call, in prepareIn) (any, string, erro
 	}
 	q, err := d.Orders.Prepare(ctx, c.ID, v)
 	if err != nil {
-		return nil, "", orderRefusal(err, c.Deps().Site)
+		ref, off := order.IsRefusal(err)
+		off = off && ref.Setting == order.SettingOrdering
+		err = orderRefusal(err, d.Site)
+		if off {
+			if held := heldWords(c); held != "" {
+				err = refuse("%s %s", err, held)
+			}
+		}
+		return nil, "", err
 	}
 	bill, err := renderBill(d.Language, q.Bill)
 	if err != nil {
@@ -347,6 +355,9 @@ func setOrderLimit(ctx context.Context, c *Call, in limitIn) (any, string, error
 		}
 		said = "The per-order limit is now " + shown.String() + ", but ordering is turned off for this person, so no order can be placed " +
 			"until " + turnOn + "."
+		if held := heldWords(c); held != "" {
+			said += " " + held
+		}
 	}
 	return limitOut{Limit: shown}, said, nil
 }
