@@ -740,7 +740,7 @@ func TestResolvingWithNothingUnclearIsRefused(t *testing.T) {
 	}
 	for _, ordered := range []bool{true, false} {
 		_, err := w.resolve(ordered)
-		refusedAs(t, err, VerbResolve, "Wolt order history")
+		refusedAs(t, err, VerbResolve, "check order_history and the Wolt app before ordering here again")
 	}
 	if a := w.acc.attempts(); len(a) != 1 || a[0].State != accounts.AttemptPlaced {
 		t.Fatalf("attempts = %+v", a)

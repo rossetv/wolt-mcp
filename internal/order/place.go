@@ -494,7 +494,7 @@ func (p *Placer) Resolve(ctx context.Context, account, storeID string, ordered b
 	}
 	if open == nil {
 		return Result{}, &Refusal{Verb: VerbResolve, Reason: "this server has no order of unclear outcome on record at this store, so there is nothing to record",
-			Advice: "If an order may have gone through, the Wolt order history shows it."}
+			Advice: "If an order may have gone through, check order_history and the Wolt app before ordering here again: Wolt can take a while to list a new order."}
 	}
 	ev := cleanEvidence(evidence)
 
