@@ -32,8 +32,8 @@ type Bill struct {
 
 type storePageKey struct{}
 
-// WithStorePage has Quote price with a store page the caller has just read, for the same store and
-// address, and not ask for it again.
+// WithStorePage has Quote price with a store page the caller has just read for the same address, and
+// not ask for it again when it is the basket's store.
 func WithStorePage(ctx context.Context, info wolt.VenueInfo) context.Context {
 	return context.WithValue(ctx, storePageKey{}, info)
 }
@@ -54,7 +54,7 @@ func Quote(ctx context.Context, c *wolt.Client, tok string, b wolt.Basket, addr 
 
 	info, read := ctx.Value(storePageKey{}).(wolt.VenueInfo)
 	var err error
-	if !read {
+	if !read || info.ID != b.VenueID {
 		info, err = c.VenueDynamic(ctx, tok, b.Slug, addr.Lat, addr.Lon)
 		if err != nil && fatal(ctx, err) {
 			return bill, err
