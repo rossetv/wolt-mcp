@@ -2129,6 +2129,24 @@ func TestAQuoteNamesAnOrderJustPlacedAtTheStoreForADay(t *testing.T) {
 	}
 }
 
+// The answer that an order may be a second one must not hang on what was tried since.
+func TestAFailedAttemptDoesNotHideAnOrderJustPlacedAtTheStore(t *testing.T) {
+	t.Parallel()
+	w := newWorld(t)
+	res, err := w.place(w.milkOrder(t))
+	if err != nil || res.Status != StatusPlaced {
+		t.Fatalf("result = %+v, %v", res, err)
+	}
+	w.now = noon.Add(time.Minute)
+	w.answer = &wolt.Outcome{Kind: wolt.OutcomeNeedsApp, Reason: "refused"}
+	if res, err := w.place(w.milkOrder(t)); err != nil || res.Status != StatusNeedsApp {
+		t.Fatalf("result = %+v, %v", res, err)
+	}
+	if q := w.prepare(t, northside); !strings.Contains(q.Earlier, res.OrderID) {
+		t.Fatalf("earlier = %q", q.Earlier)
+	}
+}
+
 func TestABasketWoltRefusesToRemoveSaysTheStepAndStatus(t *testing.T) {
 	t.Parallel()
 	w := newWorld(t)
@@ -2229,6 +2247,48 @@ func TestUnclearNamesTheBasketAnOrderWasPlacedFromByItsOwnID(t *testing.T) {
 		if w := got[basket]; !strings.Contains(w, named) || !strings.Contains(w, "do not pay") || !strings.Contains(w, "clear_baskets") {
 			t.Errorf("%s: %q", basket, w)
 		}
+	}
+}
+
+func TestUnclearNamesAnOrderJustPlacedAtTheStoreOnce(t *testing.T) {
+	t.Parallel()
+	const first, second = "0000000000000000000a0001", "0000000000000000000a0002"
+	placed := func(id string, since time.Duration, pending bool) accounts.Attempt {
+		return accounts.Attempt{Store: "shop", OrderID: id, BasketID: "ordered", State: accounts.AttemptPlaced, BasketPending: pending, StartedAt: noon.Add(-since)}
+	}
+	open := accounts.Attempt{Store: "shop", State: accounts.AttemptUnknown, StartedAt: noon}
+	for name, tc := range map[string]struct {
+		attempts []accounts.Attempt
+		basket   string
+		on, says string // where the only warning is, and what it names
+	}{
+		"whose basket is gone":         {[]accounts.Attempt{placed(first, 2*time.Hour, false), placed(second, time.Hour, false)}, "new", "shop", second},
+		"whose basket has a new id":    {[]accounts.Attempt{placed(first, time.Hour, true)}, "new", "shop", first},
+		"whose basket warns by itself": {[]accounts.Attempt{placed(first, time.Hour, true)}, "ordered", "ordered", first},
+		"before an unclear one":        {[]accounts.Attempt{placed(first, time.Hour, false), open}, "new", "shop", "may have gone through"},
+		"more than a day ago":          {[]accounts.Attempt{placed(first, 25*time.Hour, false)}, "new", "", ""},
+	} {
+		p := &Placer{Now: func() time.Time { return noon }, Attempts: &memAccounts{rec: accounts.Record{Attempts: tc.attempts}}}
+		got, err := p.Unclear(context.Background(), "acct", "shop", tc.basket, "another shop")
+		if err != nil || (tc.on == "") != (len(got) == 0) || len(got) > 1 || !strings.Contains(got[tc.on], tc.says) {
+			t.Errorf("%s: got %q, %v", name, got, err)
+		}
+	}
+}
+
+func TestTheWarningOnAnOrderedBasketGivesTheWayOutOfTheRefusal(t *testing.T) {
+	t.Parallel()
+	w := newWorld(t)
+	w.beforeSend = func() { w.addRye(t) }
+	q := w.milkOrder(t)
+	if res, err := w.place(q); err != nil || !res.BasketLeft {
+		t.Fatalf("result = %+v, %v", res, err)
+	}
+	_, refusal := w.p.Prepare(context.Background(), "acct", shop.Venue{ID: northside})
+	refusedAs(t, refusal, VerbPrepare, basketWayOut)
+	got, err := w.p.Unclear(context.Background(), "acct", northside, q.Bill.Basket.ID)
+	if err != nil || !strings.Contains(got[q.Bill.Basket.ID], basketWayOut) {
+		t.Fatalf("got %q, %v", got, err)
 	}
 }
 

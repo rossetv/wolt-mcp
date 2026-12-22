@@ -228,11 +228,11 @@ func (p *Placer) Prepare(ctx context.Context, account string, v shop.Venue) (q Q
 	return q, err
 }
 
-// justPlacedAt gives the latest attempt at the store when it is an order placed within justPlaced.
+// justPlacedAt gives the latest order placed at the store, if that was within justPlaced.
 func (p *Placer) justPlacedAt(rec accounts.Record, storeID string) (accounts.Attempt, bool) {
 	var last accounts.Attempt
 	for _, a := range rec.Attempts {
-		if a.Store == storeID && !a.StartedAt.Before(last.StartedAt) {
+		if a.Store == storeID && a.State == accounts.AttemptPlaced && !a.StartedAt.Before(last.StartedAt) {
 			last = a
 		}
 	}
@@ -262,8 +262,10 @@ func startedFor(a accounts.Attempt) string {
 	return fmt.Sprintf("%s, started %s for %s", named("order", checked(a.OrderID)), a.StartedAt.UTC().Format("2006-01-02 15:04 UTC"), moneyText(a.Total))
 }
 
-// Unclear gives the warnings to show, keyed by the ids asked about: a store's where an order may have
-// gone through, and a basket's own where an order was placed from it and it is still there. It only reads the record: it takes no store lock, so it does not wait for an order being sent.
+// Unclear gives the warnings to show, keyed by the ids asked about, which are those of baskets that
+// are there and of their stores: a store's where an order may have gone through or was placed within
+// the last day, and a basket's own where an order was placed from it. An order is named once. It only
+// reads the record: it takes no store lock, so it does not wait for an order being sent.
 func (p *Placer) Unclear(_ context.Context, account string, ids ...string) (map[string]string, error) {
 	rec, err := p.Attempts.Get(account)
 	if err != nil {
@@ -279,8 +281,13 @@ func (p *Placer) Unclear(_ context.Context, account string, ids ...string) (map[
 			if checked(a.OrderID) != "" {
 				as = " as order " + a.OrderID
 			}
-			out[a.BasketID] = "This basket was already ordered" + as + ": do not pay for it again in the Wolt app or order it again. " +
-				"Clear it with clear_baskets."
+			out[a.BasketID] = "This basket was already ordered" + as + ": do not order it again. " + basketWayOut
+		}
+	}
+	for _, id := range ids {
+		last, ok := p.justPlacedAt(rec, id)
+		if ok && out[id] == "" && (!last.BasketPending || !slices.Contains(ids, last.BasketID)) {
+			out[id] = placedHere(last) + "make sure that this basket is meant to be another one."
 		}
 	}
 	return out, nil
