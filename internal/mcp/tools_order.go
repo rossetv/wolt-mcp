@@ -94,7 +94,7 @@ func prepareOrder(ctx context.Context, c *Call, in prepareIn) (any, string, erro
 	err = c.Session(ctx, func(ctx context.Context, tok string) error {
 		info, err := d.Wolt.VenueDynamic(ctx, tok, in.Store, addr.Lat, addr.Lon)
 		if err != nil {
-			return err
+			return noSuchStore(err)
 		}
 		v = shop.Venue{ID: info.ID, Slug: in.Store, Currency: info.Currency}
 		return nil

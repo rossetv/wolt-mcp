@@ -318,3 +318,14 @@ func TestSetOrderLimitSaysWhenOrderingIsOff(t *testing.T) {
 		}
 	}
 }
+
+func TestPrepareOrderNamesTheWayToAFoundStoreForOneThatDoesNotExist(t *testing.T) {
+	t.Parallel()
+	e := newBasketEnv(t, false)
+	for _, store := range []string{"no-such-store", northsideID} {
+		_, _, err := prepareOrder(t.Context(), e.c, prepareIn{Store: store})
+		if err == nil || !strings.Contains(problemText(err, site), "find_stores") {
+			t.Errorf("%s: %v", store, err)
+		}
+	}
+}
