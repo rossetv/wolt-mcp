@@ -425,6 +425,17 @@ func TestCreateKeepsEveryRecordItCannotOpen(t *testing.T) {
 	}
 }
 
+func TestCreateLeavesAnExistingRecordAlone(t *testing.T) {
+	s, _ := newStore(t)
+	_ = s.Create("aa", noon)
+	if err := s.Create("aa", noon.Add(time.Hour)); err != nil {
+		t.Fatal(err)
+	}
+	if r, err := s.Get("aa"); err != nil || !r.Created.Equal(noon) || !r.LastUsed.Equal(noon) {
+		t.Fatalf("the record changed: %+v %v", r, err)
+	}
+}
+
 func TestAnUnreadableRecordsErrorHoldsOnlyAShortID(t *testing.T) {
 	s, dir := newStore(t)
 	_ = s.Create("aaaaaaaaaaaaaaaa", noon)

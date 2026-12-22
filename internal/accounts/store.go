@@ -111,7 +111,17 @@ func (s *Store) LockRefresh(id string) (func(), error) {
 	if !validID(id) {
 		return nil, ErrBadID
 	}
-	return vault.Lock(s.refreshPath(id))
+	// Callers in this process queue here, so only one of them waits on the file.
+	release := s.lockID(id + ".refresh")
+	unlock, err := vault.Lock(s.refreshPath(id))
+	if err != nil {
+		release()
+		return nil, err
+	}
+	return func() {
+		unlock()
+		release()
+	}, nil
 }
 
 // lockID takes the in-process lock for id and returns the function that frees it.
@@ -207,6 +217,11 @@ func (s *Store) Create(id string, now time.Time) error {
 	if !validID(id) {
 		return ErrBadID
 	}
+	// Records are replaced atomically, so finding a readable one needs no lock.
+	if _, err := s.read(id); err == nil {
+		return nil
+	}
+	defer s.lockID("_dir")()
 	unlockDir, err := vault.Lock(filepath.Join(s.dir, "_dir"))
 	if err != nil {
 		return err
