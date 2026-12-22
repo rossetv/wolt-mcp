@@ -67,7 +67,7 @@ func New(cfg config.Config, o Options) (*App, error) {
 	store := accounts.New(v, cfg.DataDir, cfg.MaxAccounts)
 	bad, err := store.Unreadable()
 	if err != nil {
-		return nil, err
+		return nil, fmt.Errorf("the account records could not be listed: %w", accounts.Pathless(err))
 	}
 	if len(bad) > 0 {
 		short := make([]string, len(bad))
@@ -97,7 +97,7 @@ func New(cfg config.Config, o Options) (*App, error) {
 	if cfg.Ordering {
 		// An order request that was being sent when the last process stopped may have gone out: it is unknown now.
 		if err := store.MarkStaleSending(time.Now()); err != nil {
-			return nil, err
+			return nil, fmt.Errorf("the orders being sent at the last stop could not be recorded as unclear: %w", accounts.Pathless(err))
 		}
 		a.Deps.Orders = newOrders(cfg, acc, client, store)
 	}
@@ -150,7 +150,7 @@ func (a *App) Health() http.Handler {
 	mux.HandleFunc("GET /health", func(w http.ResponseWriter, r *http.Request) {
 		c, err := a.Store.Counts()
 		if err != nil {
-			a.Log.Error("health: counting accounts failed", "err", err)
+			a.Log.Error("health: counting accounts failed", "err", accounts.Pathless(err))
 			w.WriteHeader(http.StatusServiceUnavailable)
 			return
 		}

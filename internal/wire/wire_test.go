@@ -2,7 +2,9 @@ package wire
 
 import (
 	"bufio"
+	"bytes"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"log/slog"
@@ -122,6 +124,23 @@ func TestHealthGivesCountsOnly(t *testing.T) {
 	w := do(t, app.Health(), "GET", "/health", "", "")
 	if w.Code != 200 || strings.TrimSpace(w.Body.String()) != `{"accounts":1,"linked":0,"expired":0}` {
 		t.Fatalf("got %d %s", w.Code, w.Body)
+	}
+}
+
+func TestAFailedHealthCheckIsLoggedWithoutTheDataFolder(t *testing.T) {
+	app := newApp(t)
+	var logged bytes.Buffer
+	app.Log = slog.New(slog.NewTextHandler(&logged, nil))
+	// A file in place of the folder of records, so that they cannot be listed.
+	records := filepath.Join(app.Config.DataDir, "accounts")
+	if err := errors.Join(os.RemoveAll(records), os.WriteFile(records, nil, 0o600)); err != nil {
+		t.Fatal(err)
+	}
+	if w := do(t, app.Health(), "GET", "/health", "", ""); w.Code != http.StatusServiceUnavailable {
+		t.Fatalf("status %d", w.Code)
+	}
+	if said := logged.String(); !strings.Contains(said, "counting accounts failed") || strings.Contains(said, app.Config.DataDir) {
+		t.Fatalf("logged %q", said)
 	}
 }
 
