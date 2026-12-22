@@ -315,6 +315,18 @@ func TestWithOrderingOffABasketStillWarnsOfAnOrderThatMayHaveGoneThrough(t *test
 	}
 }
 
+func TestTheToolsAreToldWhenARecordThatCannotBeReadHoldsOrdering(t *testing.T) {
+	app := newApp(t)
+	damaged := filepath.Join(app.Config.DataDir, "accounts", "0123456789abcdef.json")
+	if err := vault.WriteFileAtomic(damaged, []byte("damaged")); err != nil {
+		t.Fatal(err)
+	}
+	var held *accounts.HeldError
+	if err := app.Deps.OrderingHeld(app.Vault.AccountID("ann@example.test")); !errors.As(err, &held) {
+		t.Fatalf("got %v", err)
+	}
+}
+
 func TestAPreparedOrderIsPlacedOnceEvenWhenAskedTwice(t *testing.T) {
 	app, pretendWolt := newOrderingApp(t, true)
 	web, err := app.Web()

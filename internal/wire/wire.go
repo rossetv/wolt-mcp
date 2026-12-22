@@ -95,6 +95,8 @@ func New(cfg config.Config, o Options) (*App, error) {
 		Language: cfg.Language,
 		Ordering: cfg.Ordering,
 		Log:      log,
+
+		OrderingHeld: store.OrderingHeld,
 	}
 	if cfg.Ordering {
 		// An order request that was being sent when the last process stopped may have gone out: it is unknown now.
