@@ -30,6 +30,7 @@ func FindBasket(baskets []wolt.Basket, venueID string) (wolt.Basket, bool) {
 // Wolt then holds it, with one outcome per request. It reads, merges, writes and re-reads under
 // the lock of (account, venue), so two changes at once keep each other's lines. When nothing
 // changed, nothing is written. Without a basket yet, the returned one is empty but for its venue.
+// An error that comes with outcomes means those changes are, or may be, already saved.
 func Update(ctx context.Context, c *wolt.Client, tok, account string, v Venue, req []Line) (wolt.Basket, []Outcome, error) {
 	if v.ID == "" || v.Slug == "" || v.Currency == "" {
 		return wolt.Basket{}, nil, errNoVenue
@@ -71,13 +72,22 @@ func Update(ctx context.Context, c *wolt.Client, tok, account string, v Venue, r
 		return orEmpty(cur, v), outcomes, nil
 	}
 	if err := c.WriteBasket(ctx, tok, v.ID, v.Currency, lines); err != nil {
+		var unclear *wolt.TransientError
+		if errors.As(err, &unclear) || ctx.Err() != nil {
+			return wolt.Basket{}, outcomes, err
+		}
 		return wolt.Basket{}, nil, err
 	}
 	baskets, err = c.Baskets(ctx, tok)
 	if err != nil {
-		return wolt.Basket{}, nil, err
+		return wolt.Basket{}, outcomes, err
 	}
-	after, _ := FindBasket(baskets, v.ID)
+	after, ok := FindBasket(baskets, v.ID)
+	if !ok {
+		// Wolt drops an emptied basket; the store's name and link are known from before.
+		cur.ID, cur.Total, cur.Items = "", "", nil
+		after = cur
+	}
 	return orEmpty(after, v), outcomes, nil
 }
 

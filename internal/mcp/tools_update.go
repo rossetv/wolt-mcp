@@ -2,6 +2,8 @@ package mcp
 
 import (
 	"context"
+	"errors"
+	"slices"
 
 	"github.com/rossetv/wolt-mcp/internal/shop"
 )
@@ -25,6 +27,7 @@ type UpdateIn struct {
 type lineResult struct {
 	ItemID string `json:"item_id"`
 	Result string `json:"result"`
+	Note   string `json:"note,omitempty"`
 }
 
 type updateOut struct {
@@ -45,10 +48,12 @@ var resultWords = map[shop.Result]string{
 	shop.Invalid:      "invalid amount",
 }
 
+const optionsKeptNote = "a line of this item with chosen options is still in the basket, unchanged"
+
 func registerUpdate(r *registry) {
 	writeTool(r, "update_basket",
-		"Set lines in the person's basket at one store: give each item's quantity (0 removes it) or, for items sold by weight, grams. "+
-			"Lines not named stay; a quantity of 0 removes a line. Prices come only from Wolt. The answer says what happened to each line and shows the basket with Wolt's bill. "+
+		"Set lines in the person's basket at one store: give each item's quantity (0 removes every line of it) or, for items sold by weight, grams. "+
+			"Lines not named stay, and setting a quantity leaves lines with chosen options as they are. Prices come only from Wolt. The answer says what happened to each line and shows the basket with Wolt's bill. "+
 			"It changes the basket only; the person reviews and pays in the Wolt app.",
 		true, updateBasket)
 }
@@ -88,6 +93,7 @@ func updateBasket(ctx context.Context, c *Call, in UpdateIn) (any, string, error
 
 	var bill shop.Bill
 	var outcomes []shop.Outcome
+	wrote := false
 	err = c.Session(ctx, func(ctx context.Context, tok string) error {
 		info, err := d.Wolt.VenueDynamic(ctx, tok, in.Store, addr.Lat, addr.Lon)
 		if err != nil {
@@ -95,16 +101,20 @@ func updateBasket(ctx context.Context, c *Call, in UpdateIn) (any, string, error
 		}
 		v := shop.Venue{ID: info.ID, Slug: in.Store, Currency: info.Currency}
 		basket, outs, err := d.Shop.Update(ctx, tok, c.ID, v, req)
-		if err != nil {
-			return err
-		}
 		// A retry meets the lines the first attempt already wrote, so it would call an added line updated.
 		for i := range outs {
 			if i < len(outcomes) && outcomes[i].Result.Changed() {
 				outs[i] = outcomes[i]
 			}
 		}
-		outcomes = outs
+		// An attempt that stopped before writing gives no outcomes and must not lose the earlier ones.
+		if outs != nil {
+			outcomes = outs
+		}
+		wrote = wrote || slices.ContainsFunc(outs, func(o shop.Outcome) bool { return o.Result.Changed() })
+		if err != nil {
+			return err
+		}
 		if basket.Currency == "" {
 			basket.Currency = info.Currency
 		}
@@ -113,6 +123,9 @@ func updateBasket(ctx context.Context, c *Call, in UpdateIn) (any, string, error
 		return err
 	})
 	if err != nil {
+		if wrote {
+			err = maybeSaved(err, d.Site)
+		}
 		return nil, "", err
 	}
 	for i, o := range outcomes {
@@ -121,6 +134,14 @@ func updateBasket(ctx context.Context, c *Call, in UpdateIn) (any, string, error
 		}
 	}
 	return updateAnswer(d.Language, in.Store, asked, bill)
+}
+
+// maybeSaved adds to a failure after the write that the change may already be in the basket.
+func maybeSaved(err error, site string) error {
+	if errors.Is(err, context.DeadlineExceeded) {
+		err = errTimeout
+	}
+	return errors.Join(refuse("%s The change may already be saved; look with view_baskets before changing anything again.", problemText(err, site)), err)
 }
 
 func updateAnswer(lang, store string, asked []shop.Outcome, b shop.Bill) (any, string, error) {
@@ -134,11 +155,15 @@ func updateAnswer(lang, store string, asked []shop.Outcome, b shop.Bill) (any, s
 		w := resultWords[o.Result]
 		out.Results[i] = lineResult{ItemID: o.ItemID, Result: w}
 		said += " " + shortened(o.ItemID) + ": " + w + "."
+		if o.OptionsKept {
+			out.Results[i].Note = optionsKeptNote
+			said += " " + optionsKeptNote + "."
+		}
 	}
 	if view.Total != nil {
 		said += " Total " + view.Total.String() + "."
 	} else {
-		said += " Wolt would not give the fees just now; the Wolt app shows them."
+		said += " " + view.Message
 	}
 	return out, said, nil
 }

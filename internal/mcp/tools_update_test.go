@@ -1,10 +1,14 @@
 package mcp
 
 import (
+	"bytes"
 	"context"
+	"encoding/json"
 	"errors"
+	"net/http"
 	"net/http/httptest"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -28,6 +32,7 @@ type updAccounts struct {
 	accountsFake
 	tok   string
 	twice bool // run the callback a second time, as a session does after Wolt refuses the token
+	retry bool // run it again only when Wolt refused the token
 }
 
 func (a *updAccounts) WithSession(ctx context.Context, _ string, fn func(context.Context, string) error) error {
@@ -39,7 +44,11 @@ func (a *updAccounts) WithSession(ctx context.Context, _ string, fn func(context
 			return err
 		}
 	}
-	return fn(ctx, a.tok)
+	err := fn(ctx, a.tok)
+	if a.retry && errors.Is(err, wolt.ErrUnauthorized) {
+		err = fn(ctx, a.tok)
+	}
+	return err
 }
 
 func (a *updAccounts) Addresses(context.Context, string) (accounts.AddressChoices, error) {
@@ -61,7 +70,13 @@ func (s realShop) Quote(ctx context.Context, tok string, b wolt.Basket, a wolt.A
 
 func updEnv(t *testing.T, acc *updAccounts) *Call {
 	t.Helper()
-	ts := httptest.NewServer(devwolt.New(devwolt.Options{}))
+	return updEnvVia(t, acc, devwolt.New(devwolt.Options{}))
+}
+
+// updEnvVia is updEnv over a handler of the test's own in place of the stand-in.
+func updEnvVia(t *testing.T, acc *updAccounts, h http.Handler) *Call {
+	t.Helper()
+	ts := httptest.NewServer(h)
 	t.Cleanup(ts.Close)
 	var opts []wolt.Option
 	for _, h := range []wolt.Host{wolt.HostRestaurant, wolt.HostConsumer, wolt.HostAuth, wolt.HostPayment} {
@@ -231,5 +246,114 @@ func TestUpdateRefusesAQuantityForAnItemSoldByWeightAndAnUnknownStore(t *testing
 	_, _, err := updateBasket(t.Context(), c, UpdateIn{Store: "no-such-store", Lines: []UpdateLine{{ItemID: updMilk, Quantity: qty(1)}}})
 	if got := problemText(err, site); !strings.Contains(got, "find_stores") {
 		t.Errorf("answer %q", got)
+	}
+}
+
+// failing answers the nth request (counted from 1) whose method and path suffix match with status.
+func failing(method, suffix string, nth int32, status int) http.Handler {
+	fake := devwolt.New(devwolt.Options{})
+	var n atomic.Int32
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method == method && strings.HasSuffix(r.URL.Path, suffix) && n.Add(1) == nth {
+			w.WriteHeader(status)
+			return
+		}
+		fake.ServeHTTP(w, r)
+	})
+}
+
+func TestUpdateRetryAfterARefusedReadStillSaysWhatWasAddedAndRemoved(t *testing.T) {
+	t.Parallel()
+	// Reads of the basket: two for the first change, then before and after the second write.
+	c := updEnvVia(t, &updAccounts{retry: true}, failing(http.MethodGet, "/pages/baskets", 4, http.StatusUnauthorized))
+	runUpdate(t, c, UpdateLine{ItemID: updRye, Quantity: qty(1)})
+	o := runUpdate(t, c, UpdateLine{ItemID: updMilk, Quantity: qty(1)}, UpdateLine{ItemID: updRye, Quantity: qty(0)})
+	if w := words(o); w[updMilk] != "added" || w[updRye] != "removed" {
+		t.Errorf("words = %v", w)
+	}
+}
+
+func TestUpdateSaysTheChangeMayBeSavedOnlyWhenItMayBe(t *testing.T) {
+	t.Parallel()
+	for name, tc := range map[string]struct {
+		h     http.Handler
+		saved bool
+	}{
+		"read after the write fails":  {failing(http.MethodGet, "/pages/baskets", 2, 500), true},
+		"write gets no clear answer":  {failing(http.MethodPost, "/baskets", 1, 500), true},
+		"write is refused":            {failing(http.MethodPost, "/baskets", 1, 400), false},
+		"read before the write fails": {failing(http.MethodGet, "/pages/baskets", 1, 500), false},
+	} {
+		c := updEnvVia(t, &updAccounts{}, tc.h)
+		_, _, err := updateBasket(t.Context(), c, UpdateIn{Store: updStore, Lines: []UpdateLine{{ItemID: updMilk, Quantity: qty(1)}}})
+		if got := problemText(err, site); err == nil || strings.Contains(got, "view_baskets") != tc.saved {
+			t.Errorf("%s: %q", name, got)
+		}
+	}
+}
+
+func TestUpdateEmptyingABasketSaysSoAndKeepsTheStoresNameAndLink(t *testing.T) {
+	t.Parallel()
+	c := updEnv(t, &updAccounts{})
+	before := runUpdate(t, c, UpdateLine{ItemID: updMilk, Quantity: qty(1)})
+	out, said, err := updateBasket(t.Context(), c, UpdateIn{Store: updStore, Lines: []UpdateLine{{ItemID: updMilk, Quantity: qty(0)}}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	b := out.(updateOut).Basket
+	if b.Link != before.Basket.Link || b.Untrusted != before.Basket.Untrusted {
+		t.Errorf("link %q name %q", b.Link, b.Untrusted.Name)
+	}
+	if !strings.Contains(b.Message, "empty") || !strings.Contains(said, b.Message) {
+		t.Errorf("message %q said %q", b.Message, said)
+	}
+}
+
+func TestUpdateSaysWhenALineWithChosenOptionsStays(t *testing.T) {
+	t.Parallel()
+	c := updEnv(t, &updAccounts{})
+	line := wolt.WriteLine{ID: updMilk, Count: 1, Name: "Milk", Price: 149, Options: json.RawMessage(`[{"id":"x"}]`)}
+	if err := c.d.Wolt.WriteBasket(t.Context(), c.d.Accounts.(*updAccounts).tok, northsideID, "EUR", []wolt.WriteLine{line}); err != nil {
+		t.Fatal(err)
+	}
+	out, said, err := updateBasket(t.Context(), c, UpdateIn{Store: updStore, Lines: []UpdateLine{{ItemID: updMilk, Quantity: qty(2)}}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	o := out.(updateOut)
+	if len(o.Basket.Lines) != 2 || !strings.Contains(o.Results[0].Note, "options") || !strings.Contains(said, o.Results[0].Note) {
+		t.Errorf("results %+v said %q", o.Results, said)
+	}
+}
+
+// inCurrency is the stand-in with every answer's currency changed.
+func inCurrency(code string) http.Handler {
+	fake := devwolt.New(devwolt.Options{})
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		rec := httptest.NewRecorder()
+		fake.ServeHTTP(rec, r)
+		w.WriteHeader(rec.Code)
+		_, _ = w.Write(bytes.ReplaceAll(rec.Body.Bytes(), []byte(`"currency":"EUR"`), []byte(`"currency":"`+code+`"`)))
+	})
+}
+
+func TestABasketInAnUnknownCurrencyIsShownWithoutAmounts(t *testing.T) {
+	t.Parallel()
+	c := updEnvVia(t, &updAccounts{}, inCurrency("XXX"))
+	o := runUpdate(t, c, UpdateLine{ItemID: updMilk, Quantity: qty(2)})
+	if words(o)[updMilk] != "added" {
+		t.Errorf("words = %v", words(o))
+	}
+	out, _, err := viewBaskets(t.Context(), c, viewIn{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	b := out.(viewOut).Baskets[0]
+	data, err := json.Marshal(b)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(b.Lines) != 1 || b.Priced || !strings.Contains(b.Message, "currency") || strings.Contains(string(data), `"amount"`) {
+		t.Errorf("basket = %s", data)
 	}
 }

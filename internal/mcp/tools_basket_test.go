@@ -366,3 +366,28 @@ func TestClearBasketsAllLeavesABasketThatAppearsAtAnUnlockedStoreAndSaysSo(t *te
 		t.Errorf("out %+v left %+v: %s", out, left, said)
 	}
 }
+
+func TestViewBasketsSaysWhyTheFeesAreMissing(t *testing.T) {
+	t.Parallel()
+	for name, tc := range map[string]struct {
+		item      string
+		noAddress bool
+		want      string
+	}{
+		"no saved address":    {milkID, true, "address"},
+		"item no longer sold": {"ffffffffffffffffffffffff", false, "no longer sells"},
+	} {
+		e := newBasketEnv(t, false)
+		if tc.noAddress {
+			e.c.d.Accounts.(*basketAccounts).addresses = accounts.AddressChoices{}
+		}
+		e.put(t, northsideID, tc.item, "Thing", 1, 149)
+		out, _, err := viewBaskets(t.Context(), e.c, viewIn{})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if b := out.(viewOut).Baskets[0]; b.Priced || !strings.Contains(b.Message, tc.want) {
+			t.Errorf("%s: message %q", name, b.Message)
+		}
+	}
+}
