@@ -123,7 +123,8 @@ func serve(ctx context.Context, app *wire.App, siteLn, healthLn net.Listener) er
 	if err != nil {
 		return errors.Join(err, siteLn.Close(), healthLn.Close())
 	}
-	// Tool answers are whole JSON bodies, never streams, and a call is cut at 30 seconds, so these bounds are generous.
+	// Answers are whole bodies, never streams. WriteTimeout is for what is refused or served from memory: a request
+	// that is let in gets a longer time from mcp.Limit, since sending an order may take a minute after its pricing.
 	web := &http.Server{Handler: handler, ReadHeaderTimeout: 10 * time.Second, ReadTimeout: 30 * time.Second,
 		WriteTimeout: 60 * time.Second, IdleTimeout: 90 * time.Second, MaxHeaderBytes: 16 << 10}
 	well := &http.Server{Handler: app.Health(), ReadHeaderTimeout: 5 * time.Second, WriteTimeout: 5 * time.Second,

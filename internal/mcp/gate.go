@@ -14,6 +14,7 @@ import (
 
 	"github.com/rossetv/wolt-mcp/internal/access"
 	"github.com/rossetv/wolt-mcp/internal/accounts"
+	"github.com/rossetv/wolt-mcp/internal/order"
 )
 
 const (
@@ -23,8 +24,11 @@ const (
 	callsInLine = 20
 	// requestsAtOnce is how many requests the whole server handles at once, whoever sent them.
 	requestsAtOnce = 16
-	// seatWait, with callTimeout after it, stays under the web server's time limit for an answer.
+	// seatWait is how long after it arrives a request may still start.
 	seatWait = 10 * time.Second
+	// answerWithin is how long a request that has started has to be answered. The longest call prices an order for
+	// callTimeout and then sends it; the rest is for one that waits behind another order at the same store.
+	answerWithin = callTimeout + order.DefaultSendTimeout + 30*time.Second
 	// maxPeek is how much is read of a request past callsInLine, enough to find its id and too little to fill the memory.
 	maxPeek = 4 << 10
 	// maxID caps, in bytes, the text of a request id that is repeated in a refusal.
@@ -174,6 +178,8 @@ func (l *Limit) Handler(part access.Part, next http.Handler) http.Handler {
 			return
 		}
 		defer func() { <-l.all }()
+		// The server's own limit counts from the request's arrival, and an order's answer must not be lost to it.
+		_ = http.NewResponseController(w).SetWriteDeadline(time.Now().Add(answerWithin))
 		next.ServeHTTP(w, r)
 	})
 }

@@ -21,6 +21,7 @@ import (
 	"github.com/rossetv/wolt-mcp/internal/config"
 	"github.com/rossetv/wolt-mcp/internal/devaccess"
 	"github.com/rossetv/wolt-mcp/internal/devwolt"
+	"github.com/rossetv/wolt-mcp/internal/order"
 	"github.com/rossetv/wolt-mcp/internal/vault"
 	"github.com/rossetv/wolt-mcp/internal/wolt"
 )
@@ -387,5 +388,43 @@ func TestABusyMCPAnswersInJSONRPCWithTheCallsOwnID(t *testing.T) {
 			got.Error.Code == 0 || !strings.Contains(got.Error.Message, "not started") || strings.Contains(w.Body.String(), "PRIVATE") {
 			t.Errorf("%.60s: got %d %v %s, want id %s", body, w.Code, w.Header(), w.Body, id)
 		}
+	}
+}
+
+// timedWriter keeps the last write deadline that was set.
+type timedWriter struct {
+	*httptest.ResponseRecorder
+	until time.Time
+}
+
+func (w *timedWriter) SetWriteDeadline(t time.Time) error {
+	w.until = t
+	return nil
+}
+
+func TestOnlyARequestThatWasLetInGetsTimeToWriteTheLongestCall(t *testing.T) {
+	app := newApp(t)
+	web, err := app.Web()
+	if err != nil {
+		t.Fatal(err)
+	}
+	p, err := pretend.Proof("ann@example.test", access.MCP)
+	if err != nil {
+		t.Fatal(err)
+	}
+	send := func(proof string) time.Time {
+		req := httptest.NewRequestWithContext(t.Context(), "POST", "/mcp", strings.NewReader(`{}`))
+		req.Header.Set(access.Header, proof)
+		w := &timedWriter{ResponseRecorder: httptest.NewRecorder()}
+		web.ServeHTTP(w, req)
+		return w.until
+	}
+	// An order may be priced for 30 seconds before it is sent.
+	longest := 30*time.Second + order.DefaultSendTimeout
+	if left := time.Until(send(p)); left <= longest || left > longest+time.Minute {
+		t.Errorf("a call that was let in has %v to write its answer, and the longest takes %v", left, longest)
+	}
+	if until := send("no proof"); !until.IsZero() {
+		t.Errorf("a refused request was given until %v", until)
 	}
 }
