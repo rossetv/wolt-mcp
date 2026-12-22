@@ -161,3 +161,10 @@ func TestSignInWithoutARefreshTokenFails(t *testing.T) {
 		t.Fatalf("%+v %v", got, err)
 	}
 }
+
+func TestRefreshReadsNoTokenAnswerPastTheLimit(t *testing.T) {
+	c := authClient(t, 200, `{"access_token":"a","refresh_token":"b","pad":"`+strings.Repeat("x", tokenAnswerLimit)+`"}`, nil)
+	if got, err := c.Refresh(context.Background(), "old-refresh"); !isTransient(err) {
+		t.Fatalf("%+v %v", got, err)
+	}
+}
