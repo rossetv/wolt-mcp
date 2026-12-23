@@ -1,0 +1,26 @@
+package mcp
+
+import (
+	"strings"
+	"testing"
+
+	"github.com/rossetv/wolt-mcp/internal/shop"
+)
+
+// says checks that the words for an outcome hold each of the facts.
+func says(t *testing.T, o shop.Outcome, facts ...string) string {
+	t.Helper()
+	got := lineResultOf(o, "EUR").Result
+	for _, f := range facts {
+		if !strings.Contains(got, f) {
+			t.Errorf("%q does not say %q", got, f)
+		}
+	}
+	return got
+}
+
+func TestUpdateSaysAChangedDishJoinedAnotherLine(t *testing.T) {
+	t.Parallel()
+	says(t, shop.Outcome{Result: shop.Updated, Joined: 4}, "updated", "joined with a line already in the basket", "of 4")
+	says(t, shop.Outcome{Result: shop.Added, Joined: 2}, "added", "joined with a line already in the basket", "of 2")
+}

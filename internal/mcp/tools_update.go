@@ -305,6 +305,9 @@ func lineResultOf(o shop.Outcome, currency string) lineResult {
 			r.Untrusted = &problemNames{Group: shortened(p.GroupName), Option: shortened(p.OptionName)}
 		}
 	}
+	if o.Joined > 0 {
+		r.Result += fmt.Sprintf("; joined with a line already in the basket with the same choices, into one line of %d", o.Joined)
+	}
 	if o.OldPrice == 0 || o.OldPrice == o.NewPrice {
 		return r
 	}
