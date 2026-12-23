@@ -417,6 +417,9 @@ func link(ctx context.Context, in io.Reader, out io.Writer, log *slog.Logger) er
 	if _, err := fmt.Fprintln(out, "Link the Wolt account you already order with. Wolt treats a second account as a duplicate and can ban you for it."); err != nil {
 		return err
 	}
+	if _, err := fmt.Fprintln(out, "Prefer the sign-in link: it gives this server a sign-in of its own. A pasted cookie uses up that browser's sign-in: close Wolt there and do not open it again in that browser, or Wolt may end this link."); err != nil {
+		return err
+	}
 	if _, err := fmt.Fprintln(out, "Paste the sign-in link, or the value of the __wrtoken cookie, then press Enter and Ctrl-D."); err != nil {
 		return err
 	}
