@@ -2,6 +2,8 @@ package mcp
 
 import (
 	"context"
+	"encoding/base64"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"net/http"
@@ -22,7 +24,8 @@ const (
 
 func registerHistory(r *registry) {
 	readTool(r, "order_history",
-		"List the person's recent Wolt orders, newest first: store, date, status, items with quantities (grams for items sold by weight) and total. "+
+		"List the person's Wolt orders, newest first: store, date, status, items with quantities (grams for items sold by weight) and total. "+
+			"It starts at the newest; when older orders remain it gives next_cursor, and passing that as cursor gives the next ones, as far back as the orders go. "+
 			"For an order on its way it adds the live status, expected arrival and a tracking link. "+
 			"The item ids can go to update_basket to order the same things again: pass grams, not quantity, for a line that shows grams. "+
 			"An order's store field is what search_items and update_basket take as store. "+
@@ -37,7 +40,8 @@ func registerHistory(r *registry) {
 }
 
 type historyIn struct {
-	Limit int `json:"limit,omitempty" jsonschema:"how many orders, newest first; default 5, at most 20"`
+	Limit  int    `json:"limit,omitempty" jsonschema:"how many orders, newest first; default 5, at most 20"`
+	Cursor string `json:"cursor,omitempty" jsonschema:"next_cursor of an earlier answer, for the orders older than it listed; leave out to start at the newest"`
 }
 
 type orderItemView struct {
@@ -170,6 +174,38 @@ const noList = "Wolt gave no list of orders, so nothing can be told from this: l
 type historyOut struct {
 	Orders []orderView  `json:"orders"`
 	Failed []failedView `json:"payment_failed,omitempty"`
+	Next   string       `json:"next_cursor,omitempty"` // for the orders older than these
+}
+
+// historyCursor is where an answer stopped: a page of Wolt's, and how many of its orders were given.
+type historyCursor struct {
+	Page  string `json:"p,omitempty"`
+	Given int    `json:"n,omitempty"`
+}
+
+// String hides the page's name, which Wolt wrote, from whoever reads the answer.
+func (c historyCursor) String() string {
+	b, _ := json.Marshal(c)
+	return base64.RawURLEncoding.EncodeToString(b)
+}
+
+const badCursor = "That is not a cursor order_history gave. Leave cursor out to start at the newest orders."
+
+func readCursor(s string) (c historyCursor, err error) {
+	if s == "" {
+		return c, nil
+	}
+	b, err := base64.RawURLEncoding.DecodeString(s)
+	if err != nil || json.Unmarshal(b, &c) != nil || c.Given < 0 || (c == historyCursor{}) {
+		return c, refuse(badCursor)
+	}
+	return c, nil
+}
+
+// staleCursor reports whether Wolt gave a definite no to a page it named itself.
+func staleCursor(err error) bool {
+	var st *wolt.StatusError
+	return errors.As(err, &st) && st.Status >= 400 && st.Status < 500
 }
 
 // failedView is an order that Wolt made and could not take the payment for.
@@ -203,18 +239,36 @@ func orderHistory(ctx context.Context, c *Call, in historyIn) (any, string, erro
 		limit = defaultOrders
 	}
 	limit = min(limit, maxOrders)
+	at, err := readCursor(in.Cursor)
+	if err != nil {
+		return nil, "", err
+	}
 	d := c.Deps()
 	out := historyOut{Orders: []orderView{}}
-	more, failedNote := false, ""
-	err := c.Session(ctx, func(ctx context.Context, tok string) error {
-		out.Orders = out.Orders[:0]
-		all, older, err := d.Wolt.HistoryPage(ctx, tok, limit)
-		if err != nil {
+	listed, lost, failedNote := true, false, ""
+	err = c.Session(ctx, func(ctx context.Context, tok string) error {
+		out.Orders, out.Next = out.Orders[:0], ""
+		page, err := d.Wolt.OrdersPage(ctx, tok, at.Page)
+		switch {
+		case errors.Is(err, wolt.ErrPageToken), at.Page != "" && staleCursor(err):
+			return refuse("Wolt does not take this cursor, or no longer does. Leave cursor out to start at the newest orders.")
+		case err != nil:
 			return err
 		}
-		more = older
+		listed = page.Listed
+		all := page.Orders
+		rest := all[min(at.Given, len(all)):]
+		switch {
+		case len(rest) > limit:
+			rest = rest[:limit]
+			out.Next = historyCursor{Page: at.Page, Given: at.Given + limit}.String()
+		case page.Next != "":
+			out.Next = historyCursor{Page: page.Next}.String()
+		default:
+			lost = page.Older
+		}
 		live := 0
-		for _, o := range all {
+		for _, o := range rest {
 			v := historyView(d.Language, o)
 			switch {
 			case !o.Active:
@@ -235,6 +289,9 @@ func orderHistory(ctx context.Context, c *Call, in historyIn) (any, string, erro
 			}
 			out.Orders = append(out.Orders, v)
 		}
+		if in.Cursor != "" { // failed payments are of the last week, so they are told with the newest orders
+			return nil
+		}
 		out.Failed, err = failedOrders(ctx, d, tok)
 		switch {
 		case stopsOrders(err):
@@ -249,15 +306,29 @@ func orderHistory(ctx context.Context, c *Call, in historyIn) (any, string, erro
 	if err != nil {
 		return nil, "", err
 	}
+	older := ""
+	switch {
+	case out.Next != "":
+		older = " There may be older orders: pass next_cursor as cursor for them."
+	case lost:
+		older = " There are older orders, but Wolt named them in a way that cannot be followed here: see the Wolt app for them."
+	case in.Cursor != "" && listed:
+		older = " These are the oldest: there are no orders before them."
+	}
 	if len(out.Orders) == 0 {
-		if more {
+		switch {
+		case !listed:
 			return out, noList + failedNote, nil
+		case out.Next != "" || lost:
+			return out, "No orders are listed here." + older + failedNote, nil
+		case in.Cursor != "":
+			return out, "There are no older orders.", nil
 		}
 		return out, "There are no orders yet." + failedNote, nil
 	}
 	return out, fmt.Sprintf("%d order(s), newest first. To order the same again, pass the item ids and quantities (grams for items sold by weight) to update_basket. "+
 		"The placed times are local, with no zone named; order messages use UTC. placed_utc gives that "+
-		"for orders on their way; for other orders Wolt still follows, track_order with its id gives it.", len(out.Orders)) + failedNote + countNote(out.Orders), nil
+		"for orders on their way; for other orders Wolt still follows, track_order with its id gives it.", len(out.Orders)) + older + failedNote + countNote(out.Orders), nil
 }
 
 type trackIn struct {

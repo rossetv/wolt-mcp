@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"net/http"
+	"slices"
 	"strings"
 	"time"
 )
@@ -108,16 +109,34 @@ func (o *order) items(forList bool) []any {
 	return out
 }
 
-// ordersPage answers the order list, newest first.
-func (s *Server) ordersPage() map[string]any {
+// OrdersPerPage is how many orders one page of the order list holds.
+const OrdersPerPage = 50
+
+// ordersPage answers one page of the order list, newest first: the latest orders for token "", else
+// the ones older than the order the token names. It gives false for a token it never gave.
+func (s *Server) ordersPage(token string) (map[string]any, bool) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	out := []any{}
+	var listed []*order
 	for i := len(s.orders) - 1; i >= 0; i-- {
-		o := s.orders[i]
-		if o.status == StatusUnpaid {
-			continue
+		if s.orders[i].status != StatusUnpaid {
+			listed = append(listed, s.orders[i])
 		}
+	}
+	if token != "" {
+		at := slices.IndexFunc(listed, func(o *order) bool { return "older-than-"+o.id == token })
+		if at < 0 {
+			return nil, false
+		}
+		listed = listed[at+1:]
+	}
+	var next any
+	if len(listed) > OrdersPerPage {
+		listed = listed[:OrdersPerPage]
+		next = "older-than-" + listed[OrdersPerPage-1].id
+	}
+	out := []any{}
+	for _, o := range listed {
 		text, kind := words(o.status)
 		cta := map[string]any{"enabled": true, "link": "REORDER", "value": "Order again"}
 		if o.status != StatusDelivered {
@@ -135,7 +154,7 @@ func (s *Server) ordersPage() map[string]any {
 				"city": "Helsinki", "country": "FIN", "language": "en", "product_line": "grocery"},
 		})
 	}
-	return map[string]any{"orders": out, "next_page_token": nil}
+	return map[string]any{"orders": out, "next_page_token": next}, true
 }
 
 // orderHistory answers the list that also has the orders whose payment failed, newest first.
