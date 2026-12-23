@@ -112,20 +112,16 @@ func Update(ctx context.Context, c *wolt.Client, tok, account string, v Venue, r
 	if !changed {
 		return orEmpty(cur, v), outcomes, nil
 	}
-	mark := func() {
-		for i := range req {
-			req[i].written = &written{outcomes[i], len(lines) == 0}
-		}
-	}
 	if err := c.WriteBasket(ctx, tok, v.ID, v.Currency, lines); err != nil {
 		var unclear *wolt.TransientError
 		if errors.As(err, &unclear) || ctx.Err() != nil {
-			mark()
 			return wolt.Basket{}, outcomes, err
 		}
 		return wolt.Basket{}, nil, err
 	}
-	mark()
+	for i := range req {
+		req[i].written = &written{outcomes[i], len(lines) == 0}
+	}
 	baskets, err = c.Baskets(ctx, tok)
 	if err != nil {
 		return wolt.Basket{}, outcomes, err
