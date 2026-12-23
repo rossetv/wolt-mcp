@@ -483,7 +483,7 @@ func (s *Sessions) link(ctx context.Context, id string, b *Browser, exchange fun
 			recorded = &clean
 		}
 	}
-	ctx = s.withIdentity(ctx, cmp.Or(recorded, rec.Browser), ids)
+	ctx = s.withIdentity(ctx, rec, cmp.Or(recorded, rec.Browser), ids)
 	t, err := exchange(ctx)
 	if errors.Is(err, wolt.ErrSignedOut) {
 		return ErrLinkRefused

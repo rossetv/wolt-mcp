@@ -30,6 +30,7 @@ const (
 	identityBasket   = `{"store":"northside-market","lines":[{"item_id":"8d3adf81d8bd50a1bfaf646f","quantity":8}]}`
 	identityPurchase = "/v2/purchases"
 	identityToken    = "/v1/wauth2/access_token"
+	identityReason   = "Payment authorization failed"
 )
 
 // identityPerson is one person of the server; browser is nil for one whose browser is not known.
@@ -59,6 +60,9 @@ type identityRig struct {
 	web  http.Handler
 	wolt *devwolt.Server
 
+	// echo makes the stand-in's reason for a failed payment name the device and browser it saw.
+	echo bool
+
 	mu       sync.Mutex
 	pictures []http.Header
 	answers  []string // every answer a tool gave
@@ -74,6 +78,25 @@ func (r *identityRig) RoundTrip(req *http.Request) (*http.Response, error) {
 		return nil, err
 	}
 	return &http.Response{StatusCode: http.StatusOK, Header: http.Header{}, Body: io.NopCloser(&b), Request: req}, nil
+}
+
+// echoing adds to the reason of a failed payment the last order's device id, whole in capitals and
+// bare, and the user agent asked with.
+func (r *identityRig) echoing(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
+		rec := httptest.NewRecorder()
+		next.ServeHTTP(rec, req)
+		body := rec.Body.Bytes()
+		if sent := r.wolt.Purchases(); r.echo && len(sent) > 0 {
+			var b identityBody
+			_ = json.Unmarshal(sent[len(sent)-1], &b)
+			words := identityReason + " " + strings.ToUpper(b.Device) + " " + strings.TrimPrefix(b.Device, "rjs-") + " " + req.UserAgent()
+			body = bytes.ReplaceAll(body, []byte(identityReason), []byte(words))
+		}
+		maps.Copy(w.Header(), rec.Header())
+		w.WriteHeader(rec.Code)
+		_, _ = w.Write(body)
+	})
 }
 
 // identityPictures serves the stand-in's picture addresses from a host the picture fetcher allows.
@@ -101,7 +124,7 @@ func newIdentityRig(t *testing.T, clientVersion string) *identityRig {
 		ClientVersion: clientVersion}
 	opts := []wolt.Option{wolt.WithLimiter(wolt.NewLimiter(1000, 1000, time.Now))}
 	for h, name := range woltHosts {
-		fake := httptest.NewServer(identityPictures(asHost(t, name, r.wolt)))
+		fake := httptest.NewServer(identityPictures(r.echoing(asHost(t, name, r.wolt))))
 		t.Cleanup(fake.Close)
 		opts = append(opts, wolt.WithBaseURL(h, fake.URL))
 	}
@@ -497,6 +520,16 @@ func TestIdentityIsNeverInAToolAnswer(t *testing.T) {
 	r.update(t, bob, func(rec *accounts.Record) { rec.Pasted = &accounts.PastedDevice{ID: pasted, SavedAt: time.Now()} })
 	r.everyTool(t, ann)
 	r.everyTool(t, bob)
+	// Wolt's words for a failed payment are passed on, so make them name the device and the browser.
+	r.wolt.SetPurchaseMode(devwolt.PurchaseUnpaid)
+	r.echo = true
+	for _, p := range []identityPerson{ann, bob} {
+		for what, a := range map[string]map[string]any{"place_order": r.order(t, p), "order_history": r.call(t, p, "order_history", `{}`)} {
+			if answer, err := json.Marshal(a); err != nil || !bytes.Contains(answer, []byte(identityReason)) {
+				t.Fatalf("%s as %s does not pass on why the payment failed: %s", what, p.email, answer)
+			}
+		}
+	}
 
 	secrets := map[string]bool{ann.browser.UserAgent: true, bob.browser.UserAgent: true, pasted: true}
 	for _, p := range []identityPerson{ann, bob} {
@@ -517,7 +550,7 @@ func TestIdentityIsNeverInAToolAnswer(t *testing.T) {
 	}
 	for _, answer := range r.answers {
 		for secret := range secrets {
-			if strings.Contains(answer, secret) {
+			if strings.Contains(strings.ToLower(answer), strings.ToLower(secret)) {
 				t.Errorf("an answer holds %q: %.600s", secret, answer)
 			}
 		}

@@ -285,7 +285,7 @@ func (c *Client) Purchase(ctx context.Context, tok string, r PurchaseRequest) Ou
 	}
 	var raw json.RawMessage
 	err = c.Do(ctx, Request{Method: http.MethodPost, Host: HostRestaurant, Path: "/v2/purchases", Body: b, Token: tok,
-		checkoutSDK: true, cut: []string{b.RavelinDeviceID}, last: stopped}, &raw)
+		checkoutSDK: true, device: b.RavelinDeviceID, last: stopped}, &raw)
 	if errors.Is(err, errStopping) {
 		return refused(err.Error())
 	}

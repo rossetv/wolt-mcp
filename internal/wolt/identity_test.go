@@ -266,3 +266,69 @@ func TestIdsAWoltAnswerEchoesAreCutBeforeAnythingReadsIt(t *testing.T) {
 		}
 	}
 }
+
+const otherDevID = "rjs-9e8d7c6b-5a4f-4e3d-8c2b-1a0f9e8d7c6b"
+
+func withDevices() context.Context {
+	id, _ := person().Value(identityKey{}).(Identity)
+	id.DeviceIDs = []string{devID, otherDevID}
+	return WithIdentity(context.Background(), id)
+}
+
+// readBack gives what a caller reads of an answer whose message is text, refused or not.
+func readBack(t *testing.T, ctx context.Context, status int, text string) string {
+	t.Helper()
+	c := testClient(t, func(w http.ResponseWriter, _ *http.Request) {
+		w.WriteHeader(status)
+		_, _ = w.Write([]byte(`{"message": "` + text + `"}`))
+	})
+	var out struct{ Message string }
+	err := c.Do(ctx, Request{Method: "GET", Host: HostRestaurant, Path: "/v2/delivery/info"}, &out)
+	var se *StatusError
+	switch {
+	case errors.As(err, &se):
+		return se.Words()
+	case err != nil:
+		t.Fatal(err)
+	}
+	return out.Message
+}
+
+func TestEveryDeviceIdAndTheUserAgentAreCutFromEveryAnswer(t *testing.T) {
+	const agent = "Mozilla/5.0 (Example) Browser/1.0"
+	for name, echo := range map[string]string{
+		"user agent":               agent,
+		"user agent, slashes JSON": strings.ReplaceAll(agent, "/", `\/`),
+		"device id":                devID,
+		"the other device id":      otherDevID,
+		"device id in capitals":    strings.ToUpper(devID),
+		"bare UUID":                devID[4:],
+		"bare UUID in capitals":    strings.ToUpper(otherDevID[4:]),
+		"client id in capitals":    strings.ToUpper(madeUpClientID),
+		"session id in capitals":   strings.ToUpper(madeUpSessionID),
+		"several times over":       devID + devID[4:] + agent + devID,
+	} {
+		for _, status := range []int{200, 422} {
+			if got := readBack(t, withDevices(), status, "no "+echo+"thanks"); got != "no thanks" {
+				t.Errorf("%s, status %d: %q", name, status, got)
+			}
+		}
+	}
+}
+
+func TestAnIdentityWithNoUserAgentStillCutsItsDeviceIdsAndTheStandardAgent(t *testing.T) {
+	ctx := WithIdentity(context.Background(), Identity{DeviceIDs: []string{devID}})
+	if got := readBack(t, ctx, 422, "no "+devID+standardAgent+"thanks"); got != "no thanks" {
+		t.Errorf("%q", got)
+	}
+}
+
+func TestAnIdentityWithoutDeviceIdsCutsNothingElse(t *testing.T) {
+	const text = "rjs- and RJS-, " + devID + " in Mozilla/5.0"
+	ctx := WithIdentity(context.Background(), Identity{DeviceIDs: []string{"", "rjs-"}})
+	for _, ctx := range []context.Context{person(), ctx} {
+		if got := readBack(t, ctx, 200, text); got != text {
+			t.Errorf("%q", got)
+		}
+	}
+}

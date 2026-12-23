@@ -1,6 +1,9 @@
 package accounts
 
 import (
+	"context"
+	"net/http"
+	"net/http/httptest"
 	"strings"
 	"testing"
 	"time"
@@ -86,5 +89,39 @@ func TestARecordSavedWithoutTheBrowserFieldsStillLoads(t *testing.T) {
 	rec, err := s.Get(id)
 	if err != nil || rec.Browser != nil || rec.ClientID != "" || rec.Pasted != nil {
 		t.Fatalf("err=%v rec=%+v", err, rec)
+	}
+}
+
+// What the client cuts from an answer is what the identity names, so echoed ids show what it named.
+func TestAPersonsIdentityNamesTheirDeviceIdsAndNobodyElses(t *testing.T) {
+	const (
+		pasted = "rjs-00000000-0000-4000-8000-00000000000a"
+		first  = "rjs-00000000-0000-4000-8000-00000000000b"
+		second = "rjs-00000000-0000-4000-8000-00000000000c"
+		theirs = "rjs-00000000-0000-4000-8000-00000000000d"
+	)
+	e := newEnv(t).linked(t)
+	e.edit(t, e.id, func(r *Record) {
+		r.Pasted = &PastedDevice{ID: pasted}
+		r.Devices = map[string]string{"one login": first, "another": second}
+	})
+	const other = "bb22cc33dd44ee55"
+	if err := e.store.Create(other, noon); err != nil {
+		t.Fatal(err)
+	}
+	e.edit(t, other, func(r *Record) { r.Devices = map[string]string{"one login": theirs} })
+
+	echo := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		_, _ = w.Write([]byte(`{"message": "` + pasted + " " + first + " " + second + " " + theirs + `"}`))
+	}))
+	t.Cleanup(echo.Close)
+	client := wolt.New(wolt.WithBaseURL(wolt.HostRestaurant, echo.URL), wolt.WithClock(e.clk.Now))
+	sess := NewSessions(e.store, client, Config{IdleAfter: time.Hour, PurgeAfter: 2 * time.Hour, Now: e.clk.Now})
+	var out struct{ Message string }
+	err := sess.WithSession(context.Background(), e.id, func(ctx context.Context, tok string) error {
+		return client.Do(ctx, wolt.Request{Method: http.MethodGet, Host: wolt.HostRestaurant, Path: "/v2/delivery/info", Token: tok}, &out)
+	})
+	if err != nil || strings.TrimSpace(out.Message) != theirs {
+		t.Fatalf("err=%v, the answer kept %q, want only the other person's id", err, out.Message)
 	}
 }

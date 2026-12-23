@@ -11,6 +11,7 @@ import (
 	"io"
 	"net/http"
 	"net/url"
+	"slices"
 	"strings"
 	"time"
 	"unicode"
@@ -111,15 +112,15 @@ type Request struct {
 	Body   any    // marshalled as JSON when not nil
 	Token  string // the account's access token; empty for calls that need none
 
-	appLocale   bool     // the web app names its locale on this call
-	checkoutSDK bool     // the call carries the payment library's version
-	cut         []string // more text to remove from the answer, besides the identity's ids
+	appLocale   bool   // the web app names its locale on this call
+	checkoutSDK bool   // the call carries the payment library's version
+	device      string // the device id the call itself sends, removed from the answer like the identity's
 
 	last func() error // asked as the request is about to leave; its error keeps it here
 }
 
 // Do makes the call and decodes the JSON answer into out (when not nil). The errors it gives hold no
-// URL, token or body. The identity's ids are removed from the answer before anything reads it.
+// URL, token or body. The identity's ids and user agent are removed from the answer before anything reads it.
 func (c *Client) Do(ctx context.Context, r Request, out any) error {
 	if c.err != nil {
 		return c.err
@@ -187,7 +188,7 @@ func (c *Client) Do(ctx context.Context, r Request, out any) error {
 	}
 	// Measured before the cut, which may bring an answer back under the limit.
 	tooLarge := len(raw) > answerLimit
-	raw = without(raw, append([]string{id.ClientID, id.SessionID}, r.cut...))
+	raw = id.cutFrom(raw, r.device)
 	if resp.StatusCode/100 != 2 {
 		err := statusError(resp.StatusCode)
 		answer := readRefusal(raw, tooLarge)
@@ -224,14 +225,57 @@ func (c *Client) Do(ctx context.Context, r Request, out any) error {
 // Words is the human message Wolt gave in a refused answer, cleaned and shortened, or "".
 func (e *StatusError) Words() string { return e.answer.words }
 
-// without removes every occurrence of each text from an answer.
-func without(raw []byte, texts []string) []byte {
-	for _, t := range texts {
-		if t != "" {
-			raw = bytes.ReplaceAll(raw, []byte(t), nil)
-		}
+// cutFrom removes from an answer, in place, everything that tells the identity's browser and devices
+// apart, and the one more device id a call may have sent.
+func (id Identity) cutFrom(raw []byte, device string) []byte {
+	agent := id.Browser.UserAgent
+	raw = without(raw, "", agent, false)
+	// Some JSON writers escape a slash.
+	raw = without(raw, "", strings.ReplaceAll(agent, "/", `\/`), false)
+	raw = without(raw, "", id.ClientID, true)
+	raw = without(raw, "", id.SessionID, true)
+	for _, d := range append(slices.Clip(id.DeviceIDs), device) {
+		raw = without(raw, "rjs-", strings.TrimPrefix(d, "rjs-"), true)
 	}
 	return raw
+}
+
+// without removes in place every occurrence of text, along with prefix where that stands before it;
+// fold takes no account of case. An answer that holds none is not copied.
+func without(raw []byte, prefix, text string, fold bool) []byte {
+	if text == "" {
+		return raw
+	}
+	same := func(b []byte, s string) bool { return string(b) == s || fold && bytes.EqualFold(b, []byte(s)) }
+	// Candidates are found by one byte of the text: a dash, which has no case, when it has one.
+	k := max(strings.IndexByte(text, '-'), 0)
+	anchor := text[k : k+1]
+	if up := strings.ToUpper(anchor); fold && up != strings.ToLower(anchor) {
+		anchor = up + strings.ToLower(anchor)
+	}
+	// raw[:kept] is the answer so far; raw[done:] is still to be copied there.
+	kept, done := 0, 0
+	for from := 0; ; {
+		i := bytes.IndexAny(raw[from:], anchor)
+		if i < 0 {
+			break
+		}
+		start := from + i - k
+		from += i + 1
+		end := start + len(text)
+		if start < done || end > len(raw) || !same(raw[start:end], text) {
+			continue
+		}
+		if p := start - len(prefix); p >= done && same(raw[p:start], prefix) {
+			start = p
+		}
+		kept += copy(raw[kept:], raw[done:start])
+		done, from = end, max(from, end)
+	}
+	if done == 0 {
+		return raw
+	}
+	return append(raw[:kept], raw[done:]...)
 }
 
 func readRefusal(raw []byte, tooLarge bool) refusedAnswer {

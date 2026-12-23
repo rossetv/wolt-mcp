@@ -17,6 +17,8 @@ type Identity struct {
 
 	ClientID  string // the web app's id for this browser
 	SessionID string
+
+	DeviceIDs []string // every device id orders go out with: kept out of answers, never sent by itself
 }
 
 type identityKey struct{}
@@ -49,7 +51,7 @@ func (c *Client) identity(ctx context.Context) Identity {
 	// Without one, Go would send its own user agent.
 	if id.Browser.UserAgent == "" {
 		std := Standard(c.now())
-		std.ClientID, std.SessionID = id.ClientID, id.SessionID
+		std.ClientID, std.SessionID, std.DeviceIDs = id.ClientID, id.SessionID, id.DeviceIDs
 		return std
 	}
 	return id

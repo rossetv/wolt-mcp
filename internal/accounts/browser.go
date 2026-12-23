@@ -3,7 +3,9 @@ package accounts
 import (
 	"context"
 	"errors"
+	"maps"
 	"regexp"
+	"slices"
 	"strings"
 	"time"
 
@@ -63,7 +65,7 @@ func newID() string { return strings.TrimPrefix(wolt.NewDeviceID(), "rjs-") }
 
 // as attaches to ctx the identity that the requests of rec's person go out with.
 func (s *Sessions) as(ctx context.Context, rec Record) context.Context {
-	return s.withIdentity(ctx, rec.Browser, s.sessionFor(rec.ID, s.clientID(rec)))
+	return s.withIdentity(ctx, rec, rec.Browser, s.sessionFor(rec.ID, s.clientID(rec)))
 }
 
 // sessionFor pairs the account's client id with its session id, which is new whenever the client id is.
@@ -76,8 +78,12 @@ func (s *Sessions) sessionFor(account, clientID string) webIDs {
 	return s.sessionIDs[account]
 }
 
-func (s *Sessions) withIdentity(ctx context.Context, b *Browser, ids webIDs) context.Context {
+func (s *Sessions) withIdentity(ctx context.Context, rec Record, b *Browser, ids webIDs) context.Context {
 	id := wolt.Standard(s.cfg.Now())
+	id.DeviceIDs = slices.Collect(maps.Values(rec.Devices))
+	if rec.Pasted != nil {
+		id.DeviceIDs = append(id.DeviceIDs, rec.Pasted.ID)
+	}
 	if b != nil {
 		id.Browser = wolt.BrowserInfo{ColorDepth: b.ColorDepth, Language: b.Language, ScreenHeight: b.ScreenHeight,
 			ScreenWidth: b.ScreenWidth, TimeZoneOffset: b.TimeZoneOffset, UserAgent: b.UserAgent}
