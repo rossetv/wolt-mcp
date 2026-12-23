@@ -179,13 +179,55 @@ func TestEveryAnswerIsNotCachedAndCarriesThePolicy(t *testing.T) {
 		if h.Get("Cache-Control") != "no-store" {
 			t.Errorf("cache control %q", h.Get("Cache-Control"))
 		}
-		csp := h.Get("Content-Security-Policy")
-		if !strings.Contains(csp, "default-src 'none'") || strings.Contains(csp, "unsafe-inline") || strings.Contains(csp, "script-src") {
-			t.Errorf("policy %q", csp)
+		rules := map[string]string{}
+		for _, rule := range strings.Split(h.Get("Content-Security-Policy"), ";") {
+			name, value, _ := strings.Cut(strings.TrimSpace(rule), " ")
+			rules[name] = value
+		}
+		// The one script is the site's own file: no host, nothing inline, nothing evaluated.
+		if rules["default-src"] != "'none'" || rules["script-src"] != "'self'" || strings.Contains(h.Get("Content-Security-Policy"), "unsafe-") {
+			t.Errorf("policy %q", h.Get("Content-Security-Policy"))
 		}
 	}
-	if strings.Contains(g.get(t, "alex@example.com", access.Site).Body.String(), "<script") {
-		t.Error("the page holds a script")
+}
+
+func TestEveryStateOfThePageHoldsTheOneScriptAndNoInlineOne(t *testing.T) {
+	t.Parallel()
+	for name, g := range map[string]rig{
+		"unlinked": newRig(t, false, fakeChoices{}, 5),
+		"linked":   linkedRig(t, true, fakeChoices{}, accounts.Settings{}),
+	} {
+		body := g.visit(t, "/")
+		if strings.Count(body, "<script") != 1 || !strings.Contains(body, `<script src="/static/browser.js" defer></script>`) {
+			t.Errorf("%s:\n%s", name, body)
+		}
+	}
+}
+
+// The answers forbid sniffing, so a browser runs the script only when it is served as one.
+func TestTheScriptIsServedAsAScript(t *testing.T) {
+	t.Parallel()
+	g := newRig(t, false, fakeChoices{}, 5)
+	req := httptest.NewRequest("GET", "https://wolt.example.test/static/browser.js", nil)
+	proof, err := pretend.Proof("alex@example.com", access.Site)
+	if err != nil {
+		t.Fatal(err)
+	}
+	req.Header.Set(access.Header, proof)
+	w := httptest.NewRecorder()
+	g.h.ServeHTTP(w, req)
+	if w.Code != http.StatusOK || !strings.Contains(w.Header().Get("Content-Type"), "javascript") {
+		t.Errorf("status %d, type %q", w.Code, w.Header().Get("Content-Type"))
+	}
+}
+
+func TestBothLinkFormsCarryTheFourScreenFields(t *testing.T) {
+	t.Parallel()
+	body := newRig(t, false, fakeChoices{}, 5).visit(t, "/")
+	for _, name := range []string{"screen_width", "screen_height", "color_depth", "tz_offset"} {
+		if strings.Count(body, `<input type="hidden" name="`+name+`">`) != 2 {
+			t.Errorf("both link forms need %s:\n%s", name, body)
+		}
 	}
 }
 

@@ -3,6 +3,7 @@ package site
 import (
 	"context"
 	"fmt"
+	"maps"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
@@ -41,6 +42,7 @@ type fakeLinker struct {
 	mu    sync.Mutex
 	err   error
 	calls []string
+	from  []*accounts.Browser // what each link was given
 }
 
 func (l *fakeLinker) note(call string, err error) error {
@@ -50,10 +52,16 @@ func (l *fakeLinker) note(call string, err error) error {
 	return err
 }
 
-func (l *fakeLinker) LinkWithSignInLink(_ context.Context, id, v string, _ *accounts.Browser) error {
+func (l *fakeLinker) LinkWithSignInLink(_ context.Context, id, v string, b *accounts.Browser) error {
+	l.mu.Lock()
+	l.from = append(l.from, b)
+	l.mu.Unlock()
 	return l.note("link:"+id+":"+v, l.err)
 }
-func (l *fakeLinker) LinkWithCookie(_ context.Context, id, v string, _ *accounts.Browser) error {
+func (l *fakeLinker) LinkWithCookie(_ context.Context, id, v string, b *accounts.Browser) error {
+	l.mu.Lock()
+	l.from = append(l.from, b)
+	l.mu.Unlock()
 	return l.note("cookie:"+id+":"+v, l.err)
 }
 func (l *fakeLinker) ChooseAddress(_ context.Context, id, v string) error {
@@ -65,6 +73,12 @@ func (l *fakeLinker) ChooseCard(_ context.Context, id, v string) error {
 
 func (g rig) post(t *testing.T, email, path string, form url.Values) *httptest.ResponseRecorder {
 	t.Helper()
+	return g.postFrom(t, email, path, form, nil)
+}
+
+// postFrom is post from a browser that sends these headers.
+func (g rig) postFrom(t *testing.T, email, path string, form url.Values, header http.Header) *httptest.ResponseRecorder {
+	t.Helper()
 	req := httptest.NewRequest("POST", "https://wolt.example.test"+path, strings.NewReader(form.Encode()))
 	req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
 	req.Header.Set("Origin", "https://wolt.example.test")
@@ -73,6 +87,7 @@ func (g rig) post(t *testing.T, email, path string, form url.Values) *httptest.R
 		t.Fatal(err)
 	}
 	req.Header.Set(access.Header, proof)
+	maps.Copy(req.Header, header)
 	w := httptest.NewRecorder()
 	g.h.ServeHTTP(w, req)
 	return w
@@ -293,4 +308,69 @@ func TestAHeldAccountIsToldWhyOrderingStaysOffAndWhenItCanBeTurnedOn(t *testing.
 	w := httptest.NewRecorder()
 	g.h.ServeHTTP(w, req)
 	contains(t, w, "order history", "2 March 2026 at 09:30 UTC")
+}
+
+const chrome = "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/158.0.0.0 Safari/537.36"
+
+func browserHeader(userAgent string) http.Header {
+	h := http.Header{}
+	h.Set("User-Agent", userAgent)
+	h.Set("Accept-Language", "en-GB;q=0.9, pt;q=0.8")
+	h.Set("Sec-CH-UA", `"Chromium";v="158"`)
+	h.Set("Sec-CH-UA-Mobile", "?0")
+	h.Set("Sec-CH-UA-Platform", `"Linux"`)
+	return h
+}
+
+func screenForm() url.Values {
+	return url.Values{"screen_width": {"1920"}, "screen_height": {"1080"}, "color_depth": {"24"}, "tz_offset": {"-60"}}
+}
+
+func sentBrowser() accounts.Browser {
+	return accounts.Browser{
+		UserAgent: chrome, Language: "en-GB", ScreenWidth: 1920, ScreenHeight: 1080, ColorDepth: 24, TimeZoneOffset: -60,
+		Brands: `"Chromium";v="158"`, Mobile: "?0", Platform: `"Linux"`,
+	}
+}
+
+func TestLinkingByLinkAndByCookiePassesTheBrowserItIsDoneFrom(t *testing.T) {
+	t.Parallel()
+	g := newRig(t, false, fakeChoices{}, 5)
+	for _, path := range []string{"/link", "/cookie"} {
+		wantNotice(t, g.postFrom(t, "alex@example.com", path, screenForm(), browserHeader(chrome)), "linked")
+	}
+	if len(g.lk.from) != 2 {
+		t.Fatalf("links %d", len(g.lk.from))
+	}
+	for _, b := range g.lk.from {
+		if b == nil || *b != sentBrowser() {
+			t.Errorf("browser %+v, want %+v", b, sentBrowser())
+		}
+	}
+	if strings.Contains(g.log.String(), "Mozilla") {
+		t.Errorf("the log holds the user agent:\n%s", g.log)
+	}
+}
+
+func TestWithoutTheScriptTheScreenAndTimeZoneAreTheStandardBrowsers(t *testing.T) {
+	t.Parallel()
+	g := newRig(t, false, fakeChoices{}, 5)
+	empty := url.Values{"screen_width": {""}, "screen_height": {""}, "color_depth": {""}, "tz_offset": {""}}
+	g.postFrom(t, "alex@example.com", "/link", empty, browserHeader(chrome))
+	b, std := g.lk.from[0], wolt.Standard(time.Now()).Browser
+	if b == nil || b.UserAgent != chrome || b.ScreenWidth != std.ScreenWidth || b.ScreenHeight != std.ScreenHeight ||
+		b.ColorDepth != std.ColorDepth || b.TimeZoneOffset != std.TimeZoneOffset {
+		t.Errorf("browser %+v", b)
+	}
+}
+
+func TestWhatIsNotABrowsersUserAgentRecordsNothing(t *testing.T) {
+	t.Parallel()
+	for _, agent := range []string{"curl/8.0", chrome + "\x01", ""} {
+		g := newRig(t, false, fakeChoices{}, 5)
+		wantNotice(t, g.postFrom(t, "alex@example.com", "/cookie", screenForm(), browserHeader(agent)), "linked")
+		if g.lk.from[0] != nil {
+			t.Errorf("%q: passed %+v", agent, g.lk.from[0])
+		}
+	}
 }

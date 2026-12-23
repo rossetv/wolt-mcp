@@ -6,6 +6,7 @@
 <meta name="color-scheme" content="light dark">
 <title>Wolt for Claude</title>
 <link rel="stylesheet" href="/static/site.css">
+<script src="/static/browser.js" defer></script>
 </head>
 <body>
 <main class="screen">
@@ -38,10 +39,16 @@
 <li>Paste it here.</li>
 </ol>{{end}}
 
+{{define "screen"}}<input type="hidden" name="screen_width">
+<input type="hidden" name="screen_height">
+<input type="hidden" name="color_depth">
+<input type="hidden" name="tz_offset">{{end}}
+
 {{define "linkform"}}
 <form method="post" action="/link" autocomplete="off">
 <label for="link">Sign-in link</label>
 <input id="link" name="link" type="password" required autocomplete="one-time-code" autocapitalize="off" spellcheck="false" placeholder="https://wolt.com/en/me/magic_login?token=…">
+{{template "screen"}}
 <button class="btn p" type="submit">{{if eq .State "expired"}}Link again{{else}}Link account{{end}}</button>
 </form>
 <details{{if .CookieOpen}} open{{end}}>
@@ -49,6 +56,7 @@
 <form method="post" action="/cookie" autocomplete="off">
 <label for="cookie">Cookie value</label>
 <input id="cookie" name="cookie" type="password" required autocomplete="one-time-code" autocapitalize="off" spellcheck="false">
+{{template "screen"}}
 <button class="btn" type="submit">Link with cookie</button>
 </form>
 </details>

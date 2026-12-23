@@ -33,11 +33,11 @@ type Settings interface {
 // HandleActions adds the handlers of the page's forms.
 func (s *Site) HandleActions(l Linker, st Settings) {
 	s.Handle("POST /link", s.action("link", func(r *http.Request, id string) (string, error) {
-		err := l.LinkWithSignInLink(r.Context(), id, strings.TrimSpace(r.PostFormValue("link")), nil)
+		err := l.LinkWithSignInLink(r.Context(), id, strings.TrimSpace(r.PostFormValue("link")), browserOf(r))
 		return linkNotice(err), err
 	}))
 	s.Handle("POST /cookie", s.action("cookie", func(r *http.Request, id string) (string, error) {
-		err := l.LinkWithCookie(r.Context(), id, strings.TrimSpace(r.PostFormValue("cookie")), nil)
+		err := l.LinkWithCookie(r.Context(), id, strings.TrimSpace(r.PostFormValue("cookie")), browserOf(r))
 		return linkNotice(err), err
 	}))
 	s.Handle("POST /unlink", s.action("unlink", func(r *http.Request, id string) (string, error) {
@@ -103,6 +103,32 @@ func (s *Site) HandleActions(l Linker, st Settings) {
 		}
 		return "saved", nil
 	}))
+}
+
+// browserOf is the browser a form was posted from, or nil when the request is not a browser's.
+func browserOf(r *http.Request) *accounts.Browser {
+	number := func(field string) int {
+		// A field the script did not fill reads as 0, which CleanBrowser answers with the standard screen.
+		n, _ := strconv.Atoi(r.PostFormValue(field))
+		return n
+	}
+	language, _, _ := strings.Cut(r.Header.Get("Accept-Language"), ",")
+	language, _, _ = strings.Cut(language, ";")
+	b, ok := accounts.CleanBrowser(accounts.Browser{
+		UserAgent:      r.UserAgent(),
+		Language:       strings.TrimSpace(language),
+		ScreenWidth:    number("screen_width"),
+		ScreenHeight:   number("screen_height"),
+		ColorDepth:     number("color_depth"), //nolint:misspell // as the browser spells it
+		TimeZoneOffset: number("tz_offset"),
+		Brands:         r.Header.Get("Sec-CH-UA"),
+		Mobile:         r.Header.Get("Sec-CH-UA-Mobile"),
+		Platform:       r.Header.Get("Sec-CH-UA-Platform"),
+	})
+	if !ok {
+		return nil
+	}
+	return &b
 }
 
 // parseLimit reads the two fields of the limit form; a comma may stand for the decimal mark, though not
