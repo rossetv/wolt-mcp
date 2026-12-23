@@ -1,0 +1,125 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 830 896" width="830" height="896" role="img" aria-label="How the person's browser details go from their browser through the site and their saved account to Wolt">
+<style>
+svg{--page:#ffffff;--box:#ffffff;--soft:#f6f8fa;--line:#d1d9e0;--ink:#1f2328;--quiet:#59636e;--arrow:#6e7781;--blue:#0969da;--tint:#ddf4ff;--bad:#cf222e}
+@media (prefers-color-scheme:dark){svg{--page:#0d1117;--box:#0d1117;--soft:#151b23;--line:#3d444d;--ink:#f0f6fc;--quiet:#9198a1;--arrow:#7d8590;--blue:#4493f8;--tint:#121d2f;--bad:#f85149}}
+text{font-family:-apple-system,BlinkMacSystemFont,"Segoe UI","Noto Sans",Helvetica,Arial,sans-serif}
+.page{fill:var(--page)}.ink{fill:var(--ink)}.quiet{fill:var(--quiet)}.blue{fill:var(--blue)}
+.pill{fill:var(--page);stroke:var(--blue)}
+.old{fill:var(--box);stroke:var(--line);stroke-width:1.25}.changed{fill:var(--box);stroke:var(--blue);stroke-width:1.5}.new{fill:var(--tint);stroke:var(--blue);stroke-width:1.5}
+.arrow{fill:none;stroke:var(--arrow);stroke-width:1.4;stroke-linecap:round;stroke-linejoin:round}.dash{stroke-dasharray:5 4}
+.lit{fill:none;stroke:var(--ink);stroke-width:2.5;opacity:0}.lit.b{stroke:var(--blue);stroke-width:3.5}
+.dot{opacity:0;fill:var(--blue);stroke:var(--page);stroke-width:2}.dot.g{fill:var(--ink)}
+.no{opacity:0}.badfill{fill:var(--bad)}.badline{stroke:var(--bad);fill:none;stroke-width:2;stroke-linecap:round}.pillbad{fill:var(--page);stroke:var(--bad)}
+.sep{stroke:var(--line)}.now{opacity:0;fill:var(--ink)}
+@keyframes a1{0%{opacity:1}21.25%{opacity:1}22.75%{opacity:.5}99%{opacity:.5}100%{opacity:1}}.a1{animation:a1 20s linear infinite}
+@keyframes a2{0%{opacity:0}0%{opacity:0}1%{opacity:1}21%{opacity:1}22%{opacity:0}100%{opacity:0}}.a2{animation:a2 20s linear infinite}
+@keyframes a3{0%{opacity:.5}21.25%{opacity:.5}22.75%{opacity:1}59.25%{opacity:1}60.75%{opacity:.5}100%{opacity:.5}}.a3{animation:a3 20s linear infinite}
+@keyframes a4{0%{opacity:0}22%{opacity:0}23%{opacity:1}59%{opacity:1}60%{opacity:0}100%{opacity:0}}.a4{animation:a4 20s linear infinite}
+@keyframes a5{0%{opacity:.5}59.25%{opacity:.5}60.75%{opacity:1}79.25%{opacity:1}80.75%{opacity:.5}100%{opacity:.5}}.a5{animation:a5 20s linear infinite}
+@keyframes a6{0%{opacity:0}60%{opacity:0}61%{opacity:1}79%{opacity:1}80%{opacity:0}100%{opacity:0}}.a6{animation:a6 20s linear infinite}
+@keyframes a7{0%{opacity:.5}79.25%{opacity:.5}80.75%{opacity:1}99%{opacity:1}100%{opacity:.5}}.a7{animation:a7 20s linear infinite}
+@keyframes a8{0%{opacity:0}80%{opacity:0}81%{opacity:1}99%{opacity:1}100%{opacity:0}100%{opacity:0}}.a8{animation:a8 20s linear infinite}
+@keyframes a9{0%,3%{opacity:0;transform:translate(0,0)}3.05%{opacity:1;transform:translate(0,0)}8.5%{opacity:1;transform:translate(89px,0px)}9.5%,100%{opacity:0;transform:translate(89px,0px)}}.a9{animation:a9 20s linear infinite}
+@keyframes a10{0%,83.5%{opacity:0;transform:translate(0,0)}83.55%{opacity:1;transform:translate(0,0)}88.5%{opacity:1;transform:translate(89px,0px)}89.5%,100%{opacity:0;transform:translate(89px,0px)}}.a10{animation:a10 20s linear infinite}
+@keyframes a11{0%,3%{opacity:0;transform:translate(0,0)}3.05%{opacity:1;transform:translate(0,0)}8.5%{opacity:1;transform:translate(-89px,0px)}9.5%,100%{opacity:0;transform:translate(-89px,0px)}}.a11{animation:a11 20s linear infinite}
+@keyframes a12{0%,12.5%{opacity:0;transform:translate(0,0)}12.55%{opacity:1;transform:translate(0,0)}17%{opacity:1;transform:translate(0px,50px)}18%,100%{opacity:0;transform:translate(0px,50px)}}.a12{animation:a12 20s linear infinite}
+@keyframes a13{0%,92%{opacity:0;transform:translate(0,0)}92.05%{opacity:1;transform:translate(0,0)}95.5%{opacity:1;transform:translate(0px,50px)}96.5%,100%{opacity:0;transform:translate(0px,50px)}}.a13{animation:a13 20s linear infinite}
+@keyframes a14{0%,32%{opacity:0;transform:translate(0,0)}32.05%{opacity:1;transform:translate(0,0)}36%{opacity:1;transform:translate(0px,50px)}37%,100%{opacity:0;transform:translate(0px,50px)}}.a14{animation:a14 20s linear infinite}
+@keyframes a15{0%,67%{opacity:0;transform:translate(0,0)}67.05%{opacity:1;transform:translate(0,0)}71%{opacity:1;transform:translate(-89px,0px)}72%,100%{opacity:0;transform:translate(-89px,0px)}}.a15{animation:a15 20s linear infinite}
+@keyframes a16{0%,24.5%{opacity:0;transform:translate(0,0)}24.55%{opacity:1;transform:translate(0,0)}29%{opacity:1;transform:translate(89px,0px)}30%,100%{opacity:0;transform:translate(89px,0px)}}.a16{animation:a16 20s linear infinite}
+@keyframes a17{0%,61%{opacity:0;transform:translate(0,0)}61.05%{opacity:1;transform:translate(0,0)}65%{opacity:1;transform:translate(89px,0px)}66%,100%{opacity:0;transform:translate(89px,0px)}}.a17{animation:a17 20s linear infinite}
+@keyframes a18{0%,51.5%{opacity:0;transform:translate(0,0)}51.55%{opacity:1;transform:translate(0,0)}55.5%{opacity:1;transform:translate(-89px,0px)}56.5%,100%{opacity:0;transform:translate(-89px,0px)}}.a18{animation:a18 20s linear infinite}
+@keyframes a19{0%,39.5%{opacity:0;transform:translate(0,0)}39.55%{opacity:1;transform:translate(0,0)}43.5%{opacity:1;transform:translate(0px,74px)}44.5%,100%{opacity:0;transform:translate(0px,74px)}}.a19{animation:a19 20s linear infinite}
+@keyframes a20{0%,73.5%{opacity:0;transform:translate(0,0)}73.55%{opacity:1;transform:translate(0,0)}77%{opacity:1;transform:translate(0px,74px)}78%,100%{opacity:0;transform:translate(0px,74px)}}.a20{animation:a20 20s linear infinite}
+@keyframes a21{0%,46.5%{opacity:0;transform:translate(0,0)}46.55%{opacity:1;transform:translate(0,0)}50%{opacity:1;transform:translate(0px,-74px)}51%,100%{opacity:0;transform:translate(0px,-74px)}}.a21{animation:a21 20s linear infinite}
+@keyframes a22{0%{opacity:0}8%{opacity:0}9%{opacity:1}14%{opacity:1}15%{opacity:0}88%{opacity:0}89%{opacity:1}92.5%{opacity:1}93.5%{opacity:0}100%{opacity:0}}.a22{animation:a22 20s linear infinite}
+@keyframes a23{0%{opacity:0}1%{opacity:0}2%{opacity:1}4.5%{opacity:1}5.5%{opacity:0}81.5%{opacity:0}82.5%{opacity:1}85%{opacity:1}86%{opacity:0}100%{opacity:0}}.a23{animation:a23 20s linear infinite}
+@keyframes a24{0%{opacity:1}80.5%{opacity:1}81.5%{opacity:0.45}98.75%{opacity:0.45}99.75%{opacity:1}100%{opacity:1}}.a24{animation:a24 20s linear infinite}
+@keyframes a25{0%{opacity:0}1%{opacity:0}2%{opacity:1}4.5%{opacity:1}5.5%{opacity:0}100%{opacity:0}}.a25{animation:a25 20s linear infinite}
+@keyframes a26{0%{opacity:0}16.5%{opacity:0}17.5%{opacity:1}20.5%{opacity:1}21.5%{opacity:0}29.5%{opacity:0}30.5%{opacity:1}33.5%{opacity:1}34.5%{opacity:0}95%{opacity:0}96%{opacity:1}98.5%{opacity:1}99.5%{opacity:0}100%{opacity:0}}.a26{animation:a26 20s linear infinite}
+@keyframes a27{0%{opacity:0}28.5%{opacity:0}29.5%{opacity:1}31%{opacity:1}32%{opacity:0}35.5%{opacity:0}36.5%{opacity:1}41%{opacity:1}42%{opacity:0}49.5%{opacity:0}50.5%{opacity:1}53%{opacity:1}54%{opacity:0}64.5%{opacity:0}65.5%{opacity:1}74%{opacity:1}75%{opacity:0}100%{opacity:0}}.a27{animation:a27 20s linear infinite}
+@keyframes a28{0%{opacity:0}22.5%{opacity:0}23.5%{opacity:1}26%{opacity:1}27%{opacity:0}55%{opacity:0}56%{opacity:1}58.5%{opacity:1}59.5%{opacity:0}60%{opacity:0}61%{opacity:1}62.5%{opacity:1}63.5%{opacity:0}100%{opacity:0}}.a28{animation:a28 20s linear infinite}
+@keyframes a29{0%{opacity:0}65.5%{opacity:0}66.5%{opacity:1}69%{opacity:1}70%{opacity:0}88%{opacity:0}89%{opacity:1}92.5%{opacity:1}93.5%{opacity:0}100%{opacity:0}}.a29{animation:a29 20s linear infinite}
+@keyframes a30{0%{opacity:0}43%{opacity:0}44%{opacity:1}47.5%{opacity:1}48.5%{opacity:0}76.5%{opacity:0}77.5%{opacity:1}78.75%{opacity:1}79.75%{opacity:0}100%{opacity:0}}.a30{animation:a30 20s linear infinite}
+@keyframes a31{0%{opacity:0}80.5%{opacity:0}81.5%{opacity:1}98.75%{opacity:1}99.75%{opacity:0}100%{opacity:0}}.a31{animation:a31 20s linear infinite}
+@media (prefers-reduced-motion:reduce){*{animation:none!important}}</style>
+<rect width="830" height="896" class="page"/>
+<text x="24" y="40" class="ink" font-size="20" font-weight="600" textLength="363.6">One browser, from your account to Wolt</text>
+<path d="M12 60.5l6 5l-6 5z" class="now a2"/><g class="a1" id="s0"><text x="24" y="70" class="quiet" font-size="13" textLength="6">1</text><text x="42" y="70" class="ink" font-size="13" font-weight="600" textLength="184.4">Linking records your browser</text><text x="256" y="70" class="quiet" font-size="13" textLength="430.1">Your browser and the script tell the site, which saves it in your account.</text></g>
+<path d="M12 82.5l6 5l-6 5z" class="now a4"/><g class="a3" id="s1"><text x="24" y="92" class="quiet" font-size="13" textLength="7.8">2</text><text x="42" y="92" class="ink" font-size="13" font-weight="600" textLength="136.4">Claude orders for you</text><text x="256" y="92" class="quiet" font-size="13" textLength="484.8">Headers and order name one browser. The answer comes back without your ids.</text></g>
+<path d="M12 104.5l6 5l-6 5z" class="now a6"/><g class="a5" id="s2"><text x="24" y="114" class="quiet" font-size="13" textLength="8.1">3</text><text x="42" y="114" class="ink" font-size="13" font-weight="600" textLength="156.4">No browser recorded yet</text><text x="256" y="114" class="quiet" font-size="13" textLength="353.6">The standard browser stands in, on the same path to Wolt.</text></g>
+<path d="M12 126.5l6 5l-6 5z" class="now a8"/><g class="a7" id="s3"><text x="24" y="136" class="quiet" font-size="13" textLength="8.3">4</text><text x="42" y="136" class="ink" font-size="13" font-weight="600" textLength="131.3">The script is blocked</text><text x="256" y="136" class="quiet" font-size="13" textLength="393.8">The user agent and language are still recorded, from the request.</text>
+<text x="256" y="154" class="quiet" font-size="13" textLength="461.3">Screen size, colour depth and time zone take the standard browser's values.</text></g>
+<path d="M24 172H806" class="sep"/>
+<path d="M208 270.5L294 270.5" class="arrow"/><path d="M288 266L294 270.5L288 275" class="arrow"/>
+<path d="M622 270.5L536 270.5" class="arrow"/><path d="M542 266L536 270.5L542 275" class="arrow"/>
+<path d="M415 343L415 390" class="arrow"/><path d="M410.5 384L415 390L419.5 384" class="arrow"/>
+<path d="M415 521L415 568" class="arrow"/><path d="M410.5 562L415 568L419.5 562" class="arrow"/>
+<path d="M622 646L536 646" class="arrow dash"/><path d="M542 641.5L536 646L542 650.5" class="arrow"/>
+<path d="M208 633L294 633" class="arrow"/><path d="M288 628.5L294 633L288 637.5" class="arrow"/>
+<path d="M297 659L211 659" class="arrow"/><path d="M217 654.5L211 659L217 663.5" class="arrow"/>
+<path d="M401 721L401 792" class="arrow"/><path d="M396.5 786L401 792L405.5 786" class="arrow"/>
+<path d="M429 795L429 724" class="arrow"/><path d="M424.5 730L429 724L433.5 730" class="arrow"/>
+<text x="252.5" y="246.5" class="quiet" font-size="12" text-anchor="middle" textLength="72.5">link, or press</text>
+<text x="252.5" y="261.5" class="quiet" font-size="12" text-anchor="middle" textLength="58.7">the button</text><text x="577.5" y="231.5" class="quiet" font-size="12" text-anchor="middle" textLength="67.4">screen size,</text>
+<text x="577.5" y="246.5" class="quiet" font-size="12" text-anchor="middle" textLength="75.4">colour depth,</text>
+<text x="577.5" y="261.5" class="quiet" font-size="12" text-anchor="middle" textLength="55.2">time zone</text><text x="429" y="372" class="quiet" font-size="12" textLength="198.9">recorded browser, pasted device id</text><text x="429" y="550" class="quiet" font-size="12" textLength="118.1">your browser and ids</text><text x="577.5" y="622" class="quiet" font-size="12" text-anchor="middle" textLength="61.5">when none</text>
+<text x="577.5" y="637" class="quiet" font-size="12" text-anchor="middle" textLength="63.7">is recorded</text><text x="252.5" y="609" class="quiet" font-size="12" text-anchor="middle" textLength="41.5">search,</text>
+<text x="252.5" y="624" class="quiet" font-size="12" text-anchor="middle" textLength="74.9">basket, order</text><text x="252.5" y="677" class="quiet" font-size="12" text-anchor="middle" textLength="77">answers, with</text>
+<text x="252.5" y="692" class="quiet" font-size="12" text-anchor="middle" textLength="69.3">your ids and</text>
+<text x="252.5" y="707" class="quiet" font-size="12" text-anchor="middle" textLength="60.2">user agent</text>
+<text x="252.5" y="722" class="quiet" font-size="12" text-anchor="middle" textLength="39.9">cut out</text><text x="387" y="747" class="quiet" font-size="12" text-anchor="end" textLength="128.3">the web app's headers</text>
+<text x="387" y="762" class="quiet" font-size="12" text-anchor="end" textLength="119.3">and one browser; the</text>
+<text x="387" y="777" class="quiet" font-size="12" text-anchor="end" textLength="126.1">order names the same</text><text x="443" y="762" class="quiet" font-size="12" textLength="46.4">answers</text>
+<g><rect x="297" y="198" width="236" height="145" rx="8" class="changed"/><text x="310" y="223" class="ink" font-size="14" font-weight="600" textLength="53.9">The site</text><text x="310" y="243" class="quiet" font-size="12.5" textLength="168.5">Records your user agent and</text>
+<text x="310" y="260" class="quiet" font-size="12.5" textLength="154.7">language from the request</text>
+<text x="310" y="277" class="quiet" font-size="12.5" textLength="169.7">and the script's three values.</text>
+<text x="310" y="294" class="quiet" font-size="12.5" textLength="159.6">Shows what Wolt sees, and</text>
+<text x="310" y="311" class="quiet" font-size="12.5" textLength="143.3">can take the device id of</text>
+<text x="310" y="328" class="quiet" font-size="12.5" textLength="163.3">the browser you order from.</text><rect x="297" y="198" width="236" height="145" rx="8" class="lit b a22"/><rect x="454" y="189" width="67" height="18" rx="9" class="pill"/><text x="487.5" y="202.2" class="blue" font-size="12" font-weight="600" text-anchor="middle" textLength="51">changed</text></g>
+<g><rect x="24" y="215" width="184" height="111" rx="8" class="old"/><text x="37" y="240" class="ink" font-size="14" font-weight="600" textLength="89.3">Your browser</text><text x="37" y="260" class="quiet" font-size="12.5" textLength="104.6">You link your Wolt</text>
+<text x="37" y="277" class="quiet" font-size="12.5" textLength="115.9">account on the site,</text>
+<text x="37" y="294" class="quiet" font-size="12.5" textLength="102.3">or press "Use the</text>
+<text x="37" y="311" class="quiet" font-size="12.5" textLength="118.1">browser I'm in now".</text><rect x="24" y="215" width="184" height="111" rx="8" class="lit a23"/></g>
+<g class="a24"><rect x="622" y="198" width="184" height="145" rx="8" class="new"/><text x="635" y="223" class="ink" font-size="14" font-weight="600" textLength="108.5">The site's script</text><text x="635" y="243" class="quiet" font-size="12.5" textLength="128.4">One file served by the</text>
+<text x="635" y="260" class="quiet" font-size="12.5" textLength="126">site itself. It reads the</text>
+<text x="635" y="277" class="quiet" font-size="12.5" textLength="110">screen size, colour</text>
+<text x="635" y="294" class="quiet" font-size="12.5" textLength="123.8">depth and time zone,</text>
+<text x="635" y="311" class="quiet" font-size="12.5" textLength="95.2">which a browser</text>
+<text x="635" y="328" class="quiet" font-size="12.5" textLength="124.8">gives only to a script.</text><rect x="622" y="198" width="184" height="145" rx="8" class="lit b a25"/><rect x="753" y="189" width="41" height="18" rx="9" class="pill"/><text x="773.5" y="202.2" class="blue" font-size="12" font-weight="600" text-anchor="middle" textLength="24.2">new</text></g>
+<g><rect x="297" y="393" width="236" height="128" rx="8" class="changed"/><text x="310" y="418" class="ink" font-size="14" font-weight="600" textLength="132.1">Your saved account</text><text x="310" y="438" class="quiet" font-size="12.5" textLength="175.1">Keeps your recorded browser,</text>
+<text x="310" y="455" class="quiet" font-size="12.5" textLength="159.6">a client id that is made new</text>
+<text x="310" y="472" class="quiet" font-size="12.5" textLength="148.1">each time a Wolt account</text>
+<text x="310" y="489" class="quiet" font-size="12.5" textLength="130.5">is linked, and a pasted</text>
+<text x="310" y="506" class="quiet" font-size="12.5" textLength="143.9">device id. Private to you.</text><rect x="297" y="393" width="236" height="128" rx="8" class="lit b a26"/><rect x="454" y="384" width="67" height="18" rx="9" class="pill"/><text x="487.5" y="397.2" class="blue" font-size="12" font-weight="600" text-anchor="middle" textLength="51">changed</text></g>
+<g><rect x="297" y="571" width="236" height="150" rx="8" class="changed"/><text x="310" y="607" class="ink" font-size="14" font-weight="600" textLength="159.1">The server's Wolt client</text><text x="310" y="627" class="quiet" font-size="12.5" textLength="170.5">Sends every request with the</text>
+<text x="310" y="644" class="quiet" font-size="12.5" textLength="165">web app's headers and your</text>
+<text x="310" y="661" class="quiet" font-size="12.5" textLength="189">browser. An order's body names</text>
+<text x="310" y="678" class="quiet" font-size="12.5" textLength="154.7">the same browser and one</text>
+<text x="310" y="695" class="quiet" font-size="12.5" textLength="174.3">device id that stays the same.</text><rect x="297" y="571" width="236" height="150" rx="8" class="lit b a27"/><rect x="454" y="562" width="67" height="18" rx="9" class="pill"/><text x="487.5" y="575.2" class="blue" font-size="12" font-weight="600" text-anchor="middle" textLength="51">changed</text></g>
+<g><rect x="24" y="594" width="184" height="104" rx="8" class="old"/><text x="37" y="624" class="ink" font-size="14" font-weight="600" textLength="47.2">Claude</text><text x="37" y="644" class="quiet" font-size="12.5" textLength="90.4">Asks the server</text>
+<text x="37" y="661" class="quiet" font-size="12.5" textLength="85.8">to search, fill a</text>
+<text x="37" y="678" class="quiet" font-size="12.5" textLength="102">basket and order.</text><rect x="24" y="594" width="184" height="104" rx="8" class="lit a28"/></g>
+<g><rect x="622" y="582" width="184" height="128" rx="8" class="new"/><text x="635" y="607" class="ink" font-size="14" font-weight="600" textLength="120.4">Standard browser</text><text x="635" y="627" class="quiet" font-size="12.5" textLength="121">A built-in Chrome on</text>
+<text x="635" y="644" class="quiet" font-size="12.5" textLength="123.6">a Mac, used when no</text>
+<text x="635" y="661" class="quiet" font-size="12.5" textLength="120.2">browser is recorded:</text>
+<text x="635" y="678" class="quiet" font-size="12.5" textLength="144.3">people linked before this</text>
+<text x="635" y="695" class="quiet" font-size="12.5" textLength="130.9">change, and local use.</text><rect x="622" y="582" width="184" height="128" rx="8" class="lit b a29"/><rect x="753" y="573" width="41" height="18" rx="9" class="pill"/><text x="773.5" y="586.2" class="blue" font-size="12" font-weight="600" text-anchor="middle" textLength="24.2">new</text></g>
+<g><rect x="297" y="795" width="236" height="77" rx="8" class="old"/><text x="310" y="820" class="ink" font-size="14" font-weight="600" textLength="30.6">Wolt</text><text x="310" y="840" class="quiet" font-size="12.5" textLength="161.3">Its API, sign-in and pictures</text>
+<text x="310" y="857" class="quiet" font-size="12.5" textLength="147.9">all see the same browser.</text><rect x="297" y="795" width="236" height="77" rx="8" class="lit a30"/></g>
+<g class="no a31"><path d="M572.5 265.5l10 10m0 -10l-10 10" class="badline"/><rect x="682.5" y="334" width="63" height="18" rx="9" class="pillbad"/><text x="714" y="347.2" class="badfill" font-size="12" font-weight="600" text-anchor="middle" textLength="46.7">blocked</text></g>
+<circle cx="208" cy="270.5" r="6" class="dot a9"/>
+<circle cx="208" cy="270.5" r="6" class="dot a10"/>
+<circle cx="622" cy="270.5" r="6" class="dot a11"/>
+<circle cx="415" cy="343" r="6" class="dot a12"/>
+<circle cx="415" cy="343" r="6" class="dot a13"/>
+<circle cx="415" cy="521" r="6" class="dot a14"/>
+<circle cx="622" cy="646" r="6" class="dot a15"/>
+<circle cx="208" cy="633" r="6" class="dot g a16"/>
+<circle cx="208" cy="633" r="6" class="dot g a17"/>
+<circle cx="297" cy="659" r="6" class="dot g a18"/>
+<circle cx="401" cy="721" r="6" class="dot a19"/>
+<circle cx="401" cy="721" r="6" class="dot a20"/>
+<circle cx="429" cy="795" r="6" class="dot g a21"/>
+
+</svg>
