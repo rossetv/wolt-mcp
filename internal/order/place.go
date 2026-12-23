@@ -101,6 +101,7 @@ type Purchaser interface {
 	Purchase(ctx context.Context, tok string, r wolt.PurchaseRequest) wolt.Outcome
 	OrderByID(ctx context.Context, tok, id string) (*wolt.Tracking, error)
 	HistoryPage(ctx context.Context, tok string, limit int) ([]wolt.Order, bool, error)
+	FailedOrders(ctx context.Context, tok string, since time.Time, limit int) ([]wolt.FailedOrder, error)
 	DeleteBaskets(ctx context.Context, tok string, ids []string) error
 }
 
@@ -715,8 +716,8 @@ func (p *Placer) settleOpen(ctx context.Context, account string, a accounts.Atte
 			return nil, basketLeft(verb, placed, err)
 		}
 		return &settledAttempt{placed, end.another}, nil
-	case t.StatusCode == "rejected" || t.StatusCode == "cancelled":
-		if _, err := p.settle(account, a.Key, false, "the order's details show it rejected or cancelled", ""); err != nil {
+	case wolt.NotOrdered(t.StatusCode):
+		if _, err := p.settle(account, a.Key, false, "the order's details show it rejected, cancelled or not paid", ""); err != nil {
 			return nil, unrecorded(verb)
 		}
 		return nil, nil
@@ -804,7 +805,7 @@ func (p *Placer) namedOrderGone(ctx context.Context, account string, a accounts.
 	case madeWellBefore(t, a):
 		// Sent after its start was recorded, the unclear order cannot be this one: Wolt named an earlier one.
 		return nil
-	case (t.StoreID == a.Store || t.StoreID == "") && t.StatusCode != "rejected" && t.StatusCode != "cancelled":
+	case (t.StoreID == a.Store || t.StoreID == "") && !wolt.NotOrdered(t.StatusCode):
 		reason := "Wolt has " + named("order", a.OrderID) + ", which it named for the unclear order"
 		if datedToAttempt(t, a) {
 			return &Refusal{Verb: VerbResolve, Reason: reason,
@@ -929,7 +930,7 @@ func (p *Placer) noLaterOrder(ctx context.Context, account string, a accounts.At
 				}
 				where = " at this store"
 			}
-			if t.StatusCode != "rejected" && t.StatusCode != "cancelled" {
+			if !wolt.NotOrdered(t.StatusCode) {
 				if t.PlacedAt.IsZero() {
 					if ok, err := cannotTell(i, "a date"); !ok {
 						return err
@@ -1113,9 +1114,51 @@ func (p *Placer) send(ctx context.Context, account, code string, q Quote, seen a
 		return Result{Status: StatusUnknown, OrderID: id, Reason: out.Reason, Notes: []string{unknownNote}}, nil
 	default:
 		p.finish(account, key, accounts.AttemptFailed, "", out.Reason)
+		if f := p.failedPayment(dctx, account, q, started); f != nil {
+			return paymentFailed(out.Reason, *f), nil
+		}
 		return Result{Status: StatusNeedsApp, Reason: out.Reason, Notes: []string{
 			"Nothing was ordered. Finish this order in the Wolt app."}}, nil
 	}
+}
+
+// failedPayment is the order that Wolt made of a refused one and could not take the payment for; nil when
+// there is none, or it cannot be told.
+func (p *Placer) failedPayment(ctx context.Context, account string, q Quote, started time.Time) *wolt.FailedOrder {
+	var found []wolt.FailedOrder
+	err := p.session(ctx, account, func(ctx context.Context, tok string) (err error) {
+		found, err = p.Wolt.FailedOrders(ctx, tok, started.Add(-ownClockSkew), 1)
+		return err
+	})
+	if err != nil {
+		slog.Warn("order: could not look up why an order failed", "account", accounts.ShortID(account), "error", err)
+		return nil
+	}
+	if len(found) == 0 || found[0].StoreID != q.StoreID || found[0].Total != q.Total {
+		return nil
+	}
+	return &found[0]
+}
+
+// paymentFailed is the answer for an order that Wolt made and could not take the payment for.
+func paymentFailed(why string, f wolt.FailedOrder) Result {
+	switch {
+	case why == "":
+		why = f.Reason
+	case f.Reason != "" && f.Reason != why:
+		why += ": " + f.Reason
+	}
+	note := "Wolt made this order"
+	if f.Number != "" {
+		note = "Wolt made this order, number " + f.Number + ","
+	}
+	note += " but the payment failed"
+	if f.Provider != "" {
+		note += " at the payment provider " + f.Provider
+	}
+	return Result{Status: StatusNeedsApp, Reason: why, Notes: []string{note + ". Nothing was ordered.",
+		"Tell the person this, and do not simply try again: every try is another payment attempt with the same card. " +
+			"They can finish the order in the Wolt app, and if it fails there too, ask Wolt's support about that order."}}
 }
 
 // settledAsPlaced answers a send that ended unclear for an order already recorded as placed.

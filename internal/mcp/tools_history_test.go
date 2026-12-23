@@ -77,6 +77,39 @@ func TestOrderHistoryShowsItemsAndLiveStateOnlyForOrdersOnTheirWay(t *testing.T)
 	}
 }
 
+func TestOrderHistoryTellsFailedPaymentsApartFromOrders(t *testing.T) {
+	t.Parallel()
+	var srv *devwolt.Server
+	broken := false
+	e, _, _ := historyWorld(t, true, func(s *devwolt.Server) http.Handler {
+		srv = s
+		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			if broken && r.URL.Path == "/order-tracking-api/v1/order_history/" {
+				w.WriteHeader(http.StatusBadGateway)
+				return
+			}
+			s.ServeHTTP(w, r)
+		})
+	})
+	failed := srv.AddOrder(northsideID, map[string]int{milkID: 1}, devwolt.StatusUnpaid, time.Now())
+	srv.AddOrder(northsideID, map[string]int{milkID: 1}, devwolt.StatusUnpaid, time.Now().Add(-8*24*time.Hour))
+	out, said, err := orderHistory(t.Context(), e.c, historyIn{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	h := out.(historyOut)
+	if len(h.Orders) != 2 || len(h.Failed) != 1 || !strings.Contains(said, "payment of 1 order(s) failed") {
+		t.Fatalf("%+v said %q", h, said)
+	}
+	if f := h.Failed[0]; f.OrderID != failed || f.Number != "512" || f.Provider != "devpay" || f.Untrusted.Text != "Payment authorization failed" || f.Total == nil {
+		t.Errorf("failed = %+v", f)
+	}
+	broken = true
+	if out, said, err = orderHistory(t.Context(), e.c, historyIn{}); err != nil || len(out.(historyOut).Orders) != 2 || !strings.Contains(said, "could not be read") {
+		t.Errorf("%+v said %q, %v", out, said, err)
+	}
+}
+
 func TestOrderHistoryHonoursTheLimit(t *testing.T) {
 	t.Parallel()
 	e, _, _ := historyEnv(t)

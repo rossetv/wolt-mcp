@@ -140,6 +140,12 @@ func (w *world) HistoryPage(ctx context.Context, tok string, limit int) ([]wolt.
 	}
 	return hist, more, err
 }
+func (w *world) FailedOrders(ctx context.Context, tok string, since time.Time, limit int) ([]wolt.FailedOrder, error) {
+	if w.lookupFails {
+		return nil, &wolt.TransientError{Reason: "status 503"}
+	}
+	return w.c.FailedOrders(ctx, tok, since, limit)
+}
 func (w *world) DeleteBaskets(ctx context.Context, tok string, ids []string) error {
 	if w.deleteRefused != nil {
 		return w.deleteRefused
@@ -368,6 +374,44 @@ func TestACardConfirmationIsLeftToTheAppAndNotRetried(t *testing.T) {
 		}
 		if !w.basketLeft(t, northside) {
 			t.Fatalf("mode %d: the basket went", mode)
+		}
+	}
+}
+
+func TestAFailedPaymentSaysWhyAndWhichOrderAndKeepsTheBasket(t *testing.T) {
+	w := newWorld(t)
+	w.fake.SetPurchaseMode(devwolt.PurchaseUnpaid)
+	res, err := w.place(w.milkOrder(t))
+	notes := strings.Join(res.Notes, " ")
+	if err != nil || res.Status != StatusNeedsApp || res.OrderID != "" || res.Reason != "failed to process card: Payment authorization failed" ||
+		!strings.Contains(notes, "number 512") || !strings.Contains(notes, "devpay") || !strings.Contains(notes, "do not simply try again") {
+		t.Fatalf("%+v, %v", res, err)
+	}
+	if a := w.acc.attempts(); len(a) != 1 || a[0].State != accounts.AttemptFailed || !w.basketLeft(t, northside) {
+		t.Fatalf("attempts = %+v", a)
+	}
+}
+
+// Another order's failed payment, or one that cannot be looked up, says nothing of this one.
+func TestAFailedOrderIsExplainedOnlyByItsOwnPayment(t *testing.T) {
+	for name, set := range map[string]func(*world){
+		"another store": func(w *world) { w.fake.AddOrder(cornerID, map[string]int{beer: 6}, devwolt.StatusUnpaid, time.Now()) },
+		"another total": func(w *world) { w.fake.AddOrder(northside, map[string]int{milk: 7}, devwolt.StatusUnpaid, time.Now()) },
+		"an earlier order": func(w *world) {
+			w.fake.AddOrder(northside, map[string]int{milk: 8}, devwolt.StatusUnpaid, noon.Add(-time.Hour))
+		},
+		"no look-up": func(w *world) {
+			w.fake.SetPurchaseMode(devwolt.PurchaseUnpaid)
+			w.lookupFails = true
+		},
+	} {
+		w := newWorld(t)
+		w.fake.SetPurchaseMode(devwolt.PurchaseRefused)
+		q := w.milkOrder(t)
+		set(w)
+		res, err := w.place(q)
+		if err != nil || res.Status != StatusNeedsApp || strings.Contains(strings.Join(res.Notes, " "), "512") {
+			t.Errorf("%s: %+v, %v", name, res, err)
 		}
 	}
 }
@@ -762,6 +806,7 @@ func TestResolvingAsNotOrderedLooksAtTheHistoryForALaterLiveOrder(t *testing.T) 
 		"an order Wolt dates minutes before it":     {noon.Add(-9 * time.Minute), devwolt.StatusReceived, true},
 		"a cancelled order after the attempt":       {noon.Add(time.Minute), "cancelled", false},
 		"a rejected order after the attempt":        {noon.Add(time.Minute), "rejected", false},
+		"an unpaid order after the attempt":         {noon.Add(time.Minute), "deferred_payment_failed", false},
 		"a status that is not one Wolt is known by": {noon.Add(time.Minute), "mystery", true},
 	} {
 		t.Run(name, func(t *testing.T) {
@@ -875,6 +920,20 @@ func TestResolvingWithNothingUnclearIsRefused(t *testing.T) {
 		refusedAs(t, err, VerbResolve, "check order_history and the Wolt app before ordering here again")
 	}
 	if a := w.acc.attempts(); len(a) != 1 || a[0].State != accounts.AttemptPlaced {
+		t.Fatalf("attempts = %+v", a)
+	}
+}
+
+func TestAnUnclearOrderThatWasNotPaidIsSettledAsNotOrdered(t *testing.T) {
+	w := newWorld(t)
+	w.fake.SetPurchaseMode(devwolt.PurchaseCut)
+	w.answer = &wolt.Outcome{Kind: wolt.OutcomeUnknown,
+		OrderID: w.fake.AddOrder(northside, map[string]int{milk: 8}, devwolt.StatusUnpaid, noon.Add(time.Second))}
+	if res, err := w.place(w.milkOrder(t)); err != nil || res.Status != StatusUnknown {
+		t.Fatalf("%+v, %v", res, err)
+	}
+	w.prepare(t, northside)
+	if a := w.acc.attempts(); a[0].State != accounts.AttemptFailed || !w.basketLeft(t, northside) {
 		t.Fatalf("attempts = %+v", a)
 	}
 }
@@ -1363,6 +1422,7 @@ func TestNotOrderedLooksUpTheOrderWoltNamed(t *testing.T) {
 		"that order is an earlier one":   {status: devwolt.StatusReceived, before: clockSkew + time.Second},
 		"that order cannot be looked up": {status: devwolt.StatusReceived, before: time.Hour, lookupFails: true, refusal: "could not be looked up"},
 		"that order was cancelled":       {status: "cancelled", before: time.Hour},
+		"that order was not paid":        {status: "deferred_payment_failed"},
 		"that order was rejected":        {status: "rejected", before: time.Hour},
 		"Wolt knows no such order":       {},
 	} {

@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"io"
 	"net/http"
+	"net/http/httptest"
 	"sync"
 	"time"
 )
@@ -17,6 +18,7 @@ const (
 	PurchaseRefused                              // refuse with a 422
 	PurchaseTimeout                              // never answer
 	PurchaseCut                                  // drop the connection without an answer
+	PurchaseUnpaid                               // make the order, fail its payment and refuse
 )
 
 // maxKept is how many orders and received order requests the Server keeps, the newest.
@@ -87,6 +89,14 @@ func (s *Server) purchase(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusUnprocessableEntity, map[string]any{"message": "This order cannot be placed"})
 	case PurchaseCardConfirmation:
 		writeJSON(w, 200, map[string]any{"results": nil, "message": "Confirm the payment with your card issuer"})
+	case PurchaseUnpaid:
+		s.confirm(httptest.NewRecorder(), body)
+		s.set(func() {
+			if n := len(s.orders); n > 0 {
+				s.orders[n-1].status = StatusUnpaid
+			}
+		})
+		writeJSON(w, http.StatusBadRequest, map[string]any{"msg": "failed to process card"})
 	default:
 		s.confirm(w, body)
 	}

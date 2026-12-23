@@ -20,6 +20,7 @@ const (
 	StatusReceived     = "received"
 	StatusAcknowledged = "acknowledged"
 	StatusDelivered    = "delivered"
+	StatusUnpaid       = "deferred_payment_failed" // only orderHistory lists it, as at Wolt
 )
 
 // words is what the order list says for a status.
@@ -114,6 +115,9 @@ func (s *Server) ordersPage() map[string]any {
 	out := []any{}
 	for i := len(s.orders) - 1; i >= 0; i-- {
 		o := s.orders[i]
+		if o.status == StatusUnpaid {
+			continue
+		}
 		text, kind := words(o.status)
 		cta := map[string]any{"enabled": true, "link": "REORDER", "value": "Order again"}
 		if o.status != StatusDelivered {
@@ -132,6 +136,47 @@ func (s *Server) ordersPage() map[string]any {
 		})
 	}
 	return map[string]any{"orders": out, "next_page_token": nil}
+}
+
+// orderHistory answers the list that also has the orders whose payment failed, newest first.
+func (s *Server) orderHistory() map[string]any {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	out := []any{}
+	for i := len(s.orders) - 1; i >= 0; i-- {
+		o := s.orders[i]
+		total := fmt.Sprintf("EUR%d.%02d", o.total()/100, o.total()%100)
+		if o.status == StatusUnpaid {
+			total = "--"
+		}
+		out = append(out, map[string]any{
+			"purchase_id": o.id, "status": o.status, "received_at": o.placed.Format("02/01/2006, 15:04"), "venue_name": o.venue.name,
+			"total_amount": total, "is_active": o.status != StatusDelivered && o.status != StatusUnpaid, "payment_time_ts": o.placed.UnixMilli(),
+		})
+	}
+	return map[string]any{"orders": out}
+}
+
+// orderTracking answers the details of one order, with why its payment failed.
+func (s *Server) orderTracking(w http.ResponseWriter, id string) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	for _, o := range s.orders {
+		if o.id != id {
+			continue
+		}
+		d := map[string]any{
+			"order_id": o.id, "order_number": "512", "status": o.status, "currency": "EUR", "venue_id": o.venue.id, "venue_name": o.venue.name,
+			"payment_amount": o.total(), "payment_time": map[string]any{"$date": o.placed.UnixMilli()},
+			"payment_method": map[string]any{"id": cardID, "type": "card", "provider": "devpay"},
+		}
+		if o.status == StatusUnpaid {
+			d["rejection_reason"] = map[string]any{"message": "Payment authorization failed", "rejection_key": 10, "rejection_type": "customer"}
+		}
+		writeJSON(w, 200, map[string]any{"order_details": d, "expires_in_seconds": 30})
+		return
+	}
+	fail(w, http.StatusNotFound, "not_found")
 }
 
 // orderDetails answers the details of the orders named in ?purchases=a,b.

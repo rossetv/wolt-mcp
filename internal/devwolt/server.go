@@ -164,6 +164,10 @@ func route(method, p string) (host, name string, rest []string) {
 		return HostConsumer, "checkout", nil
 	case method == "GET" && p == "/order-xp/web/v1/pages/orders":
 		return HostConsumer, "orders", nil
+	case method == "GET" && p == "/order-tracking-api/v1/order_history/":
+		return HostConsumer, "orderhistory", nil
+	case method == "GET" && len(seg) == 4 && strings.HasPrefix(p, "/v2/order_details/purchase_tracking/"):
+		return HostRestaurant, "ordertracking", seg[3:]
 	case method == "GET" && p == "/v2/order_details/by_ids":
 		return HostRestaurant, "orderdetails", nil
 	case method == "POST" && p == "/v2/purchases":
@@ -244,6 +248,10 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		s.checkout(w, r)
 	case "orders":
 		writeJSON(w, 200, s.ordersPage())
+	case "orderhistory":
+		writeJSON(w, 200, s.orderHistory())
+	case "ordertracking":
+		s.orderTracking(w, rest[0])
 	case "orderdetails":
 		s.orderDetails(w, r)
 	case "purchase":

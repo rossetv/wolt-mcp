@@ -259,6 +259,11 @@ func (s *sim) newOrder(store, login string, basket basketKey) string {
 	return id
 }
 
+// FailedOrders finds none: what the gate guards does not depend on why an order failed.
+func (s *sim) FailedOrders(context.Context, string, time.Time, int) ([]wolt.FailedOrder, error) {
+	return nil, nil
+}
+
 func (s *sim) Purchase(_ context.Context, tok string, r wolt.PurchaseRequest) wolt.Outcome {
 	s.mu.Lock()
 	defer s.mu.Unlock()

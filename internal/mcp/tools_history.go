@@ -15,6 +15,9 @@ const (
 	defaultOrders = 5
 	maxOrders     = 20
 	maxLive       = 10 // orders on their way whose live state is read in one answer
+	maxFailed     = 3  // failed payments told in one answer
+
+	failedFor = 7 * 24 * time.Hour // how far back failed payments are told
 )
 
 func registerHistory(r *registry) {
@@ -25,6 +28,7 @@ func registerHistory(r *registry) {
 			"An order's store field is what search_items and update_basket take as store. "+
 			"placed is in local time with no zone named. placed_utc, which matches the UTC times in order messages, "+
 			"is given for orders on their way; track_order with its id gives it for other orders Wolt still follows. "+
+			"payment_failed lists orders of the last week that Wolt made but could not take the payment for: nothing comes of those. "+
 			"A problem field says what is missing from an order.", orderHistory)
 	readTool(r, "track_order",
 		"Check an order's live status in Wolt's words, its expected arrival, the delivery code the courier asks for, "+
@@ -61,7 +65,7 @@ type orderView struct {
 }
 
 func isOnItsWay(t *wolt.Tracking) bool {
-	return t.StatusCode != "delivered" && t.StatusCode != "rejected" && t.StatusCode != "cancelled"
+	return t.StatusCode != "delivered" && !wolt.NotOrdered(t.StatusCode)
 }
 
 // live adds what Wolt knows about an order on its way.
@@ -164,7 +168,33 @@ func isNotFound(err error) bool {
 const noList = "Wolt gave no list of orders, so nothing can be told from this: look in the Wolt app."
 
 type historyOut struct {
-	Orders []orderView `json:"orders"`
+	Orders []orderView  `json:"orders"`
+	Failed []failedView `json:"payment_failed,omitempty"`
+}
+
+// failedView is an order that Wolt made and could not take the payment for.
+type failedView struct {
+	OrderID   string    `json:"order_id"`
+	Number    string    `json:"order_number,omitempty"` // what Wolt's support knows it by
+	StoreID   string    `json:"store_id,omitempty"`
+	PlacedUTC string    `json:"placed_utc"`
+	Total     *Money    `json:"total,omitempty"`
+	Provider  string    `json:"payment_provider,omitempty"`
+	Untrusted Untrusted `json:"untrusted"` // the store's name, and why in Wolt's words
+}
+
+func failedOrders(ctx context.Context, d *Deps, tok string) ([]failedView, error) {
+	all, err := d.Wolt.FailedOrders(ctx, tok, time.Now().Add(-failedFor), maxFailed)
+	views := make([]failedView, 0, len(all))
+	for _, f := range all {
+		v := failedView{OrderID: f.ID, Number: f.Number, StoreID: f.StoreID, Provider: f.Provider,
+			PlacedUTC: f.PlacedAt.Format("2006-01-02 15:04 UTC"), Untrusted: Untrusted{Name: shortened(f.StoreName), Text: shortened(f.Reason)}}
+		if m, err := money(f.Total); err == nil && f.Total.Amount > 0 {
+			v.Total = &m
+		}
+		views = append(views, v)
+	}
+	return views, err
 }
 
 func orderHistory(ctx context.Context, c *Call, in historyIn) (any, string, error) {
@@ -175,7 +205,7 @@ func orderHistory(ctx context.Context, c *Call, in historyIn) (any, string, erro
 	limit = min(limit, maxOrders)
 	d := c.Deps()
 	out := historyOut{Orders: []orderView{}}
-	more := false
+	more, failedNote := false, ""
 	err := c.Session(ctx, func(ctx context.Context, tok string) error {
 		out.Orders = out.Orders[:0]
 		all, older, err := d.Wolt.HistoryPage(ctx, tok, limit)
@@ -205,6 +235,15 @@ func orderHistory(ctx context.Context, c *Call, in historyIn) (any, string, erro
 			}
 			out.Orders = append(out.Orders, v)
 		}
+		out.Failed, err = failedOrders(ctx, d, tok)
+		switch {
+		case stopsOrders(err):
+			return err
+		case err != nil:
+			failedNote = " Whether the payment of an order failed lately could not be read."
+		case len(out.Failed) > 0:
+			failedNote = fmt.Sprintf(" The payment of %d order(s) failed lately, so nothing comes of them: see payment_failed.", len(out.Failed))
+		}
 		return nil
 	})
 	if err != nil {
@@ -212,13 +251,13 @@ func orderHistory(ctx context.Context, c *Call, in historyIn) (any, string, erro
 	}
 	if len(out.Orders) == 0 {
 		if more {
-			return out, noList, nil
+			return out, noList + failedNote, nil
 		}
-		return out, "There are no orders yet.", nil
+		return out, "There are no orders yet." + failedNote, nil
 	}
 	return out, fmt.Sprintf("%d order(s), newest first. To order the same again, pass the item ids and quantities (grams for items sold by weight) to update_basket. "+
 		"The placed times are local, with no zone named; order messages use UTC. placed_utc gives that "+
-		"for orders on their way; for other orders Wolt still follows, track_order with its id gives it.", len(out.Orders)) + countNote(out.Orders), nil
+		"for orders on their way; for other orders Wolt still follows, track_order with its id gives it.", len(out.Orders)) + failedNote + countNote(out.Orders), nil
 }
 
 type trackIn struct {
