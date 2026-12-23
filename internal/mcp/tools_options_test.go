@@ -197,6 +197,66 @@ func TestARepricedLineIsToldWithBothAmounts(t *testing.T) {
 	}
 }
 
+// viewed is the one basket at the test store as view_baskets shows it.
+func viewed(t *testing.T, c *Call) basketView {
+	t.Helper()
+	out, _, err := viewBaskets(t.Context(), c, viewIn{Store: updStore})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return out.(viewOut).Baskets[0]
+}
+
+func TestALineWhoseOptionPriceRoseSaysBothAmountsUntilItTakesTodaysPrice(t *testing.T) {
+	t.Parallel()
+	fake := devwolt.New(devwolt.Options{})
+	c := updEnvVia(t, &updAccounts{}, fake)
+	line := runUpdate(t, c, UpdateLine{ItemID: comboID, Quantity: qty(1), Options: comboPicks(comboOption+"02", drinkSprite, comboOption+"09")}).Results[0].Line
+	if b := viewed(t, c); b.Lines[0].PriceChanged != "" || b.Message != "" {
+		t.Errorf("unchanged line: %q, basket %q", b.Lines[0].PriceChanged, b.Message)
+	}
+	fake.SetOptionPrice(comboOption+"09", 30000)
+	b := viewed(t, c)
+	if said := b.Lines[0].PriceChanged; !strings.Contains(said, "it was EUR 4530.00 and is EUR 4600.00 today") || !strings.Contains(said, "update_basket") {
+		t.Errorf("line: %q", said)
+	}
+	if !strings.Contains(b.Message, "old price") || b.Lines[0].Price.Amount != "4530.00" || !b.Priced {
+		t.Errorf("basket: %q, line price %v, priced %v", b.Message, b.Lines[0].Price, b.Priced)
+	}
+
+	// A change to another line still quotes a total, so its text must say that the total is old.
+	out, said, err := updateBasket(t.Context(), c, UpdateIn{Store: updStore, Lines: []UpdateLine{{ItemID: updMilk, Quantity: qty(1)}}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if msg := out.(updateOut).Basket.Message; !strings.Contains(said, "Total ") || msg == "" || !strings.Contains(said, msg) {
+		t.Errorf("said %q, message %q", said, msg)
+	}
+
+	after := runUpdate(t, c, UpdateLine{Line: line}).Basket
+	if slices.ContainsFunc(after.Lines, func(l lineView) bool { return l.PriceChanged != "" }) || after.Message != "" {
+		t.Errorf("still warned: %+v", after)
+	}
+}
+
+func TestADishPriceRiseIsSaidForTheWholeLineAndAPlainItemsIsNot(t *testing.T) {
+	t.Parallel()
+	fake := devwolt.New(devwolt.Options{})
+	c := updEnvVia(t, &updAccounts{}, fake)
+	runUpdate(t, c, UpdateLine{ItemID: comboID, Quantity: qty(2), Options: comboPicks(comboOption+"02", drinkSprite, comboOption+"09")},
+		UpdateLine{ItemID: updMilk, Quantity: qty(1)})
+	fake.SetItemPrice(comboID, 440000)
+	fake.SetItemPrice(updMilk, 999)
+	for _, l := range viewed(t, c).Lines {
+		switch {
+		case l.ID == comboID && !strings.Contains(l.PriceChanged, "it was EUR 9060.00 and is EUR 9260.00 today"):
+			t.Errorf("combo: %q", l.PriceChanged)
+		case l.ID == updMilk && l.PriceChanged != "":
+			t.Errorf("milk: %q", l.PriceChanged)
+		}
+	}
+}
+
 func TestAnOptionTheStoreDroppedIsShownAndItsLineExplained(t *testing.T) {
 	t.Parallel()
 	fake := devwolt.New(devwolt.Options{})

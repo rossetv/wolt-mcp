@@ -127,7 +127,8 @@ func registerUpdate(r *registry) {
 			"An item with needs_options takes options too: read them with item_options and ask the person first, unless they have chosen or said to take the usual; [] is none wanted. "+
 			"The same options again set that line's quantity, others add a line. "+
 			"By line: change its quantity or its options (the full new set); without a quantity it keeps its own, and the line alone takes today's price. "+
-			"Lines not named stay. Prices come only from Wolt. The answer says what happened to each line and shows the basket with Wolt's bill. "+
+			"Lines not named stay. Prices come only from Wolt. The answer says what happened to each line and shows the basket with Wolt's bill; "+
+			"tell the person when a line has price_changed. "+
 			"It changes the basket only; the person reviews and pays in the Wolt app.",
 		true, updateBasket)
 }
@@ -274,7 +275,8 @@ func updateAnswer(ctx context.Context, c *Call, store string, asked []shop.Outco
 	}
 	if view.Total != nil {
 		said += " Total " + view.Total.String() + "."
-	} else {
+	}
+	if view.Message != "" {
 		said += " " + view.Message
 	}
 	return out, said + warning, nil
