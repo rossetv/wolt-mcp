@@ -3,11 +3,13 @@ package wolt
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"net/http"
 	"net/url"
 	"strings"
 	"time"
 	"unicode"
+	"unicode/utf8"
 )
 
 const (
@@ -99,20 +101,54 @@ func (c *Client) HistoryPage(ctx context.Context, tok string, limit int) ([]Orde
 		limit = defaultHistory
 	}
 	limit = min(limit, maxHistory)
-	var out struct {
-		Orders []wireOrder     `json:"orders"`
-		Next   json.RawMessage `json:"next_page_token"`
-	}
-	err := c.Do(ctx, Request{Method: http.MethodGet, Host: HostConsumer, Path: "/order-xp/web/v1/pages/orders", Token: tok, appLocale: true}, &out)
+	p, err := c.OrdersPage(ctx, tok, "")
 	if err != nil {
 		return nil, false, err
 	}
 	// A full page counts as cut off even when Wolt names no next one, and an answer without its list
 	// says nothing about older orders.
+	more := !p.Listed || len(p.Orders) >= limit || p.Older
+	return p.Orders[:min(limit, len(p.Orders))], more, nil
+}
+
+// maxPageToken bounds the name of a page of orders, which Wolt writes and a caller hands back.
+const maxPageToken = 1024
+
+// ErrPageToken means a page of orders was asked for by a name that cannot be one of Wolt's.
+var ErrPageToken = errors.New("wolt: not a page of orders")
+
+// OrdersPage is one page of the person's orders as Wolt cuts them, newest first.
+type OrdersPage struct {
+	Orders []Order
+	Listed bool   // false when the answer had no list, which says nothing about the orders
+	Older  bool   // Wolt names a page of older orders
+	Next   string // that page's name for OrdersPage; empty when there is none, or it cannot be passed on
+}
+
+// OrdersPage reads the page of orders that page names; "" names the latest ones.
+func (c *Client) OrdersPage(ctx context.Context, tok, page string) (OrdersPage, error) {
+	if page != "" && !pageToken(page) {
+		return OrdersPage{}, ErrPageToken
+	}
+	var q url.Values
+	if page != "" {
+		q = url.Values{"page_token": {page}}
+	}
+	var out struct {
+		Orders []wireOrder     `json:"orders"`
+		Next   json.RawMessage `json:"next_page_token"`
+	}
+	err := c.Do(ctx, Request{Method: http.MethodGet, Host: HostConsumer, Path: "/order-xp/web/v1/pages/orders", Query: q, Token: tok, appLocale: true}, &out)
+	if err != nil {
+		return OrdersPage{}, err
+	}
 	next := string(out.Next)
-	more := out.Orders == nil || len(out.Orders) >= limit || (next != "" && next != "null" && next != `""`)
-	res := make([]Order, 0, min(limit, len(out.Orders)))
-	for _, w := range out.Orders[:min(limit, len(out.Orders))] {
+	res := OrdersPage{Orders: make([]Order, 0, len(out.Orders)), Listed: out.Orders != nil,
+		Older: next != "" && next != "null" && next != `""`}
+	if s := ""; json.Unmarshal(out.Next, &s) == nil && pageToken(s) {
+		res.Next = s
+	}
+	for _, w := range out.Orders {
 		o := Order{ID: w.ID, StoreID: w.Venue.ID, StoreSlug: w.Venue.Slug, StoreName: w.Venue.Name,
 			Placed: w.Time, Status: w.Status.Value, StatusCode: w.Telemetry.Type,
 			Active: w.CTA != nil && w.CTA.Enabled && w.CTA.Link == "ORDER_TRACKING",
@@ -124,9 +160,17 @@ func (c *Client) HistoryPage(ctx context.Context, tok string, limit int) ([]Orde
 			}
 			o.Items = append(o.Items, item)
 		}
-		res = append(res, o)
+		res.Orders = append(res.Orders, o)
 	}
-	return res, more, nil
+	return res, nil
+}
+
+// pageToken reports whether s can name a page of orders: bounded text without control characters.
+func pageToken(s string) bool {
+	if s == "" || len(s) > maxPageToken || !utf8.ValidString(s) {
+		return false
+	}
+	return !strings.ContainsFunc(s, unicode.IsControl)
 }
 
 // currencyOf reads the currency code a formatted total starts with, such as "EUR" in "EUR12.50".

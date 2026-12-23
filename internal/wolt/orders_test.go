@@ -246,3 +246,45 @@ func TestOnlyCalledRoutesAreAllowed(t *testing.T) {
 		t.Fatal("a route no code calls is allowed")
 	}
 }
+
+func TestOrdersPageAsksForTheOlderPageByTheNameWoltGave(t *testing.T) {
+	var asked []string
+	c := testClient(t, func(w http.ResponseWriter, r *http.Request) {
+		asked = append(asked, r.URL.RawQuery)
+		if r.URL.Query().Get("page_token") == "" {
+			_, _ = w.Write([]byte(`{"orders":[{"purchase_id":"` + activeID + `"}],"next_page_token":"p 2/=&x"}`))
+			return
+		}
+		_, _ = w.Write([]byte(`{"orders":[{"purchase_id":"` + doneID + `"}],"next_page_token":null}`))
+	})
+	first, err := c.OrdersPage(context.Background(), "tok", "")
+	if err != nil || !first.Listed || !first.Older || first.Next != "p 2/=&x" || first.Orders[0].ID != activeID {
+		t.Fatalf("first = %+v, %v", first, err)
+	}
+	second, err := c.OrdersPage(context.Background(), "tok", first.Next)
+	if err != nil || second.Older || second.Next != "" || second.Orders[0].ID != doneID {
+		t.Fatalf("second = %+v, %v", second, err)
+	}
+	if len(asked) != 2 || asked[0] != "" || asked[1] != "page_token=p+2%2F%3D%26x" {
+		t.Fatalf("asked %q", asked)
+	}
+}
+
+func TestOrdersPageFollowsOnlyAPageNameItCanPassOn(t *testing.T) {
+	for next, followed := range map[string]bool{`"abc"`: true, `7`: false, `{"page":2}`: false, `"a\u0000b"`: false,
+		`"` + strings.Repeat("a", maxPageToken+1) + `"`: false} {
+		c := testClient(t, func(w http.ResponseWriter, _ *http.Request) {
+			_, _ = w.Write([]byte(`{"orders":[],"next_page_token":` + next + `}`))
+		})
+		p, err := c.OrdersPage(context.Background(), "tok", "")
+		if err != nil || !p.Older || (p.Next != "") != followed {
+			t.Errorf("%.20s: page = %+v, %v", next, p, err)
+		}
+	}
+	c := testClient(t, func(http.ResponseWriter, *http.Request) { t.Error("a request left") })
+	for _, page := range []string{"a\nb", strings.Repeat("a", maxPageToken+1), "\xff"} {
+		if _, err := c.OrdersPage(context.Background(), "tok", page); !errors.Is(err, ErrPageToken) {
+			t.Errorf("%.10q: err = %v", page, err)
+		}
+	}
+}
