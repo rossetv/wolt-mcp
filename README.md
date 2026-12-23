@@ -35,7 +35,7 @@ claude mcp add wolt --scope user -- "$PWD/bin/wolt-mcp" stdio
 
 Link the Wolt account you already order with. Wolt treats a second account as a duplicate and can ban you for it. Prefer the sign-in link: it gives this server a sign-in of its own. Pasting a browser's `__wrtoken` cookie instead uses up that browser's sign-in, so close Wolt there and do not open it again in that browser, or Wolt may end the link.
 
-On your own computer, Wolt sees a desktop Chrome on a Mac, the one built into this version of the server; there is no setting for it.
+On your own computer, Wolt sees a desktop Chrome on a Mac, the one built into this version of the server, in your computer's time zone; there is no setting for it.
 
 In Claude Desktop, add it to the config file instead: the command is the full path of `bin/wolt-mcp`, with the argument `stdio`.
 

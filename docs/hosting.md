@@ -35,7 +35,7 @@ Linking records the browser you link from: user agent, language, screen size, co
 
 The site has one script, which it serves itself, only because screen size, colour depth and time zone can't be read without one. It runs no inline script and none from another host. If your browser blocks it, those three are a standard browser's.
 
-The **Browser** section of your page shows what is recorded. **Use the browser I'm in now** replaces it, say after a browser update, a clock change, or a move from computer to phone. Linking again on the site records the browser you are in too. If you linked before the server recorded browsers, Wolt sees a standard one until you press that button; you don't have to link again.
+The **Browser** section of your page shows what is recorded. **Use the browser I'm in now** replaces it, say after a browser update, a clock change, or a move from computer to phone. Linking again on the site records the browser you are in too. If you linked before the server recorded browsers, Wolt sees a standard one until you press that button; you don't have to link again. The standard one is a desktop Chrome on a Mac, the version built into this release of the server, in the server's time zone (UTC in most containers); there is no setting for it.
 
 The server still connects differently from a browser, so a careful check can tell them apart.
 
