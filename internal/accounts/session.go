@@ -1,6 +1,7 @@
 package accounts
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -432,24 +433,25 @@ func (s *Sessions) expire(id, refused string) (changed, notLinked bool, err erro
 }
 
 // LinkWithSignInLink links the account from a pasted sign-in link. The link is only parsed, never opened.
-func (s *Sessions) LinkWithSignInLink(ctx context.Context, id, link string) error {
+// b, when given and usable, is the browser the person links from: it is recorded, and Wolt sees it.
+func (s *Sessions) LinkWithSignInLink(ctx context.Context, id, link string, b *Browser) error {
 	token, err := wolt.ParseSignInLink(link)
 	if err != nil {
 		return fmt.Errorf("%w: %w", ErrBadLink, err)
 	}
-	return s.link(ctx, id, func(ctx context.Context) (wolt.Tokens, error) { return s.wolt.ExchangeSignInToken(ctx, token) })
+	return s.link(ctx, id, b, func(ctx context.Context) (wolt.Tokens, error) { return s.wolt.ExchangeSignInToken(ctx, token) })
 }
 
-// LinkWithCookie links the account from a pasted __wrtoken cookie value.
-func (s *Sessions) LinkWithCookie(ctx context.Context, id, cookie string) error {
+// LinkWithCookie links the account from a pasted __wrtoken cookie value; b is as for LinkWithSignInLink.
+func (s *Sessions) LinkWithCookie(ctx context.Context, id, cookie string, b *Browser) error {
 	refresh, err := wolt.ParseRefreshCookie(cookie)
 	if err != nil {
 		return fmt.Errorf("%w: %w", ErrBadCookie, err)
 	}
-	return s.link(ctx, id, func(ctx context.Context) (wolt.Tokens, error) { return s.wolt.Refresh(ctx, refresh) })
+	return s.link(ctx, id, b, func(ctx context.Context) (wolt.Tokens, error) { return s.wolt.Refresh(ctx, refresh) })
 }
 
-func (s *Sessions) link(ctx context.Context, id string, exchange func(context.Context) (wolt.Tokens, error)) error {
+func (s *Sessions) link(ctx context.Context, id string, b *Browser, exchange func(context.Context) (wolt.Tokens, error)) error {
 	rec, err := s.store.Get(id)
 	if err != nil {
 		return err
@@ -467,7 +469,14 @@ func (s *Sessions) link(ctx context.Context, id string, exchange func(context.Co
 		return err
 	}
 	defer done()
-	ctx = s.withIdentity(ctx, rec.Browser, clientID)
+	var recorded *Browser
+	if b != nil {
+		if clean, ok := CleanBrowser(*b); ok {
+			clean.RecordedAt = s.cfg.Now()
+			recorded = &clean
+		}
+	}
+	ctx = s.withIdentity(ctx, cmp.Or(recorded, rec.Browser), clientID)
 	t, err := exchange(ctx)
 	if errors.Is(err, wolt.ErrSignedOut) {
 		return ErrLinkRefused
@@ -500,6 +509,9 @@ func (s *Sessions) link(ctx context.Context, id string, exchange func(context.Co
 		r.Settings.AddressID, r.Settings.AddressName = "", ""
 		r.Settings.CardID, r.Settings.CardLabel = "", ""
 		r.ClientID, r.Pasted = clientID, nil
+		if recorded != nil {
+			r.Browser = recorded
+		}
 		if !s.cfg.KeepOrdering {
 			r.Settings.Ordering = false
 		}

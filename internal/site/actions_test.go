@@ -50,10 +50,10 @@ func (l *fakeLinker) note(call string, err error) error {
 	return err
 }
 
-func (l *fakeLinker) LinkWithSignInLink(_ context.Context, id, v string) error {
+func (l *fakeLinker) LinkWithSignInLink(_ context.Context, id, v string, _ *accounts.Browser) error {
 	return l.note("link:"+id+":"+v, l.err)
 }
-func (l *fakeLinker) LinkWithCookie(_ context.Context, id, v string) error {
+func (l *fakeLinker) LinkWithCookie(_ context.Context, id, v string, _ *accounts.Browser) error {
 	return l.note("cookie:"+id+":"+v, l.err)
 }
 func (l *fakeLinker) ChooseAddress(_ context.Context, id, v string) error {

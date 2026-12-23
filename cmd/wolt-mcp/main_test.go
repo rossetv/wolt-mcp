@@ -82,6 +82,15 @@ func TestLinkReadsStandardInputAndMakesTheKeyFile(t *testing.T) {
 	}
 }
 
+func TestLinkSaysWhichWoltAccountToLinkBeforeItReadsTheLink(t *testing.T) {
+	localEnv(t)
+	var out bytes.Buffer
+	_ = run(t.Context(), []string{"link"}, strings.NewReader(" \n"), &out, quiet)
+	if !strings.Contains(out.String(), "Link the Wolt account you already order with. Wolt treats a second account as a duplicate and can ban you for it.") {
+		t.Fatalf("got %q", out.String())
+	}
+}
+
 func TestLinkTakesNothingFromTheArguments(t *testing.T) {
 	localEnv(t)
 	err := run(t.Context(), []string{"link", "https://wolt.com/en/me/magic_login?token=" + devwolt.DevSignInToken}, strings.NewReader(""), io.Discard, quiet)
@@ -411,7 +420,7 @@ func TestStoppingTheServerStoresARenewalUnderWay(t *testing.T) {
 	if err := app.Store.Create(id, time.Now()); err != nil {
 		t.Fatal(err)
 	}
-	if err := app.Sessions.LinkWithCookie(t.Context(), id, devwolt.DevRefreshToken); err != nil {
+	if err := app.Sessions.LinkWithCookie(t.Context(), id, devwolt.DevRefreshToken, nil); err != nil {
 		t.Fatal(err)
 	}
 	old := stale(t, app.Store, id)

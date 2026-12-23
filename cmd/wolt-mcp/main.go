@@ -414,6 +414,9 @@ func link(ctx context.Context, in io.Reader, out io.Writer, log *slog.Logger) er
 	if err := canOpen(cfg, checked.Store); err != nil {
 		return err
 	}
+	if _, err := fmt.Fprintln(out, "Link the Wolt account you already order with. Wolt treats a second account as a duplicate and can ban you for it."); err != nil {
+		return err
+	}
 	if _, err := fmt.Fprintln(out, "Paste the sign-in link, or the value of the __wrtoken cookie, then press Enter and Ctrl-D."); err != nil {
 		return err
 	}
@@ -449,7 +452,7 @@ func link(ctx context.Context, in io.Reader, out io.Writer, log *slog.Logger) er
 			defer close(told)
 			_, _ = fmt.Fprintln(out, "The command will stop when Wolt has answered: the sign-in value works once only.")
 		})
-		err := do(ctx, accounts.LocalID, pasted)
+		err := do(ctx, accounts.LocalID, pasted, nil)
 		if !unhook() {
 			<-told
 		}

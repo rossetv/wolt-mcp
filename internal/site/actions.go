@@ -18,8 +18,8 @@ const maxForm = 16 << 10
 
 // Linker is what the forms need from the sessions: *accounts.Sessions fits.
 type Linker interface {
-	LinkWithSignInLink(ctx context.Context, id, link string) error
-	LinkWithCookie(ctx context.Context, id, cookie string) error
+	LinkWithSignInLink(ctx context.Context, id, link string, b *accounts.Browser) error
+	LinkWithCookie(ctx context.Context, id, cookie string, b *accounts.Browser) error
 	ChooseAddress(ctx context.Context, id, addressID string) error
 	ChooseCard(ctx context.Context, id, cardID string) error
 }
@@ -33,11 +33,11 @@ type Settings interface {
 // HandleActions adds the handlers of the page's forms.
 func (s *Site) HandleActions(l Linker, st Settings) {
 	s.Handle("POST /link", s.action("link", func(r *http.Request, id string) (string, error) {
-		err := l.LinkWithSignInLink(r.Context(), id, strings.TrimSpace(r.PostFormValue("link")))
+		err := l.LinkWithSignInLink(r.Context(), id, strings.TrimSpace(r.PostFormValue("link")), nil)
 		return linkNotice(err), err
 	}))
 	s.Handle("POST /cookie", s.action("cookie", func(r *http.Request, id string) (string, error) {
-		err := l.LinkWithCookie(r.Context(), id, strings.TrimSpace(r.PostFormValue("cookie")))
+		err := l.LinkWithCookie(r.Context(), id, strings.TrimSpace(r.PostFormValue("cookie")), nil)
 		return linkNotice(err), err
 	}))
 	s.Handle("POST /unlink", s.action("unlink", func(r *http.Request, id string) (string, error) {

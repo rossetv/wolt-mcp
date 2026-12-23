@@ -296,7 +296,7 @@ func TestWithOrderingOffABasketStillWarnsOfAnOrderThatMayHaveGoneThrough(t *test
 	if err := app.Store.Create(id, time.Now()); err != nil {
 		t.Fatal(err)
 	}
-	if err := app.Sessions.LinkWithCookie(t.Context(), id, devwolt.DevRefreshToken); err != nil {
+	if err := app.Sessions.LinkWithCookie(t.Context(), id, devwolt.DevRefreshToken, nil); err != nil {
 		t.Fatal(err)
 	}
 	if err := app.Store.Update(id, func(r *accounts.Record) error {
@@ -381,7 +381,7 @@ func TestAPreparedOrderIsPlacedOnceEvenWhenAskedTwice(t *testing.T) {
 	if err := app.Store.Create(id, time.Now()); err != nil {
 		t.Fatal(err)
 	}
-	if err := app.Sessions.LinkWithCookie(t.Context(), id, devwolt.DevRefreshToken); err != nil {
+	if err := app.Sessions.LinkWithCookie(t.Context(), id, devwolt.DevRefreshToken, nil); err != nil {
 		t.Fatal(err)
 	}
 

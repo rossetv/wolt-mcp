@@ -106,7 +106,7 @@ func TestAChoiceIsRefusedWhenTheAccountWasLinkedAgainSinceTheListWasRead(t *test
 		t.Fatal(err)
 	}
 	relink := func() {
-		if err := e.sess.LinkWithCookie(context.Background(), e.id, devwolt.DevRefreshToken); err != nil {
+		if err := e.sess.LinkWithCookie(context.Background(), e.id, devwolt.DevRefreshToken, nil); err != nil {
 			t.Error(err)
 		}
 	}
