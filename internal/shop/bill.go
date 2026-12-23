@@ -26,11 +26,11 @@ type Bill struct {
 	Items []wolt.Item `json:"-"`
 	// Subtotal is the sum of the basket's line prices.
 	Subtotal wolt.Money
-	// MinKnown is true when the store's minimum order was read. Short is how far Subtotal is
-	// below it, zero when the minimum is met.
-	MinKnown bool
-	Minimum  wolt.Money
-	Short    wolt.Money
+	// SmallOrderKnown is true when the amount under which Wolt adds a small order fee was read. Short
+	// is how far Subtotal is below it, zero when there is no such fee. Wolt takes an order under it.
+	SmallOrderKnown bool
+	SmallOrderBelow wolt.Money
+	Short           wolt.Money
 }
 
 // setPrices puts the lines in the basket and works out again what follows from their prices.
@@ -39,8 +39,8 @@ func (b *Bill) setPrices(lines []wolt.BasketItem) {
 	for _, l := range lines {
 		b.Subtotal.Amount += l.Price
 	}
-	if b.MinKnown {
-		b.Short.Amount = max(0, b.Minimum.Amount-b.Subtotal.Amount)
+	if b.SmallOrderKnown {
+		b.Short.Amount = max(0, b.SmallOrderBelow.Amount-b.Subtotal.Amount)
 	}
 }
 
@@ -54,7 +54,7 @@ func WithStorePage(ctx context.Context, info wolt.VenueInfo) context.Context {
 
 // Quote prices the basket for delivery to addr, with no payment method. A basket with no currency
 // takes the store's, and a line sold by weight takes the store's current price; the returned Bill
-// carries both. A failure of Wolt to give the bill or the minimum order leaves those parts unset and
+// carries both. A failure of Wolt to give the bill or the small-order threshold leaves those parts unset and
 // is not an error; a refused token or a cancelled context is returned, so the caller can refresh and
 // try again.
 func Quote(ctx context.Context, c *wolt.Client, tok string, b wolt.Basket, addr wolt.Address) (Bill, error) {
@@ -84,8 +84,8 @@ func Quote(ctx context.Context, c *wolt.Client, tok string, b wolt.Basket, addr 
 		}
 		bill.Basket, bill.Subtotal.Currency = b, b.Currency
 	}
-	if err == nil && info.OrderMinimum.Currency == b.Currency {
-		bill.MinKnown, bill.Minimum = true, info.OrderMinimum
+	if err == nil && info.SmallOrderBelow.Currency == b.Currency {
+		bill.SmallOrderKnown, bill.SmallOrderBelow = true, info.SmallOrderBelow
 		bill.Short.Currency = b.Currency
 		bill.setPrices(b.Items)
 	}

@@ -287,6 +287,34 @@ func TestPlaceOrdersOnceAndRemovesTheBasket(t *testing.T) {
 	}
 }
 
+func TestABasketUnderTheSmallOrderAmountIsOrderedWithItsFee(t *testing.T) {
+	w := newWorld(t)
+	w.fill(t, northside, shop.Line{ItemID: milk, Quantity: 1})
+	q := w.prepare(t, northside)
+	if q.Bill.Short.Amount == 0 {
+		t.Fatalf("the basket is not a small order: %+v", q.Bill)
+	}
+	var fee, sum int64
+	for _, r := range q.Bill.Checkout.Rows {
+		if r.Label == "Small order fee" {
+			fee = r.Amount.Amount
+		}
+		if r.Label != "Total" {
+			sum += r.Amount.Amount
+		}
+	}
+	if fee == 0 || sum != q.Total.Amount {
+		t.Fatalf("fee %d, rows add up to %d, total %+v", fee, sum, q.Total)
+	}
+	res, err := w.place(q)
+	if err != nil || res.Status != StatusPlaced || res.Charged != q.Total {
+		t.Fatalf("result = %+v, %v", res, err)
+	}
+	if n := len(w.fake.Purchases()); n != 1 {
+		t.Fatalf("%d purchases", n)
+	}
+}
+
 func TestUsingTheCodeAgainReturnsTheFirstResultAndSendsNothing(t *testing.T) {
 	w := newWorld(t)
 	q := w.milkOrder(t)
@@ -2600,11 +2628,7 @@ func TestEveryRefusalAtAStoreNamesTheOrderJustPlacedThereOnceAndDoesNotSendToThe
 		"above the limit":           {limit(500, "EUR"), "above the spending limit"},
 		"a limit in other currency": {limit(100000, "SEK"), "the spending limit is in SEK"},
 		"ordering turned off":       {func(_ *testing.T, w *world) { w.acc.rec.Settings.Ordering = false }, "ordering is turned off"},
-		"below the minimum": {func(t *testing.T, w *world) {
-			w.clear(t, northside)
-			w.fill(t, northside, shop.Line{ItemID: milk, Quantity: 1})
-		}, "minimum order"},
-		"no basket": {func(t *testing.T, w *world) { w.clear(t, northside) }, "basket"},
+		"no basket":                 {func(t *testing.T, w *world) { w.clear(t, northside) }, "basket"},
 		"Wolt refuses to price it": {func(_ *testing.T, w *world) {
 			w.fake.FailNext("/order-xp/web/v2/pages/checkout", http.StatusUnprocessableEntity)
 		}, "the bill"},

@@ -16,7 +16,7 @@ type VenueInfo struct {
 	ID              string `json:"id"`
 	Currency        string `json:"currency"`
 	Country         string `json:"country"`
-	OrderMinimum    Money  `json:"order_minimum"`
+	SmallOrderBelow Money  `json:"small_order_below"` // a basket under it pays a small order fee; it is no minimum
 	Open            bool   `json:"open"`
 	ClosesAt        string `json:"closes_at,omitempty"` // RFC 3339, when open
 	EstimateMinutes int    `json:"estimate_minutes,omitempty"`
@@ -109,7 +109,7 @@ func (c *Client) SearchStores(ctx context.Context, tok, query string, lat, lon f
 	return stores, nil
 }
 
-// VenueDynamic reads a store's opening, minimum order, estimate and fee for a delivery spot.
+// VenueDynamic reads a store's opening, small-order threshold, estimate and fee for a delivery spot.
 func (c *Client) VenueDynamic(ctx context.Context, tok, slug string, lat, lon float64) (VenueInfo, error) {
 	if err := CheckSlug(slug); err != nil {
 		return VenueInfo{}, err
@@ -138,10 +138,10 @@ func (c *Client) VenueDynamic(ctx context.Context, tok, slug string, lat, lon fl
 			Country  string `json:"country"`
 			Currency string `json:"currency"`
 			Specs    struct {
-				Fee int64 `json:"original_delivery_price"`
+				Fee         int64 `json:"original_delivery_price"`
+				NoSurcharge int64 `json:"order_minimum_no_surcharge"`
 			} `json:"delivery_specs"`
 		} `json:"venue_raw"`
-		OrderMinimum int64 `json:"order_minimum"`
 	}
 	err := c.Do(ctx, Request{Method: http.MethodGet, Host: HostConsumer, Path: "/order-xp/web/v1/venue/slug/" + slug + "/dynamic/", Query: q, Token: tok, appLocale: true}, &out)
 	if err != nil {
@@ -150,7 +150,7 @@ func (c *Client) VenueDynamic(ctx context.Context, tok, slug string, lat, lon fl
 	cur := out.Raw.Currency
 	v := VenueInfo{
 		ID: out.Venue.ID, Currency: cur, Country: out.Raw.Country,
-		OrderMinimum: Money{out.OrderMinimum, cur}, DeliveryFee: Money{out.Raw.Specs.Fee, cur},
+		SmallOrderBelow: Money{out.Raw.Specs.NoSurcharge, cur}, DeliveryFee: Money{out.Raw.Specs.Fee, cur},
 		Open: out.Venue.OpenStatus.IsOpen,
 	}
 	if v.Open {

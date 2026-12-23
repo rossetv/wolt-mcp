@@ -280,10 +280,6 @@ func (p *Preparer) build(ctx context.Context, tok, account string, v shop.Venue,
 	if err != nil {
 		return Quote{}, err
 	}
-	if bill.MinKnown && bill.Short.Amount > 0 {
-		return Quote{}, &Refusal{Reason: "the basket is below the store's minimum order",
-			Advice: "Add items with update_basket first, then prepare the order again."}
-	}
 	co := bill.Checkout
 	switch {
 	case co.PurchasingDisabled:
