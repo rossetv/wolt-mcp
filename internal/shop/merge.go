@@ -138,6 +138,7 @@ func apply(current []wolt.BasketItem, items map[string]wolt.Item, req []Line, re
 	for i, c := range current {
 		lines[i] = working{WriteLine: c.WriteLine(), was: LineID(c.ID, c.Options)}
 	}
+	rechosen := rechosen(current, req)
 	outcomes := make([]Outcome, len(req))
 	for i, r := range req {
 		switch {
@@ -146,10 +147,33 @@ func apply(current []wolt.BasketItem, items map[string]wolt.Item, req []Line, re
 		case r.LineID != "":
 			lines, outcomes[i] = changeLine(lines, items, r, i)
 		default:
-			lines, outcomes[i] = setItem(lines, items, r, i)
+			lines, outcomes[i] = setItem(lines, rechosen, items, r, i)
 		}
 	}
 	return lines, outcomes
+}
+
+// rechosen are the ids of the lines a request by line id asks to give other choices. No request by item id
+// finds those, by old choices or new, so that the order of the requests cannot lose a dish. It is so even when
+// the change is then refused: whoever asked for it did not mean that line.
+func rechosen(current []wolt.BasketItem, req []Line) map[string]bool {
+	ids := map[string]bool{}
+	for _, r := range req {
+		if r.LineID == "" || r.Options == nil || (r.Quantity == 0 && r.Grams == 0 && !r.KeepQuantity) {
+			continue
+		}
+		chosen, err := r.Options.Normal()
+		if err != nil {
+			continue
+		}
+		for _, c := range current {
+			_, unread := wolt.ParseChoices(c.Options)
+			if unread == nil && LineID(c.ID, c.Options) == r.LineID && choicesID(c.ID, chosen) != r.LineID {
+				ids[r.LineID] = true
+			}
+		}
+	}
+	return ids
 }
 
 // join makes one line of equal lines of which a request set one. Those that cannot be one stay apart, and bad
@@ -245,7 +269,7 @@ func replace(lines []working, match func(working) bool, line wolt.WriteLine, by 
 }
 
 // setItem applies a request that names an item.
-func setItem(lines []working, items map[string]wolt.Item, r Line, i int) ([]working, Outcome) {
+func setItem(lines []working, rechosen map[string]bool, items map[string]wolt.Item, r Line, i int) ([]working, Outcome) {
 	o := Outcome{ItemID: r.ItemID, Result: Invalid}
 	if r.Quantity < 0 || r.Grams < 0 || r.KeepQuantity {
 		return lines, o
@@ -260,16 +284,21 @@ func setItem(lines []working, items map[string]wolt.Item, r Line, i int) ([]work
 	}
 	ofItem := func(l working) bool { return l.ID == r.ItemID }
 	named := choicesID(r.ItemID, chosen)
+	changing := func(l working) bool { return ofItem(l) && rechosen[l.was] }
+	same := func(l working) bool { return ofItem(l) && !rechosen[l.was] && l.key() == named }
 	if r.Quantity == 0 && r.Grams == 0 {
 		// Removing needs no catalogue entry: a line Wolt no longer sells can still go.
 		match := ofItem
 		if r.Options != nil {
-			match = func(l working) bool { return ofItem(l) && l.key() == named }
+			match = same
 		}
-		switch ids := distinct(lines, match, working.key); len(ids) {
-		case 0:
+		switch ids := distinct(lines, match, working.key); {
+		case r.Options == nil && slices.ContainsFunc(lines, changing):
+			// Which dish was meant is as unclear as with several lines.
+			o.Result, o.LineIDs = SeveralLines, ids
+		case len(ids) == 0:
 			o.Result = NotFound
-		case 1:
+		case len(ids) == 1:
 			o.Result, o.LineID = Removed, ids[0]
 			lines = slices.DeleteFunc(lines, match)
 		default:
@@ -298,11 +327,10 @@ func setItem(lines []working, items map[string]wolt.Item, r Line, i int) ([]work
 		return lines, o
 	}
 	// A plain line beside one with options would add to the count, and nobody said which was meant.
-	if r.Options == nil && slices.ContainsFunc(lines, func(l working) bool { return ofItem(l) && hasOptions(l.WriteLine) }) {
+	if r.Options == nil && slices.ContainsFunc(lines, func(l working) bool { return changing(l) || ofItem(l) && hasOptions(l.WriteLine) }) {
 		o.Result = HasOptions
 		return lines, o
 	}
-	same := func(l working) bool { return ofItem(l) && l.key() == named }
 	o.Result, o.LineID = res, named
 	switch {
 	case !slices.ContainsFunc(lines, same):

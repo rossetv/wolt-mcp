@@ -154,7 +154,9 @@ func TestMergeReadsEveryLineIDAgainstTheBasketAsItWas(t *testing.T) {
 		"the other way round": {[]Line{{LineID: idOf(cola), KeepQuantity: true, Options: meal("fanta")}, toCola},
 			[]string{"cola x1 430000", "fanta x2 860000"}},
 		"a set and then a change of one line": {[]Line{{ItemID: "combo", Quantity: 1, Options: meal("cola")},
-			{LineID: idOf(cola), KeepQuantity: true, Options: meal("fanta")}}, []string{"sprite x1 430000", "fanta x1 430000"}},
+			{LineID: idOf(cola), KeepQuantity: true, Options: meal("fanta")}}, []string{"sprite x1 430000", "fanta x2 860000", "cola x1 430000"}},
+		"a change and then a set of one line": {[]Line{{LineID: idOf(cola), KeepQuantity: true, Options: meal("fanta")},
+			{ItemID: "combo", Quantity: 1, Options: meal("cola")}}, []string{"sprite x1 430000", "fanta x2 860000", "cola x1 430000"}},
 	} {
 		lines, _ := Merge(cur, dishes, tc.req)
 		if got := drinks(t, lines); !slices.Equal(got, tc.want) && !slices.Equal(got, reversed(tc.want)) {
@@ -309,5 +311,62 @@ func TestMergeKeepsTwoLinesAlikeThatTogetherPassTheDishsLimit(t *testing.T) {
 	same(t, drinks(t, lines), []string{"sprite x3 1290000", "sprite x3 1290000"})
 	if out[0].Result != Invalid {
 		t.Errorf("%+v", out[0])
+	}
+}
+
+func TestMergeAnItemIDDoesNotNameALineTheRequestGivesOtherChoices(t *testing.T) {
+	t.Parallel()
+	sprite, fanta := stored(t, "combo", 1, 430000, meal("sprite")), stored(t, "combo", 1, 430000, meal("fanta"))
+	toCola := Line{LineID: idOf(sprite), KeepQuantity: true, Options: meal("cola")}
+	toSprite := Line{LineID: idOf(fanta), KeepQuantity: true, Options: meal("sprite")}
+	add := Line{ItemID: "combo", Quantity: 1, Options: meal("sprite")}
+	drop := Line{ItemID: "combo", Options: meal("sprite")}
+	dropAny := Line{ItemID: "combo"}
+	for name, tc := range map[string]struct {
+		cur   wolt.BasketItem
+		req   []Line
+		lines []string
+		out   []Result
+	}{
+		"change, then add one like it was": {sprite, []Line{toCola, add}, []string{"cola x1 430000", "sprite x1 430000"}, []Result{Updated, Added}},
+		"add one like it was, then change": {sprite, []Line{add, toCola}, []string{"cola x1 430000", "sprite x1 430000"}, []Result{Added, Updated}},
+		"change, then remove the old":      {sprite, []Line{toCola, drop}, []string{"cola x1 430000"}, []Result{Updated, NotFound}},
+		"remove the old, then change":      {sprite, []Line{drop, toCola}, []string{"cola x1 430000"}, []Result{NotFound, Updated}},
+		"change, then remove the dish":     {sprite, []Line{toCola, dropAny}, []string{"cola x1 430000"}, []Result{Updated, SeveralLines}},
+		"remove the dish, then change":     {sprite, []Line{dropAny, toCola}, []string{"cola x1 430000"}, []Result{SeveralLines, Updated}},
+		"add one, then remove the dish":    {sprite, []Line{add, dropAny, toCola}, []string{"cola x1 430000", "sprite x1 430000"}, []Result{Added, SeveralLines, Updated}},
+		"change into what is then added":   {fanta, []Line{toSprite, add}, []string{"sprite x2 860000"}, []Result{Updated, Added}},
+		"add what the change then makes":   {fanta, []Line{add, toSprite}, []string{"sprite x2 860000"}, []Result{Added, Updated}},
+		"the same choices are no change": {sprite, []Line{{LineID: idOf(sprite), KeepQuantity: true, Options: meal("sprite")}, {ItemID: "combo", Quantity: 3, Options: meal("sprite")}},
+			[]string{"sprite x3 1290000"}, []Result{Updated, Updated}},
+		"a refused change still keeps the line": {sprite, []Line{{LineID: idOf(sprite), Quantity: MaxQuantity + 1, Options: meal("cola")}, drop},
+			[]string{"sprite x1 430000"}, []Result{Invalid, NotFound}},
+		"a new amount is no change of choices": {sprite, []Line{{LineID: idOf(sprite), Quantity: 2}, drop}, nil, []Result{Removed, Removed}},
+	} {
+		lines, out := Merge([]wolt.BasketItem{tc.cur}, dishes, tc.req)
+		var got []Result
+		for _, o := range out {
+			got = append(got, o.Result)
+		}
+		if d := drinks(t, lines); !slices.Equal(d, tc.lines) || !slices.Equal(got, tc.out) {
+			t.Errorf("%s: %v %v, want %v %v", name, d, got, tc.lines, tc.out)
+		}
+	}
+}
+
+func TestMergeAsksWhichLineWhileAPlainOneIsBeingGivenOptions(t *testing.T) {
+	t.Parallel()
+	plain := stored(t, "wrap", 1, 500, &wolt.Choices{})
+	cheese := choose(in("extras", "cheese"))
+	optional := dishes["wrap"]
+	optional.NeedsOptions = false
+	change := Line{LineID: idOf(plain), KeepQuantity: true, Options: &cheese}
+	add := Line{ItemID: "wrap", Quantity: 1}
+	for name, req := range map[string][]Line{"change first": {change, add}, "add first": {add, change}} {
+		lines, out := Merge([]wolt.BasketItem{plain}, map[string]wolt.Item{"wrap": optional}, req)
+		refused := slices.IndexFunc(req, func(l Line) bool { return l.LineID == "" })
+		if len(lines) != 1 || lines[0].Count != 1 || lines[0].Price != 600 || out[refused].Result != HasOptions || out[1-refused].Result != Updated {
+			t.Errorf("%s: %+v %+v", name, out, lines)
+		}
 	}
 }
