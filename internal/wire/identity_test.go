@@ -112,16 +112,28 @@ func identityPictures(next http.Handler) http.Handler {
 
 func newIdentityRig(t *testing.T, clientVersion string) *identityRig {
 	t.Helper()
+	cfg := identityConfig(t)
+	cfg.ClientVersion = clientVersion
+	return startIdentityRig(t, cfg)
+}
+
+// identityConfig is the settings of a web server with ordering on, in a folder of its own.
+func identityConfig(t *testing.T) config.Config {
+	t.Helper()
 	dir := t.TempDir()
 	key := filepath.Join(dir, "key")
 	if err := vault.GenerateKeyFile(key); err != nil {
 		t.Fatal(err)
 	}
-	r := &identityRig{wolt: devwolt.New(devwolt.Options{SignInTokens: []string{identityAnn().signIn, identityBob().signIn}})}
-	cfg := config.Config{Mode: config.Web, Site: "https://wolt.example.test", Team: team,
+	return config.Config{Mode: config.Web, Site: "https://wolt.example.test", Team: team,
 		AudienceSite: audiences[access.Site], AudienceMCP: audiences[access.MCP], Language: "en", MaxAccounts: 5,
-		IdleAfter: time.Hour, PurgeAfter: 2 * time.Hour, DataDir: dir, KeyFile: key, Ordering: true, QuoteTTL: 5 * time.Minute,
-		ClientVersion: clientVersion}
+		IdleAfter: time.Hour, PurgeAfter: 2 * time.Hour, DataDir: dir, KeyFile: key, Ordering: true, QuoteTTL: 5 * time.Minute}
+}
+
+// startIdentityRig builds the server from cfg, with Wolt and the picture server stood in for.
+func startIdentityRig(t *testing.T, cfg config.Config) *identityRig {
+	t.Helper()
+	r := &identityRig{wolt: devwolt.New(devwolt.Options{SignInTokens: []string{identityAnn().signIn, identityBob().signIn}})}
 	opts := []wolt.Option{wolt.WithLimiter(wolt.NewLimiter(1000, 1000, time.Now))}
 	for h, name := range woltHosts {
 		fake := httptest.NewServer(identityPictures(r.echoing(asHost(t, name, r.wolt))))
@@ -555,4 +567,71 @@ func TestIdentityIsNeverInAToolAnswer(t *testing.T) {
 			}
 		}
 	}
+}
+
+func TestIdentityOnAServerInAnotherLanguageIsTheWholeHeaderSetOfEachKindOfRequest(t *testing.T) {
+	cfg := identityConfig(t)
+	cfg.Language, cfg.ClientVersion = "de", "9.8.7-test"
+	r := startIdentityRig(t, cfg)
+	ann := identityAnn()
+	r.link(t, ann)
+	rec := r.record(t, ann)
+	// What the browser itself puts on every request.
+	browser := func(dest, mode string, more map[string]string) http.Header {
+		h := http.Header{}
+		for name, value := range map[string]string{
+			"User-Agent": ann.browser.UserAgent, "Accept-Language": "de", "Referer": "https://wolt.com/",
+			"Sec-Ch-Ua": ann.browser.Brands, "Sec-Ch-Ua-Mobile": ann.browser.Mobile, "Sec-Ch-Ua-Platform": ann.browser.Platform,
+			"Sec-Fetch-Dest": dest, "Sec-Fetch-Mode": mode, "Sec-Fetch-Site": "same-site",
+		} {
+			h.Set(name, value)
+		}
+		for name, value := range more {
+			h.Set(name, value)
+		}
+		return h
+	}
+	same := func(kind string, got, want http.Header) {
+		t.Helper()
+		if !maps.EqualFunc(got, want, slices.Equal) {
+			t.Errorf("%s went out with\n%v\nwant\n%v", kind, got, want)
+		}
+	}
+
+	linking := r.wolt.Calls()
+	i := slices.IndexFunc(linking, func(c devwolt.Call) bool { return c.Path == identityToken })
+	if i < 0 {
+		t.Fatalf("linking made no token call: %v", linking)
+	}
+	token := linking[i].Header
+	same("a token call", token, browser("empty", "cors", map[string]string{
+		"Origin": "https://wolt.com", "Accept": "application/json", "Accept-Encoding": "gzip",
+		"Content-Type": "application/x-www-form-urlencoded", "Content-Length": token.Get("Content-Length"),
+	}))
+
+	from := len(r.wolt.Calls())
+	if _, err := r.app.Sessions.Addresses(t.Context(), r.account(ann)); err != nil {
+		t.Fatal(err)
+	}
+	calls := r.wolt.Calls()[from:]
+	if len(calls) != 1 {
+		t.Fatalf("listing addresses made %d calls: %v", len(calls), calls)
+	}
+	session := calls[0].Header.Get("W-Wolt-Session-Id")
+	if session == "" || rec.ClientID == "" {
+		t.Fatalf("session id %q, client id %q", session, rec.ClientID)
+	}
+	same("an API call", calls[0].Header, browser("empty", "cors", map[string]string{
+		"Origin": "https://wolt.com", "Accept": "application/json, text/plain, */*", "Accept-Encoding": "gzip",
+		"Platform": "Web", "App-Language": "de", "App-Currency-Format": "wqQxLDIzNC41Ng==",
+		"Client-Version": "9.8.7-test", "ClientVersionNumber": "9.8.7-test",
+		"X-Wolt-Web-Clientid": rec.ClientID, "W-Wolt-Session-Id": session,
+		"Authorization": "Bearer " + rec.Session.Access,
+	}))
+
+	r.call(t, ann, "get_item_images", `{"store":"northside-market","item_ids":["8d3adf81d8bd50a1bfaf646f"]}`)
+	if len(r.pictures) != 1 {
+		t.Fatalf("%d pictures were fetched, want 1", len(r.pictures))
+	}
+	same("a picture fetch", r.pictures[0], browser("image", "no-cors", nil))
 }
