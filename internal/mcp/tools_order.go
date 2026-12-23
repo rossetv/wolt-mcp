@@ -132,7 +132,7 @@ func changedRefusal(err error, currency string) error {
 			}
 			what += "; tell the person, then name the line in update_basket to take today's price"
 		case l.Check.State == shop.LinePriceUnknown:
-			what = "its price cannot be known here; order this basket in the Wolt app, or remove the line"
+			what = priceUnknownWords
 		case l.Check.State == shop.LineUnreadable:
 			what = "its chosen options cannot be read; remove the line, or order this basket in the Wolt app"
 		case p != nil && p.Kind == shop.ItemUnreadable:
