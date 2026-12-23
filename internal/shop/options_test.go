@@ -158,3 +158,33 @@ func TestCheckLineTellsAChangedPriceFromChoicesThatNoLongerFit(t *testing.T) {
 		}
 	}
 }
+
+// weighed is an item sold by weight that also has options.
+func weighed() wolt.Item {
+	it := dish("loaf", 500, group("cut", 0, 1, 1, 0, opt("sliced", 0)))
+	it.ByWeight, it.WeightInput, it.GramsPerStep = true, wolt.ByPiece, 100
+	it.PricePerKg = &wolt.Money{Amount: 1000, Currency: "EUR"}
+	return it
+}
+
+func TestNoPriceIsGivenForOptionsOnAnItemSoldByWeight(t *testing.T) {
+	t.Parallel()
+	got, p := Price(weighed(), choose(in("cut", "sliced")))
+	if p == nil || p.Kind != ByWeight || !p.PriceUnknown() || got != 0 {
+		t.Errorf("%d %+v", got, p)
+	}
+}
+
+func TestMergeLeavesAWeighedLineWithOptionsAsItWas(t *testing.T) {
+	t.Parallel()
+	sliced := choose(in("cut", "sliced"))
+	line := stored(t, "loaf", 1, 321, &sliced)
+	line.Weighted = &wolt.WeightedInfo{Count: 3, PurchasedGrams: 300}
+	lines, out := Merge([]wolt.BasketItem{line}, map[string]wolt.Item{"loaf": weighed()}, []Line{{LineID: idOf(line), Quantity: 5}})
+	if out[0].Result != PriceUnknown || out[0].Problem == nil || out[0].Problem.Kind != ByWeight {
+		t.Errorf("%+v", out[0])
+	}
+	if len(lines) != 1 || lines[0].Price != 321 || lines[0].Weighted.PurchasedGrams != 300 {
+		t.Errorf("%+v", lines)
+	}
+}
