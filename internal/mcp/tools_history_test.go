@@ -793,3 +793,48 @@ func TestAPageThatStillRefusesARefreshedTokenCostsOnlyTheNames(t *testing.T) {
 		t.Errorf("asked %d times", asked)
 	}
 }
+
+func TestOptionsAreMatchedByDishWhateverElseTheOrdersPageHolds(t *testing.T) {
+	t.Parallel()
+	const id = "a1f0c2d3e4b5968778695a4b"
+	line := func(item, name, option string) string {
+		return `{"id":"` + item + `","options":[{"id":"g","name":"` + name + `","values":[{"id":"v","name":"` + option + `","count":1,"price":50}]}]}`
+	}
+	listed := func(item string) string {
+		return `{"id":"` + item + `","name":"x","count":1,"options":[{"id":"g","values":[{"id":"v","count":1}]}]}`
+	}
+	e, _, _ := dishWorld(t, func(w http.ResponseWriter, r *http.Request) bool {
+		switch {
+		case strings.HasSuffix(r.URL.Path, "/pages/orders"):
+			_, _ = w.Write([]byte(`{"orders":[{"purchase_id":"` + id + `","total":"EUR9.00","items":[` + listed("soup") + `,` + listed("tea") + `]}]}`))
+		case r.URL.Path == purchasePage+id:
+			_, _ = w.Write([]byte(`{"order_id":"` + id + `","currency":"EUR","items":[{"id":"bag","options":[]},` + line("cake", "Cream", "Whipped") + `,` +
+				line("tea", "Milk", "Oat milk") + `,` + line("soup", "Bread", "Rye") + `]}`))
+		default:
+			return false
+		}
+		return true
+	})
+	out, _, err := orderHistory(t.Context(), e.c, historyIn{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	o := out.(historyOut).Orders[0]
+	for i, want := range []string{"Bread: Rye", "Milk: Oat milk"} {
+		if g := o.Items[i].Options[0]; o.Problem != "" || g.Untrusted == nil || g.Untrusted.Name+": "+g.Picks[0].Untrusted.Name != want {
+			t.Errorf("%s: %+v, problem %q", want, g, o.Problem)
+		}
+	}
+}
+
+func TestASecondRunOfTheHistoryForgetsWhatTheFirstCouldNotRead(t *testing.T) {
+	t.Parallel()
+	e, srv, dishes := dishWorld(t, nil)
+	srv.FailNext("/order-tracking-api/v1/order_history/", http.StatusBadGateway)
+	srv.FailNext(purchasePage+dishes, http.StatusUnauthorized)
+	e.c.d.Accounts = &updAccounts{tok: e.tok, retry: true}
+	out, said, err := orderHistory(t.Context(), e.c, historyIn{})
+	if err != nil || out.(historyOut).Orders[0].Problem != "" || strings.Contains(said, "could not be read") {
+		t.Errorf("out %+v said %q, %v", out, said, err)
+	}
+}
