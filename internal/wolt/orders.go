@@ -103,7 +103,7 @@ func (c *Client) HistoryPage(ctx context.Context, tok string, limit int) ([]Orde
 		Orders []wireOrder     `json:"orders"`
 		Next   json.RawMessage `json:"next_page_token"`
 	}
-	err := c.Do(ctx, Request{Method: http.MethodGet, Host: HostConsumer, Path: "/order-xp/web/v1/pages/orders", Token: tok}, &out)
+	err := c.Do(ctx, Request{Method: http.MethodGet, Host: HostConsumer, Path: "/order-xp/web/v1/pages/orders", Token: tok, appLocale: true}, &out)
 	if err != nil {
 		return nil, false, err
 	}

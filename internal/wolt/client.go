@@ -21,6 +21,11 @@ const (
 	answerLimit = 8 << 20
 	maxWords    = 300
 	maxConsents = 5
+
+	// The web app's own version, and the number format it asks for.
+	builtInVersion = "1.16.169"
+	currencyFormat = "wqQxLDIzNC41Ng=="
+	checkoutSDK    = "5.56.1"
 )
 
 var errBadBase = errors.New("not a usable base address")
@@ -30,10 +35,13 @@ type Client struct {
 	bases    map[Host]string
 	ordering bool
 	lang     string
-	now      func() time.Time
-	limiter  *Limiter
-	http     *http.Client
-	err      error
+	version  string
+	// What a call made outside any account is identified by.
+	clientID, sessionID string
+	now                 func() time.Time
+	limiter             *Limiter
+	http                *http.Client
+	err                 error
 }
 
 // Option changes what only a test or the ordering build needs.
@@ -48,6 +56,15 @@ func WithClock(now func() time.Time) Option { return func(c *Client) { c.now = n
 // WithLanguage sets the Accept-Language the answers come in.
 func WithLanguage(lang string) Option { return func(c *Client) { c.lang = lang } }
 
+// WithClientVersion replaces the web app version the requests name; an empty one keeps the built-in one.
+func WithClientVersion(v string) Option {
+	return func(c *Client) {
+		if v != "" {
+			c.version = v
+		}
+	}
+}
+
 // WithLimiter replaces the shared rate limiter.
 func WithLimiter(l *Limiter) Option { return func(c *Client) { c.limiter = l } }
 
@@ -56,7 +73,8 @@ func WithOrdering() Option { return func(c *Client) { c.ordering = true } }
 
 // New makes a client. A base address that is not a URL makes every call fail.
 func New(opts ...Option) *Client {
-	c := &Client{bases: map[Host]string{}, lang: "en", now: time.Now}
+	c := &Client{bases: map[Host]string{}, lang: "en", version: builtInVersion,
+		clientID: newUUID(), sessionID: newUUID(), now: time.Now}
 	for h, b := range defaultBases {
 		c.bases[h] = b
 	}
@@ -93,11 +111,15 @@ type Request struct {
 	Body   any    // marshalled as JSON when not nil
 	Token  string // the account's access token; empty for calls that need none
 
+	appLocale   bool     // the web app names its locale on this call
+	checkoutSDK bool     // the call carries the payment library's version
+	cut         []string // more text to remove from the answer, besides the identity's ids
+
 	last func() error // asked as the request is about to leave; its error keeps it here
 }
 
 // Do makes the call and decodes the JSON answer into out (when not nil). The errors it gives hold no
-// URL, token or body.
+// URL, token or body. The identity's ids are removed from the answer before anything reads it.
 func (c *Client) Do(ctx context.Context, r Request, out any) error {
 	if c.err != nil {
 		return c.err
@@ -120,10 +142,23 @@ func (c *Client) Do(ctx context.Context, r Request, out any) error {
 	if err != nil {
 		return errors.New("wolt: the request could not be made")
 	}
-	req.Header.Set("Accept", "application/json")
+	id := c.identity(ctx)
+	c.setBrowser(req.Header, id, "empty", "cors")
+	req.Header.Set("Accept", "application/json, text/plain, */*")
 	// Without it Wolt refuses to list the saved cards (422).
 	req.Header.Set("Platform", "Web")
-	req.Header.Set("Accept-Language", c.lang)
+	req.Header.Set("App-Language", c.lang)
+	req.Header.Set("App-Currency-Format", currencyFormat)
+	req.Header.Set("Client-Version", c.version)
+	req.Header.Set("ClientVersionNumber", c.version)
+	setIfAny(req.Header, "X-Wolt-Web-Clientid", id.ClientID)
+	setIfAny(req.Header, "W-Wolt-Session-Id", id.SessionID)
+	if r.appLocale {
+		req.Header.Set("App-Locale", c.lang)
+	}
+	if r.checkoutSDK {
+		req.Header.Set("X-Adyen-Checkout-Sdk-Version", checkoutSDK)
+	}
 	if r.Body != nil {
 		req.Header.Set("Content-Type", "application/json")
 	}
@@ -150,9 +185,12 @@ func (c *Client) Do(ctx context.Context, r Request, out any) error {
 	if err != nil {
 		return &TransientError{Reason: "the answer could not be read", cause: "wolt's answer could not be read"}
 	}
+	// Measured before the cut, which may bring an answer back under the limit.
+	tooLarge := len(raw) > answerLimit
+	raw = without(raw, append([]string{id.ClientID, id.SessionID}, r.cut...))
 	if resp.StatusCode/100 != 2 {
 		err := statusError(resp.StatusCode)
-		answer := readRefusal(raw)
+		answer := readRefusal(raw, tooLarge)
 		var se *StatusError
 		var te *TransientError
 		switch {
@@ -165,7 +203,7 @@ func (c *Client) Do(ctx context.Context, r Request, out any) error {
 		}
 		return err
 	}
-	if len(raw) > answerLimit {
+	if tooLarge {
 		return &TransientError{Reason: "the answer is too large", cause: "wolt's answer was too large"}
 	}
 	if out == nil {
@@ -186,13 +224,23 @@ func (c *Client) Do(ctx context.Context, r Request, out any) error {
 // Words is the human message Wolt gave in a refused answer, cleaned and shortened, or "".
 func (e *StatusError) Words() string { return e.answer.words }
 
-func readRefusal(raw []byte) refusedAnswer {
+// without removes every occurrence of each text from an answer.
+func without(raw []byte, texts []string) []byte {
+	for _, t := range texts {
+		if t != "" {
+			raw = bytes.ReplaceAll(raw, []byte(t), nil)
+		}
+	}
+	return raw
+}
+
+func readRefusal(raw []byte, tooLarge bool) refusedAnswer {
 	var m map[string]json.RawMessage
 	_ = json.Unmarshal(raw, &m)
 	r, ok := m["results"]
 	results := ok && string(r) != "null"
 	// An answer past the limit was not read whole, so it might hold results.
-	a := refusedAnswer{results: results || len(raw) > answerLimit, orderID: namedOrder(raw)}
+	a := refusedAnswer{results: results || tooLarge, orderID: namedOrder(raw)}
 	for _, k := range []string{"msg", "message", "title", "description", "reason", "error"} {
 		var s string
 		if json.Unmarshal(m[k], &s) == nil {

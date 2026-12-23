@@ -73,8 +73,8 @@ func (c *Client) tokenCall(ctx context.Context, form url.Values) (Tokens, error)
 	if err != nil {
 		return Tokens{}, &TransientError{Reason: "the request could not be made", cause: "the request to wolt could not be made"}
 	}
+	c.setBrowser(req.Header, c.identity(ctx), "empty", "cors")
 	req.Header.Set("Accept", "application/json")
-	req.Header.Set("Accept-Language", c.lang)
 	req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
 	if err := c.limiter.Wait(ctx); err != nil {
 		return Tokens{}, err
