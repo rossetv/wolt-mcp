@@ -289,7 +289,7 @@ func TestTheBrowserSectionShowsWhatWoltSeesBetweenTheAddressAndTheConnector(t *t
 	b.RecordedAt = noon
 	body := recordedRig(t, &b).visit(t, "/")
 	has(t, html.UnescapeString(body), true, "Wolt sees Claude as this browser:", `<div class="field">`+chrome+`</div>`,
-		"Screen 1920 × 1080 · language en-GB · time zone UTC+1 · recorded 5 Jan 2026",
+		"Screen 2560 × 1440 · language en-GB · time zone UTC+1 · recorded 5 Jan 2026",
 		`<button class="btn" type="submit">Use the browser I'm in now</button>`)
 	has(t, body, false, "No browser is recorded yet")
 	address, browser, connector := strings.Index(body, "Deliver to"), strings.Index(body, "<h2>Browser</h2>"), strings.Index(body, "Claude connector URL")
@@ -315,7 +315,7 @@ func TestTheBrowserLineNamesTheConfiguredLanguageWhenTheBrowsersIsNotSent(t *tes
 		b := sentBrowser()
 		b.Language, b.RecordedAt = theirs, noon
 		body := recordedRig(t, &b).visit(t, "/")
-		has(t, body, true, "1080 · language en · time zone")
+		has(t, body, true, "1440 · language en · time zone")
 		has(t, body, false, "fr-FR")
 	}
 }
@@ -330,7 +330,7 @@ func TestTheTimeZoneIsShownEastOfUTCAndAnUnknownLanguageIsLeftOut(t *testing.T) 
 		g.site.cfg.Language = ""
 		body := g.visit(t, "/")
 		// The + may reach the page as a character reference.
-		has(t, html.UnescapeString(body), true, "1080 · time zone "+want+" · recorded")
+		has(t, html.UnescapeString(body), true, "1440 · time zone "+want+" · recorded")
 	}
 }
 

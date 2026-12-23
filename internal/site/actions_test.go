@@ -348,12 +348,12 @@ func browserHeader(userAgent string) http.Header {
 }
 
 func screenForm() url.Values {
-	return url.Values{"screen_width": {"1920"}, "screen_height": {"1080"}, "colour_depth": {"24"}, "tz_offset": {"-60"}}
+	return url.Values{"screen_width": {"2560"}, "screen_height": {"1440"}, "colour_depth": {"30"}, "tz_offset": {"-60"}}
 }
 
 func sentBrowser() accounts.Browser {
 	return accounts.Browser{
-		UserAgent: chrome, Language: "en-GB", ScreenWidth: 1920, ScreenHeight: 1080, ColorDepth: 24, TimeZoneOffset: -60,
+		UserAgent: chrome, Language: "en-GB", ScreenWidth: 2560, ScreenHeight: 1440, ColorDepth: 30, TimeZoneOffset: -60,
 		Brands: `"Chromium";v="158"`, Mobile: "?0", Platform: `"Linux"`,
 	}
 }
