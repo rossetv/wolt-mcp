@@ -17,24 +17,29 @@ import (
 
 // notices are the only messages the page shows after an action; the query holds a code, never text.
 var notices = map[string]string{
-	"bad_link":       "That is not a Wolt sign-in link. Copy the link from the email exactly as it is, without opening it.",
-	"bad_cookie":     "That is not a Wolt cookie value. Copy the value of the __wrtoken cookie exactly as it is.",
-	"link_refused":   "Wolt refused that sign-in. Get a new sign-in link, or copy the cookie again, and try again.",
-	"link_unchecked": "Your Wolt account is linked, but Wolt could not be reached to check it. Reload in a moment.",
-	"linked":         "Your Wolt account is linked.",
-	"unlinked":       "Your Wolt account is unlinked.",
-	"saved":          "Saved.",
-	"bad_limit":      "That limit was not saved. Write the currency as its three-letter code, such as EUR, and an amount above zero such as 25.50 or 25,50, with no spaces, thousands separators or currency sign.",
-	"wolt_failed":    "Wolt did not answer. Try again in a moment.",
-	"wolt_refused":   "Wolt refused that request, so nothing was changed.",
-	"wolt_busy":      "Wolt is limiting requests right now. Wait a minute and try again.",
-	"not_saved":      "That was not saved: this server could not write it. Try again in a moment.",
-	"expired":        "Your Wolt sign-in has expired. Link your account again.",
-	"not_linked":     "No Wolt account is linked. Link one first.",
-	"wolt_slow":      "Wolt is slow right now. Reload in a moment to see the rest.",
-	"needs_limit":    "Set a limit first: ordering stays refused until you do.",
-	"needs_choice":   "Pick one of the saved options.",
-	"order_held":     "Ordering was not turned on: an earlier record on this server could not be read, so an order you made here before may have gone through. Check your Wolt order history first.",
+	"browser_saved":      "This browser is now the one Wolt sees.",
+	"browser_unreadable": "This browser's details could not be read, so nothing changed.",
+	"device_saved":       "Orders now carry the device id of your browser.",
+	"device_bad":         "That is not a ravelinDeviceId cookie value, so nothing was saved.",
+	"device_forgotten":   "Orders carry an id made on this server again.",
+	"bad_link":           "That is not a Wolt sign-in link. Copy the link from the email exactly as it is, without opening it.",
+	"bad_cookie":         "That is not a Wolt cookie value. Copy the value of the __wrtoken cookie exactly as it is.",
+	"link_refused":       "Wolt refused that sign-in. Get a new sign-in link, or copy the cookie again, and try again.",
+	"link_unchecked":     "Your Wolt account is linked, but Wolt could not be reached to check it. Reload in a moment.",
+	"linked":             "Your Wolt account is linked.",
+	"unlinked":           "Your Wolt account is unlinked.",
+	"saved":              "Saved.",
+	"bad_limit":          "That limit was not saved. Write the currency as its three-letter code, such as EUR, and an amount above zero such as 25.50 or 25,50, with no spaces, thousands separators or currency sign.",
+	"wolt_failed":        "Wolt did not answer. Try again in a moment.",
+	"wolt_refused":       "Wolt refused that request, so nothing was changed.",
+	"wolt_busy":          "Wolt is limiting requests right now. Wait a minute and try again.",
+	"not_saved":          "That was not saved: this server could not write it. Try again in a moment.",
+	"expired":            "Your Wolt sign-in has expired. Link your account again.",
+	"not_linked":         "No Wolt account is linked. Link one first.",
+	"wolt_slow":          "Wolt is slow right now. Reload in a moment to see the rest.",
+	"needs_limit":        "Set a limit first: ordering stays refused until you do.",
+	"needs_choice":       "Pick one of the saved options.",
+	"order_held":         "Ordering was not turned on: an earlier record on this server could not be read, so an order you made here before may have gone through. Check your Wolt order history first.",
 }
 
 // noticeFor gives the message of a code from the address bar, if it is still true of the page: the address
@@ -43,8 +48,12 @@ func (s *Site) noticeFor(code string, rec accounts.Record) string {
 	linked := rec.State == accounts.Linked
 	var fits bool
 	switch code {
-	case "linked", "link_unchecked", "saved", "needs_choice":
+	case "linked", "link_unchecked", "saved", "needs_choice", "browser_saved", "browser_unreadable", "device_bad":
 		fits = linked
+	case "device_saved":
+		fits = linked && s.cfg.Ordering && rec.Pasted != nil
+	case "device_forgotten":
+		fits = linked && rec.Pasted == nil
 	case "needs_limit":
 		fits = linked && s.cfg.Ordering && rec.Settings.Ordering && rec.Settings.Limit == nil
 	case "order_held":
@@ -128,6 +137,11 @@ type view struct {
 	LastUsed string
 	URL      string
 
+	UserAgent   string // empty while no browser is recorded
+	BrowserLine string
+	DeviceSaved string // the date a device id was saved, empty while none is; the id itself never reaches the page
+	DeviceOpen  bool   // the device id form is unfolded, after a value that was not accepted
+
 	Addresses    []option
 	AddressName  string // the saved choice, shown when the list is not
 	AddressError bool
@@ -186,6 +200,7 @@ func (s *Site) page(w http.ResponseWriter, r *http.Request) {
 	}
 	v.Notice = strings.TrimSpace(notice + " " + v.Notice)
 	v.CookieOpen = code == "bad_cookie" || q.Get("form") == "cookie"
+	v.DeviceOpen = code == "device_bad"
 	s.render(w, http.StatusOK, v)
 }
 
@@ -209,6 +224,12 @@ func (s *Site) view(ctx context.Context, id string, rec accounts.Record) view {
 
 func (s *Site) linked(ctx context.Context, v *view, id string, rec accounts.Record) {
 	v.LastUsed = ago(s.now().Sub(rec.LastUsed))
+	if b := rec.Browser; b != nil {
+		v.UserAgent, v.BrowserLine = b.UserAgent, browserLine(*b, s.cfg.Language)
+	}
+	if p := rec.Pasted; p != nil {
+		v.DeviceSaved = p.SavedAt.Format("2 Jan 2006")
+	}
 	set := rec.Settings
 	v.Ordering = s.cfg.Ordering
 	v.OrderingOn = set.Ordering
@@ -264,6 +285,30 @@ func (s *Site) linked(ctx context.Context, v *view, id string, rec accounts.Reco
 		v.CardDefault = set.CardID == "" && v.DefaultCard
 		v.CardUnset = !found && !v.CardDefault
 	}
+}
+
+// browserLine is the rest of what Wolt is told of a browser, under its user agent.
+func browserLine(b accounts.Browser, configured string) string {
+	line := fmt.Sprintf("Screen %d × %d", b.ScreenWidth, b.ScreenHeight)
+	if lang := wolt.OrderLanguage(b.Language, configured); lang != "" {
+		line += " · language " + lang
+	}
+	return line + " · time zone " + timeZone(b.TimeZoneOffset) + " · recorded " + b.RecordedAt.Format("2 Jan 2006")
+}
+
+// timeZone writes an offset as JavaScript gives it, in minutes west of UTC, the usual way round.
+func timeZone(west int) string {
+	sign, minutes := "+", -west
+	switch {
+	case west == 0:
+		return "UTC"
+	case west > 0:
+		sign, minutes = "-", west
+	}
+	if minutes%60 == 0 {
+		return fmt.Sprintf("UTC%s%d", sign, minutes/60)
+	}
+	return fmt.Sprintf("UTC%s%d:%02d", sign, minutes/60, minutes%60)
 }
 
 // blockedStores lists the stores where an order may have gone through and is not settled, each by its name,

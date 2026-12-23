@@ -104,9 +104,13 @@ func LoginKey(userID string) string {
 	return hex.EncodeToString(sum[:])
 }
 
-// DeviceID is the device id that orders of the login with this key are sent with, made on first use. A new
-// one for each order would look to Wolt's fraud check like one card used from many devices.
+// DeviceID is the device id that orders of the login with this key are sent with: the pasted one when
+// there is one, else one made on first use. A new one for each order would look to Wolt's fraud check
+// like one card used from many devices.
 func DeviceID(rec *Record, login string) string {
+	if rec.Pasted != nil {
+		return rec.Pasted.ID
+	}
 	if rec.Devices[login] == "" {
 		if rec.Devices == nil {
 			rec.Devices = map[string]string{}

@@ -27,6 +27,28 @@ docker compose -f deploy/docker-compose.example.yml up -d
 
 **4. Each person links Wolt.** Open your site and follow its three steps, then add `https://your-host/mcp` in Claude under Settings → Connectors → Add custom connector.
 
+Link the Wolt account you already order with. Wolt treats a second account as a duplicate and can ban you for it. Prefer the sign-in link: it gives this server a sign-in of its own. Pasting a browser's `__wrtoken` cookie instead uses up that browser's sign-in, so close Wolt there and do not open it again in that browser, or Wolt may end the link.
+
+## What Wolt sees
+
+Linking records the browser you link from: user agent, language, screen size, colour depth and time zone. Requests to Wolt for you then carry that user agent and the headers Wolt's web app sends, and an order names the browser in its body. The language stays `WOLT_MCP_LANGUAGE` wherever your browser's differs.
+
+The site has one script, which it serves itself, only because screen size, colour depth and time zone can't be read without one. It runs no inline script and none from another host. If your browser blocks it, those three are a standard browser's.
+
+The **Browser** section of your page shows what is recorded. **Use the browser I'm in now** replaces it, say after a browser update, a clock change, or a move from computer to phone. Linking again on the site records the browser you are in too. If you linked before the server recorded browsers, Wolt sees a standard one until you press that button; you don't have to link again.
+
+The server still connects differently from a browser, so a careful check can tell them apart.
+
+### Device id (optional)
+
+Every order carries a device id, by which Wolt's payment check knows a browser. The server makes one for each Wolt login. Where ordering is on, you can instead give it the one from your own browser: in the developer tools, open the cookies of `wolt.com` and copy the value of `ravelinDeviceId`, which looks like `rjs-00000000-0000-4000-8000-000000000001`. Paste it in the Browser section, under "Optional: paste the `ravelinDeviceId` cookie from a browser where you order on Wolt."
+
+> Paste it only from a browser where you use this same Wolt account. Orders from this server and from that browser then look like one device to Wolt's payment check, so its distrust of one reaches the other.
+
+**Forget device id** goes back to the server's own. Linking Wolt again also forgets yours, as the account may be another one, and makes a new web client id, which Wolt's web app uses to tell one browser from another.
+
+The recorded browser and these ids are kept in your saved account, encrypted like the rest of it. They are never logged, shown to Claude or used for another person.
+
 ## Settings
 
 All in `deploy/.env`. If one is wrong, the server stops and the log names it.
@@ -40,6 +62,7 @@ All in `deploy/.env`. If one is wrong, the server stops and the log names it.
 | `ORDERING` | `off` | `on` lets people [turn on ordering](ordering.md) |
 | `QUOTE_SECONDS` | `300` | How long a prepared order stays good, 30 to 900 |
 | `LANGUAGE` | `en` | Language to search Wolt in |
+| `CLIENT_VERSION` | `1.16.169` | Web app version the server tells Wolt it is. The default ages until you update the server; name a newer one here: up to 40 letters, digits, dots and hyphens |
 | `MAX_ACCOUNTS` | `5` | Most people it keeps |
 | `IDLE_DAYS` | `30` | Days unused before a Wolt sign-in is left to expire |
 | `PURGE_DAYS` | `90` | Days unused before an account is deleted |

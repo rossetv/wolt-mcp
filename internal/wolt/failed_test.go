@@ -62,3 +62,13 @@ func TestFailedOrdersTakesOnlyAPlainNumberAndProvider(t *testing.T) {
 		t.Errorf("%+v, %v", got, err)
 	}
 }
+
+func TestAFailedOrdersReasonHoldsNoDeviceIdNorUserAgent(t *testing.T) {
+	const agent = "Mozilla/5.0 (Example) Browser/1.0"
+	c := testClient(t, failedServer(`{"order_details":{"order_id":"`+unpaidID+`","rejection_reason":{"message":"Blocked: `+
+		strings.ToUpper(devID)+` `+otherDevID[4:]+` `+agent+`"}}}`, 200))
+	got, err := c.FailedOrders(withDevices(), "tok", time.Time{}, 1)
+	if err != nil || len(got) != 1 || got[0].Reason != "Blocked:" {
+		t.Errorf("%+v, %v", got, err)
+	}
+}

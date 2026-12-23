@@ -32,6 +32,7 @@ var (
 	teamForm     = regexp.MustCompile(`^([a-z0-9-]+\.)+cloudflareaccess\.com$`)
 	audienceForm = regexp.MustCompile(`^[0-9a-f]{64}$`)
 	languageForm = regexp.MustCompile(`^[a-z]{2,3}$`)
+	versionForm  = regexp.MustCompile(`^[0-9A-Za-z.-]{1,40}$`)
 )
 
 // Config holds every setting. Access fields are empty in local mode.
@@ -42,16 +43,17 @@ type Config struct {
 	AudienceSite string
 	AudienceMCP  string
 
-	Language     string
-	MaxAccounts  int
-	IdleAfter    time.Duration
-	PurgeAfter   time.Duration
-	DataDir      string
-	KeyFile      string
-	Listen       string
-	HealthListen string
-	Ordering     bool
-	QuoteTTL     time.Duration
+	Language      string
+	ClientVersion string // the web app version the requests name; empty: the built-in one
+	MaxAccounts   int
+	IdleAfter     time.Duration
+	PurgeAfter    time.Duration
+	DataDir       string
+	KeyFile       string
+	Listen        string
+	HealthListen  string
+	Ordering      bool
+	QuoteTTL      time.Duration
 }
 
 // Load reads the settings from the environment. The error names everything wrong, one to a line, and never a value.
@@ -110,6 +112,10 @@ func load(getenv func(string) string, userConfigDir func() (string, error), mode
 	c.Language = str("LANGUAGE", "en")
 	if !languageForm.MatchString(c.Language) {
 		bad("WOLT_MCP_LANGUAGE is wrong: it must be a short lower-case language code, such as en")
+	}
+	c.ClientVersion = str("CLIENT_VERSION", "")
+	if c.ClientVersion != "" && !versionForm.MatchString(c.ClientVersion) {
+		bad("WOLT_MCP_CLIENT_VERSION is wrong: it must be at most 40 letters, digits, dots and hyphens")
 	}
 	c.MaxAccounts = number("MAX_ACCOUNTS", 5, 1, 1_000_000)
 	idle := number("IDLE_DAYS", 30, 1, 36500)

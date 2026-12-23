@@ -52,11 +52,17 @@ func buyer(t *testing.T, status int, answer string, opts ...Option) (*Client, *a
 }
 
 func TestPurchaseBodyIsTheWebAppsBody(t *testing.T) {
-	c := New()
-	got, err := c.PurchaseDryRun(goldenRequest(t))
-	if err != nil {
-		t.Fatal(err)
-	}
+	var got []byte
+	c := testClient(t, func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/v2/purchases" {
+			got, _ = io.ReadAll(r.Body)
+			return
+		}
+		_, _ = w.Write([]byte(`{"required_consents": []}`))
+	}, WithOrdering())
+	// A pinned browser and zone, so that nothing depends on the machine's.
+	id := Standard(time.Date(2026, 1, 5, 12, 0, 0, 0, time.FixedZone("", 2*60*60)))
+	c.Purchase(WithIdentity(context.Background(), id), "tok", goldenRequest(t))
 	var g, w map[string]any
 	_ = json.Unmarshal(got, &g)
 	_ = json.Unmarshal(fixtureBytes(t, "purchase_request.json"), &w)
@@ -423,5 +429,84 @@ func TestPurchaseKeepsTheOrderIdOfAnUnclearStatus(t *testing.T) {
 	c, _, _ := buyer(t, 409, `{"results": {"id": {"$oid": "../another"}}}`)
 	if o := c.Purchase(context.Background(), "tok", goldenRequest(t)); o.Kind != OutcomeUnknown || o.OrderID != "" {
 		t.Errorf("an id of another shape: outcome = %+v", o)
+	}
+}
+
+// sent buys once as the context's browser and returns each call's headers and the purchase's body.
+func sent(t *testing.T, ctx context.Context, r PurchaseRequest, status int, answer string, opts ...Option) (map[string]http.Header, BrowserInfo, Outcome) {
+	t.Helper()
+	headers := map[string]http.Header{}
+	var body struct {
+		Browser BrowserInfo `json:"browser_info"`
+	}
+	c := testClient(t, func(w http.ResponseWriter, req *http.Request) {
+		headers[req.URL.Path] = req.Header.Clone()
+		if req.URL.Path != "/v2/purchases" {
+			_, _ = w.Write([]byte(`{"required_consents": []}`))
+			return
+		}
+		_ = json.NewDecoder(req.Body).Decode(&body)
+		w.WriteHeader(status)
+		_, _ = w.Write([]byte(answer))
+	}, append(opts, WithOrdering())...)
+	o := c.Purchase(ctx, "tok", r)
+	return headers, body.Browser, o
+}
+
+func TestPurchaseNamesOneBrowserInHeadersAndBody(t *testing.T) {
+	headers, browser, _ := sent(t, person(), goldenRequest(t), 200, `{}`)
+	buy, check := headers["/v2/purchases"], headers["/v1/post-checkout-config"]
+	if buy.Get("User-Agent") != browser.UserAgent || check.Get("User-Agent") != browser.UserAgent {
+		t.Fatalf("headers %q and %q, body %q", buy.Get("User-Agent"), check.Get("User-Agent"), browser.UserAgent)
+	}
+	// The person's browser speaks Finnish, the client English: the body says what the headers say.
+	want := BrowserInfo{UserAgent: "Mozilla/5.0 (Example) Browser/1.0", Language: "en", ScreenWidth: 800, ScreenHeight: 600, ColorDepth: 24}
+	if browser != want {
+		t.Fatalf("browser = %+v", browser)
+	}
+	if buy.Get("X-Adyen-Checkout-Sdk-Version") != "5.56.1" || check.Get("X-Adyen-Checkout-Sdk-Version") != "" {
+		t.Fatalf("payment library version: purchase %q, consent check %q",
+			buy.Get("X-Adyen-Checkout-Sdk-Version"), check.Get("X-Adyen-Checkout-Sdk-Version"))
+	}
+}
+
+func TestPurchaseCutsTheIdsAndTheDeviceIdFromWoltsWords(t *testing.T) {
+	r := goldenRequest(t)
+	answer := `{"message": "no ` + r.DeviceID + madeUpClientID + madeUpSessionID + `thanks"}`
+	_, _, o := sent(t, person(), r, 422, answer)
+	if o.Kind != OutcomeNeedsApp || o.Reason != "no thanks" {
+		t.Fatalf("outcome = %+v", o)
+	}
+}
+
+func TestPurchaseCutsADeviceIdItMadeItself(t *testing.T) {
+	var device string
+	c := testClient(t, func(w http.ResponseWriter, req *http.Request) {
+		if req.URL.Path != "/v2/purchases" {
+			_, _ = w.Write([]byte(`{"required_consents": []}`))
+			return
+		}
+		var body struct {
+			Device string `json:"ravelin_device_id"`
+		}
+		_ = json.NewDecoder(req.Body).Decode(&body)
+		device = body.Device
+		_, _ = w.Write([]byte(`{"message": "pending ` + body.Device + `"}`))
+	}, WithOrdering())
+	r := goldenRequest(t)
+	r.DeviceID = ""
+	o := c.Purchase(context.Background(), "tok", r)
+	if device == "" || o.Reason != "pending" {
+		t.Fatalf("device %q, outcome %+v", device, o)
+	}
+}
+
+func TestACutDoesNotBringAnAnswerBackUnderTheLimit(t *testing.T) {
+	r := goldenRequest(t)
+	answer := `{"message": "no"}` + strings.Repeat(" ", answerLimit-20) + r.DeviceID
+	_, _, o := sent(t, person(), r, 422, answer)
+	// An answer not read whole might name an order, so it is not a clear refusal.
+	if o.Kind != OutcomeUnknown {
+		t.Fatalf("outcome = %+v", o.Kind)
 	}
 }

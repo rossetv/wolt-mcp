@@ -216,7 +216,7 @@ func (c *Client) CheckoutPreview(ctx context.Context, tok string, req CheckoutRe
 	var w checkoutWire
 	err := c.Do(ctx, Request{
 		Method: http.MethodPost, Host: HostConsumer, Path: "/order-xp/web/v2/pages/checkout",
-		Body: req, Token: tok,
+		Body: req, Token: tok, appLocale: true,
 	}, &w)
 	if err != nil {
 		return Checkout{}, err

@@ -24,4 +24,5 @@ Claude pays with Wolt's default card. To use another, choose it on your site or 
 - **Sold by weight:** the total includes a little extra that Wolt holds in case the item weighs more. You pay for what is delivered.
 - **Alcohol and other restricted items:** saying yes also accepts what Wolt asks, such as showing ID at the door. Claude tells you first.
 - **Cancelling and refunds** happen in the Wolt app.
+- **Your browser and device id:** an order carries the [browser recorded for you](hosting.md#what-wolt-sees), or a standard one, and a device id. Linking again on the site records the browser you are in, and forgets a device id you pasted.
 - **Linking Wolt again** on your site turns ordering off. Turn it back on there.

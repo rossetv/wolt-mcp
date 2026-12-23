@@ -3,13 +3,18 @@
 // The page only reads. Each form on it posts to a handler another file adds with Site.Handle; the paths and
 // field names are fixed here:
 //
-//	POST /link     field "link"      the sign-in link pasted from the Wolt email
-//	POST /cookie   field "cookie"    the value of the __wrtoken cookie
+//	POST /link     field "link"      the sign-in link pasted from the Wolt email, and the four screen fields
+//	POST /cookie   field "cookie"    the value of the __wrtoken cookie, and the four screen fields
 //	POST /unlink   no fields
+//	POST /browser  the four screen fields
+//	POST /device   field "do", "save" or "forget"; with "save", field "device", the ravelinDeviceId cookie's value
 //	POST /address  field "address_id"
 //	POST /card     field "card_id"
 //	POST /ordering field "ordering"  "on" or "off"
 //	POST /limit    fields "limit" (a decimal amount such as 25.50) and "currency" (such as EUR)
+//
+// The four screen fields, hidden and filled by static/browser.js, are "screen_width", "screen_height",
+// "colour_depth" and "tz_offset".
 //
 // A handler gets the person from Site.Person, answers with a redirect to "/" and, to say how it went, adds
 // ?notice=<code> with one of the codes in notices; a refused limit also sends back what was typed, and a
@@ -68,6 +73,7 @@ type Choices interface {
 type Config struct {
 	URL      string // such as https://wolt.example.test, no slash at the end
 	Ordering bool   // whether ordering can be turned on at all
+	Language string // the language Wolt is asked in, such as en
 }
 
 // Site is safe for concurrent use.
@@ -165,7 +171,7 @@ func NotStarted(w http.ResponseWriter, status int, said string) {
 
 var notStarted = template.Must(template.ParseFS(templateFiles, "templates/not_started.html"))
 
-const pageRules = "default-src 'none'; style-src 'self'; img-src 'self'; form-action 'self'; base-uri 'none'; frame-ancestors 'none'"
+const pageRules = "default-src 'none'; style-src 'self'; script-src 'self'; img-src 'self'; form-action 'self'; base-uri 'none'; frame-ancestors 'none'"
 
 func secured(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {

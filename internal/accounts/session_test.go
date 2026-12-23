@@ -99,7 +99,7 @@ func newEnv(t *testing.T) *env {
 
 func (e *env) linked(t *testing.T) *env {
 	t.Helper()
-	if err := e.sess.LinkWithCookie(context.Background(), e.id, devwolt.DevRefreshToken); err != nil {
+	if err := e.sess.LinkWithCookie(context.Background(), e.id, devwolt.DevRefreshToken, nil); err != nil {
 		t.Fatal(err)
 	}
 	return e
@@ -122,6 +122,15 @@ func (e *env) state(t *testing.T) Record {
 		t.Fatal(err)
 	}
 	return r
+}
+
+// token is the access token WithSession gives a call.
+func (e *env) token(id string) (tok string, err error) {
+	err = e.sess.WithSession(context.Background(), id, func(_ context.Context, got string) error {
+		tok = got
+		return nil
+	})
+	return tok, err
 }
 
 func probe(e *env) func(context.Context, string) error {
@@ -260,20 +269,20 @@ func TestNotLinkedAndUnknownAccounts(t *testing.T) {
 	if err := e.sess.WithSession(context.Background(), e.id, probe(e)); !errors.Is(err, ErrNotLinked) {
 		t.Fatalf("not linked: %v", err)
 	}
-	if _, err := e.sess.FreshToken(context.Background(), "ffff0000ffff0000"); !errors.Is(err, ErrNotLinked) {
+	if _, err := e.token("ffff0000ffff0000"); !errors.Is(err, ErrNotLinked) {
 		t.Fatalf("no record: %v", err)
 	}
 }
 
-func TestFreshTokenRefreshesNearExpiry(t *testing.T) {
+func TestATokenNearExpiryIsRefreshed(t *testing.T) {
 	e := newEnv(t).linked(t)
 	old := e.state(t).Session.Access
-	tok, err := e.sess.FreshToken(context.Background(), e.id)
+	tok, err := e.token(e.id)
 	if err != nil || tok != old {
 		t.Fatalf("a fresh token should be reused: %v", err)
 	}
 	e.clk.Advance(29 * time.Minute) // under two minutes left
-	tok, err = e.sess.FreshToken(context.Background(), e.id)
+	tok, err = e.token(e.id)
 	if err != nil || tok == old {
 		t.Fatalf("near expiry the token should be renewed: %v", err)
 	}
@@ -282,7 +291,7 @@ func TestFreshTokenRefreshesNearExpiry(t *testing.T) {
 func TestLinkWithSignInLink(t *testing.T) {
 	e := newEnv(t)
 	link := "https://wolt.com/en/me/magic_login?token=" + devwolt.DevSignInToken
-	if err := e.sess.LinkWithSignInLink(context.Background(), e.id, link); err != nil {
+	if err := e.sess.LinkWithSignInLink(context.Background(), e.id, link, nil); err != nil {
 		t.Fatal(err)
 	}
 	r := e.state(t)
@@ -296,13 +305,13 @@ func TestLinkFailuresSayWhyWithoutEchoingThePaste(t *testing.T) {
 	secret := "unknown-secret-value-1234"
 	cases := map[string]func() error{
 		"refused link": func() error {
-			return e.sess.LinkWithSignInLink(context.Background(), e.id, "https://wolt.com/en/me/magic_login?token="+secret)
+			return e.sess.LinkWithSignInLink(context.Background(), e.id, "https://wolt.com/en/me/magic_login?token="+secret, nil)
 		},
-		"refused cookie": func() error { return e.sess.LinkWithCookie(context.Background(), e.id, secret) },
+		"refused cookie": func() error { return e.sess.LinkWithCookie(context.Background(), e.id, secret, nil) },
 		"wrong host": func() error {
-			return e.sess.LinkWithSignInLink(context.Background(), e.id, "https://evil.example/en/me/magic_login?token="+secret)
+			return e.sess.LinkWithSignInLink(context.Background(), e.id, "https://evil.example/en/me/magic_login?token="+secret, nil)
 		},
-		"bad cookie": func() error { return e.sess.LinkWithCookie(context.Background(), e.id, secret+" <>") },
+		"bad cookie": func() error { return e.sess.LinkWithCookie(context.Background(), e.id, secret+" <>", nil) },
 	}
 	for name, f := range cases {
 		err := f()
@@ -323,7 +332,7 @@ func TestLinkFailuresSayWhyWithoutEchoingThePaste(t *testing.T) {
 
 func TestLinkNeedsAnExistingRecord(t *testing.T) {
 	e := newEnv(t)
-	err := e.sess.LinkWithCookie(context.Background(), "ffff0000ffff0000", devwolt.DevRefreshToken)
+	err := e.sess.LinkWithCookie(context.Background(), "ffff0000ffff0000", devwolt.DevRefreshToken, nil)
 	if !errors.Is(err, ErrNotFound) || e.tokenCalls() != 0 {
 		t.Fatalf("err=%v: a link must not be spent on a missing account", err)
 	}
@@ -395,7 +404,7 @@ func TestShortLivedFreshTokenIsNotRefreshedEveryCall(t *testing.T) {
 	}
 	before := e.tokenCalls()
 	for range 2 {
-		if _, err := e.sess.FreshToken(context.Background(), e.id); err != nil {
+		if _, err := e.token(e.id); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -403,7 +412,7 @@ func TestShortLivedFreshTokenIsNotRefreshedEveryCall(t *testing.T) {
 		t.Fatalf("%d refreshes of a token that had just been issued", n)
 	}
 	e.clk.Advance(50 * time.Second) // 10 s left, under a quarter of its life
-	if _, err := e.sess.FreshToken(context.Background(), e.id); err != nil {
+	if _, err := e.token(e.id); err != nil {
 		t.Fatal(err)
 	}
 	if n := e.tokenCalls() - before; n != 1 {
@@ -417,7 +426,7 @@ func TestRefusalAfterUnlinkDuringRefreshLeavesRecordNotLinked(t *testing.T) {
 	e.dev.SignOut()
 	unlink := func() { _ = e.store.Unlink(e.id) }
 	e.beforeToken.Store(&unlink)
-	_, err := e.sess.FreshToken(context.Background(), e.id)
+	_, err := e.token(e.id)
 	if !errors.Is(err, ErrNotLinked) {
 		t.Fatalf("err = %v, want ErrNotLinked", err)
 	}
@@ -429,7 +438,7 @@ func TestRefusalAfterUnlinkDuringRefreshLeavesRecordNotLinked(t *testing.T) {
 func TestLinkKeepsSessionWhenCheckFailsTransiently(t *testing.T) {
 	e := newEnv(t)
 	e.dev.FailNext("/v2/delivery/info", http.StatusBadGateway)
-	if err := e.sess.LinkWithCookie(context.Background(), e.id, devwolt.DevRefreshToken); !errors.Is(err, ErrLinkUnchecked) {
+	if err := e.sess.LinkWithCookie(context.Background(), e.id, devwolt.DevRefreshToken, nil); !errors.Is(err, ErrLinkUnchecked) {
 		t.Fatalf("err = %v, want it to say the session could not be checked", err)
 	}
 	if r := e.state(t); r.State != Linked || r.Session == nil {
@@ -440,7 +449,7 @@ func TestLinkKeepsSessionWhenCheckFailsTransiently(t *testing.T) {
 func TestLinkDropsSessionWhenWoltRefusesIt(t *testing.T) {
 	e := newEnv(t)
 	e.dev.FailNext("/v2/delivery/info", http.StatusUnauthorized)
-	if err := e.sess.LinkWithCookie(context.Background(), e.id, devwolt.DevRefreshToken); !errors.Is(err, ErrLinkRefused) {
+	if err := e.sess.LinkWithCookie(context.Background(), e.id, devwolt.DevRefreshToken, nil); !errors.Is(err, ErrLinkRefused) {
 		t.Fatalf("err = %v, want Wolt's refusal", err)
 	}
 	if e.state(t).State != NotLinked {
@@ -607,8 +616,8 @@ func TestAPairFetchedWhileAnotherWasStoredLeavesTheStoredOne(t *testing.T) {
 	theirs := &Session{Access: "theirs", Refresh: "theirs-r", ExpiresAt: now.Add(time.Hour), RefreshedAt: now}
 	_ = e.store.Update(e.id, func(r *Record) error { r.Session = theirs; return nil })
 	got, err := e.sess.persist(e.id, "used-long-ago", wolt.Tokens{Access: "ours", Refresh: "ours-r", ExpiresAt: now.Add(2 * time.Hour)})
-	if err != nil || got != "theirs" || e.state(t).Session.Refresh != "theirs-r" {
-		t.Fatalf("a refresh overwrote a session stored meanwhile: %q %v", got, err)
+	if err != nil || got.access != "theirs" || got.rec.Session.Access != got.access || e.state(t).Session.Refresh != "theirs-r" {
+		t.Fatalf("a refresh overwrote a session stored meanwhile: %q %v", got.access, err)
 	}
 }
 
@@ -619,7 +628,7 @@ func TestALinkDuringARefreshIsNotOverwrittenByIt(t *testing.T) {
 	// The refresh is at Wolt; the person links meanwhile. The link must wait for the refresh, so it lands last.
 	relink := func() {
 		go func() {
-			linkDone <- e.sess.LinkWithSignInLink(context.Background(), e.id, "https://wolt.com/en/me/magic_login?token="+devwolt.DevSignInToken)
+			linkDone <- e.sess.LinkWithSignInLink(context.Background(), e.id, "https://wolt.com/en/me/magic_login?token="+devwolt.DevSignInToken, nil)
 		}()
 		select {
 		case err := <-linkDone:
@@ -678,18 +687,18 @@ func TestRenewedTokensThatCouldNotBeSavedAreSavedBeforeWoltIsCalledAgain(t *test
 	e := newEnv(t).linked(t)
 	e.clk.Advance(time.Hour)
 	// An ordinary refresh first: the token it stores works only once.
-	if _, err := e.sess.FreshToken(context.Background(), e.id); err != nil {
+	if _, err := e.token(e.id); err != nil {
 		t.Fatal(err)
 	}
 	e.clk.Advance(time.Hour)
 	var restore func()
 	fail := func() { restore = e.breakWrites(t) }
 	e.beforeToken.Store(&fail)
-	if _, err := e.sess.FreshToken(context.Background(), e.id); err == nil {
+	if _, err := e.token(e.id); err == nil {
 		t.Fatal("a failed save should be an error")
 	}
 	before := e.tokenCalls()
-	if _, err := e.sess.FreshToken(context.Background(), e.id); err == nil || e.tokenCalls() != before {
+	if _, err := e.token(e.id); err == nil || e.tokenCalls() != before {
 		t.Fatalf("err=%v: Wolt must not be called while the new tokens are unsaved", err)
 	}
 	restore()
@@ -709,7 +718,7 @@ func (e *env) keepRenewal(t *testing.T) Session {
 	var restore func()
 	fail := func() { restore = e.breakWrites(t) }
 	e.beforeToken.Store(&fail)
-	if _, err := e.sess.FreshToken(context.Background(), e.id); err == nil {
+	if _, err := e.token(e.id); err == nil {
 		t.Fatal("a failed save should be an error")
 	}
 	restore()
@@ -758,7 +767,7 @@ func TestShutdownSavesAKeptRenewalWhileAnotherRefreshHangs(t *testing.T) {
 	if err := e.store.Create(other, noon); err != nil {
 		t.Fatal(err)
 	}
-	if err := e.sess.LinkWithSignInLink(context.Background(), other, "https://wolt.com/en/me/magic_login?token="+devwolt.DevSignInToken); err != nil {
+	if err := e.sess.LinkWithSignInLink(context.Background(), other, "https://wolt.com/en/me/magic_login?token="+devwolt.DevSignInToken, nil); err != nil {
 		t.Fatal(err)
 	}
 	old := e.keepRenewal(t)
@@ -768,7 +777,7 @@ func TestShutdownSavesAKeptRenewalWhileAnotherRefreshHangs(t *testing.T) {
 	refreshed := make(chan struct{})
 	go func() {
 		defer close(refreshed)
-		_, _ = e.sess.FreshToken(context.Background(), other)
+		_, _ = e.token(other)
 	}()
 	defer func() { close(release); <-refreshed }()
 	<-atWolt
@@ -802,7 +811,7 @@ func TestALinkThatCouldNotBeSavedKeepsNothing(t *testing.T) {
 	var restore func()
 	fail := func() { restore = e.breakWrites(t) }
 	e.beforeToken.Store(&fail)
-	if err := e.sess.LinkWithCookie(context.Background(), e.id, devwolt.DevRefreshToken); err == nil {
+	if err := e.sess.LinkWithCookie(context.Background(), e.id, devwolt.DevRefreshToken, nil); err == nil {
 		t.Fatal("a failed save should be an error")
 	}
 	restore()
@@ -832,7 +841,7 @@ func TestAKeptRenewalOfADeletedAccountIsDropped(t *testing.T) {
 	if err := e.store.Delete(e.id); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := e.sess.FreshToken(context.Background(), e.id); !errors.Is(err, ErrNotLinked) {
+	if _, err := e.token(e.id); !errors.Is(err, ErrNotLinked) {
 		t.Fatalf("err = %v, want ErrNotLinked", err)
 	}
 	if e.kept() != 0 {
@@ -845,7 +854,7 @@ func TestADisconnectDuringALinkStillSavesIt(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
 	hook := func() { cancel() }
 	e.beforeToken.Store(&hook)
-	if err := e.sess.LinkWithCookie(ctx, e.id, devwolt.DevRefreshToken); err != nil {
+	if err := e.sess.LinkWithCookie(ctx, e.id, devwolt.DevRefreshToken, nil); err != nil {
 		t.Fatal(err)
 	}
 	if e.state(t).State != Linked {
@@ -894,7 +903,7 @@ func TestTwoAccountsRefreshingAtOnceEachGetTheirOwnToken(t *testing.T) {
 		t.Fatal(err)
 	}
 	link := "https://wolt.com/en/me/magic_login?token=" + devwolt.DevSignInToken
-	if err := e.sess.LinkWithSignInLink(context.Background(), other, link); err != nil {
+	if err := e.sess.LinkWithSignInLink(context.Background(), other, link, nil); err != nil {
 		t.Fatal(err)
 	}
 	e.clk.Advance(time.Hour)
@@ -920,7 +929,7 @@ func TestTwoAccountsRefreshingAtOnceEachGetTheirOwnToken(t *testing.T) {
 		go func() {
 			defer wg.Done()
 			var err error
-			if got[i], err = e.sess.FreshToken(context.Background(), id); err != nil {
+			if got[i], err = e.token(id); err != nil {
 				t.Error(err)
 			}
 		}()
@@ -939,10 +948,301 @@ func TestAnUnlinkDuringARefreshStoresNoSession(t *testing.T) {
 	e.clk.Advance(time.Hour)
 	unlink := func() { _ = e.store.Unlink(e.id) }
 	e.beforeToken.Store(&unlink)
-	if _, err := e.sess.FreshToken(context.Background(), e.id); !errors.Is(err, ErrNotLinked) {
+	if _, err := e.token(e.id); !errors.Is(err, ErrNotLinked) {
 		t.Fatalf("err = %v, want ErrNotLinked", err)
 	}
 	if r := e.state(t); r.State != NotLinked || r.Session != nil {
 		t.Fatalf("state = %v, a session was stored for an unlinked account", r.State)
+	}
+}
+
+// sentAs is the headers of the requests made to the fake Wolt while f ran, token calls and others apart.
+func (e *env) sentAs(t *testing.T, f func() error) (token, other []http.Header) {
+	t.Helper()
+	from := len(e.dev.Calls())
+	if err := f(); err != nil {
+		t.Fatal(err)
+	}
+	for _, c := range e.dev.Calls()[from:] {
+		if c.Path == tokenPath {
+			token = append(token, c.Header)
+		} else {
+			other = append(other, c.Header)
+		}
+	}
+	return token, other
+}
+
+// ids makes one call for the account and returns the two ids it was sent with.
+func (e *env) ids(t *testing.T, sess *Sessions, id string) (client, session string) {
+	t.Helper()
+	_, other := e.sentAs(t, func() error { return sess.WithSession(context.Background(), id, probe(e)) })
+	return other[0].Get("X-Wolt-Web-Clientid"), other[0].Get("W-Wolt-Session-Id")
+}
+
+func (e *env) edit(t *testing.T, id string, f func(*Record)) {
+	t.Helper()
+	if err := e.store.Update(id, func(r *Record) error { f(r); return nil }); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestEveryRequestForAPersonCarriesTheirBrowserAndTheirIDs(t *testing.T) {
+	e := newEnv(t).linked(t)
+	b := madeUpBrowser()
+	e.edit(t, e.id, func(r *Record) { r.Browser = &b })
+	ctx := context.Background()
+	var client, session string
+	for name, step := range map[string]struct {
+		after time.Duration
+		do    func() error
+	}{
+		"a call":                  {0, func() error { return e.sess.WithSession(ctx, e.id, probe(e)) }},
+		"a refresh before a call": {time.Hour, func() error { return e.sess.WithSession(ctx, e.id, probe(e)) }},
+		"a keep-alive refresh":    {25 * time.Hour, func() error { e.sess.Sweep(ctx); return nil }},
+		"a refresh after a refusal": {0, func() error {
+			e.dev.FailNext("/v2/delivery/info", http.StatusUnauthorized)
+			return e.sess.WithSession(ctx, e.id, probe(e))
+		}},
+	} {
+		e.clk.Advance(step.after)
+		token, other := e.sentAs(t, step.do)
+		if len(token)+len(other) == 0 || step.after > 0 && len(token) == 0 {
+			t.Errorf("%s: %d token calls and %d others", name, len(token), len(other))
+		}
+		for _, h := range append(token, other...) {
+			if h.Get("User-Agent") != b.UserAgent || h.Get("Sec-Ch-Ua-Platform") != b.Platform {
+				t.Errorf("%s: sent as %q %q", name, h.Get("User-Agent"), h.Get("Sec-Ch-Ua-Platform"))
+			}
+		}
+		for _, h := range other {
+			if client == "" {
+				client, session = e.state(t).ClientID, h.Get("W-Wolt-Session-Id")
+			}
+			if client == "" || h.Get("X-Wolt-Web-Clientid") != client || session == "" || h.Get("W-Wolt-Session-Id") != session {
+				t.Errorf("%s: ids %q %q, want %q %q", name, h.Get("X-Wolt-Web-Clientid"), h.Get("W-Wolt-Session-Id"), client, session)
+			}
+		}
+	}
+}
+
+func TestTwoAccountsNeverShareABrowserOrAnID(t *testing.T) {
+	e := newEnv(t).linked(t)
+	other := "ee55ff6600112233"
+	if err := e.store.Create(other, noon); err != nil {
+		t.Fatal(err)
+	}
+	link := "https://wolt.com/en/me/magic_login?token=" + devwolt.DevSignInToken
+	if err := e.sess.LinkWithSignInLink(context.Background(), other, link, nil); err != nil {
+		t.Fatal(err)
+	}
+	b := madeUpBrowser()
+	e.edit(t, e.id, func(r *Record) { r.Browser = &b })
+	c1, s1 := e.ids(t, e.sess, e.id)
+	_, sent := e.sentAs(t, func() error { return e.sess.WithSession(context.Background(), other, probe(e)) })
+	c2, s2 := sent[0].Get("X-Wolt-Web-Clientid"), sent[0].Get("W-Wolt-Session-Id")
+	if c1 == "" || s1 == "" || c2 == "" || s2 == "" || c1 == c2 || s1 == s2 {
+		t.Fatalf("ids %q %q and %q %q", c1, s1, c2, s2)
+	}
+	if got, want := sent[0].Get("User-Agent"), wolt.Standard(noon).Browser.UserAgent; got != want {
+		t.Fatalf("an account with no browser of its own was sent as %q", got)
+	}
+}
+
+func TestARecordWithoutAClientIDGetsOneThatSurvivesARestart(t *testing.T) {
+	e := newEnv(t).linked(t)
+	e.edit(t, e.id, func(r *Record) { r.ClientID = "" })
+	first, _ := e.ids(t, e.sess, e.id)
+	if first == "" || e.state(t).ClientID != first {
+		t.Fatalf("sent %q, saved %q", first, e.state(t).ClientID)
+	}
+	restarted := NewSessions(e.store, e.sess.wolt, e.sess.cfg)
+	if again, _ := e.ids(t, restarted, e.id); again != first {
+		t.Fatalf("after a restart %q, before it %q", again, first)
+	}
+}
+
+func TestAClientIDThatCannotBeSavedStaysTheSame(t *testing.T) {
+	e := newEnv(t).linked(t)
+	e.edit(t, e.id, func(r *Record) { r.ClientID = "" })
+	var logged bytes.Buffer
+	e.sess.cfg.Log = slog.New(slog.NewTextHandler(&logged, nil))
+	restore := e.breakWrites(t)
+	first, _ := e.ids(t, e.sess, e.id)
+	second, _ := e.ids(t, e.sess, e.id)
+	if first == "" || second != first {
+		t.Fatalf("ids %q then %q", first, second)
+	}
+	if got := logged.String(); !strings.Contains(got, "saving the web client id failed") || strings.Contains(got, first) {
+		t.Errorf("log:\n%s", got)
+	}
+	restore()
+	if third, _ := e.ids(t, e.sess, e.id); third != first || e.state(t).ClientID != first {
+		t.Fatalf("once the disk recovered: sent %q, saved %q, want %q", third, e.state(t).ClientID, first)
+	}
+}
+
+func TestLinkingAgainMakesNewIDsAndForgetsThePastedDevice(t *testing.T) {
+	e := newEnv(t).linked(t)
+	b := madeUpBrowser()
+	e.edit(t, e.id, func(r *Record) {
+		r.Browser, r.Pasted = &b, &PastedDevice{ID: "rjs-00000000-1111-4222-8333-444444444444"}
+	})
+	kept := func(when string) {
+		t.Helper()
+		r := e.state(t)
+		if r.Browser == nil || r.ClientID == "" || r.Pasted == nil {
+			t.Fatalf("%s: browser %v, client id %q, pasted %v", when, r.Browser, r.ClientID, r.Pasted)
+		}
+	}
+	c1, s1 := e.ids(t, e.sess, e.id)
+	if err := e.store.Unlink(e.id); err != nil {
+		t.Fatal(err)
+	}
+	kept("after unlinking")
+	e.edit(t, e.id, func(r *Record) { r.State = Expired })
+	kept("after expiry")
+	e.linked(t)
+	r := e.state(t)
+	if r.Pasted != nil || r.Browser == nil || *r.Browser != b {
+		t.Fatalf("after linking again: pasted %v, browser %v", r.Pasted, r.Browser)
+	}
+	if c2, s2 := e.ids(t, e.sess, e.id); c2 == c1 || s2 == s1 || c2 != r.ClientID {
+		t.Fatalf("ids %q %q before, %q %q after", c1, s1, c2, s2)
+	}
+}
+
+func TestATokenNeverGoesOutWithTheClientIDOfALaterLink(t *testing.T) {
+	e := newEnv(t).linked(t)
+	e.edit(t, e.id, func(r *Record) { r.ClientID = "" })
+	old := "Bearer " + e.state(t).Session.Access
+	now, relinked := e.sess.cfg.Now, false
+	// The clock is read after the record and before the request goes out: another account is linked there.
+	e.sess.cfg.Now = func() time.Time {
+		if !relinked {
+			relinked = true
+			e.linked(t)
+		}
+		return now()
+	}
+	_, sent := e.sentAs(t, func() error { return e.sess.WithSession(context.Background(), e.id, probe(e)) })
+	theirs := e.state(t).ClientID
+	oldSent := 0
+	for _, h := range sent {
+		if h.Get("Authorization") != old {
+			continue
+		}
+		oldSent++
+		if got := h.Get("X-Wolt-Web-Clientid"); got == "" || got == theirs {
+			t.Errorf("the old login's token went out with client id %q; the new link's is %q", got, theirs)
+		}
+	}
+	if theirs == "" || oldSent == 0 {
+		t.Fatalf("new client id %q, %d requests with the old token", theirs, oldSent)
+	}
+}
+
+// idsKept is how many ids are held in memory.
+func (e *env) idsKept() int {
+	e.sess.mu.Lock()
+	defer e.sess.mu.Unlock()
+	return len(e.sess.sessionIDs) + len(e.sess.clientIDs)
+}
+
+func TestARefusedLinkLeavesNoIDInMemoryAndARelinkReplacesTheOldOnes(t *testing.T) {
+	e := newEnv(t).linked(t)
+	e.ids(t, e.sess, e.id)
+	for range 3 {
+		if err := e.sess.LinkWithCookie(context.Background(), e.id, "made-up-refused-value", nil); !errors.Is(err, ErrLinkRefused) {
+			t.Fatalf("err = %v, want ErrLinkRefused", err)
+		}
+	}
+	if n := e.idsKept(); n != 1 {
+		t.Fatalf("after refused links %d entries are kept, want 1", n)
+	}
+	e.linked(t)
+	e.ids(t, e.sess, e.id)
+	if n := e.idsKept(); n != 1 {
+		t.Fatalf("after a relink %d entries are kept, want 1", n)
+	}
+}
+
+func TestADeletedAccountsIDsLeaveMemory(t *testing.T) {
+	for name, remove := range map[string]func(*testing.T, *env){
+		"deleted": func(t *testing.T, e *env) {
+			if err := e.store.Delete(e.id); err != nil {
+				t.Fatal(err)
+			}
+		},
+		"purged": func(_ *testing.T, e *env) {
+			e.clk.Advance(91 * 24 * time.Hour)
+			e.sess.Sweep(context.Background())
+		},
+		"deleted by another process": func(t *testing.T, e *env) {
+			if err := New(e.store.v, filepath.Dir(e.store.dir), 50).Delete(e.id); err != nil {
+				t.Fatal(err)
+			}
+			if err := e.sess.WithSession(context.Background(), e.id, probe(e)); !errors.Is(err, ErrNotLinked) {
+				t.Fatalf("err = %v, want ErrNotLinked", err)
+			}
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			e := newEnv(t).linked(t)
+			e.ids(t, e.sess, e.id)
+			remove(t, e)
+			if n := e.idsKept(); n != 0 {
+				t.Fatalf("%d entries are still kept", n)
+			}
+		})
+	}
+}
+
+func TestAClientIDThatWasSavedIsNotAlsoKeptInMemory(t *testing.T) {
+	e := newEnv(t).linked(t)
+	e.edit(t, e.id, func(r *Record) { r.ClientID = "" })
+	e.ids(t, e.sess, e.id)
+	if n := e.idsKept(); n != 1 {
+		t.Fatalf("%d entries are kept, want only the one in use", n)
+	}
+}
+
+func TestLinkingSendsAndRecordsTheBrowserThePersonLinksFrom(t *testing.T) {
+	e := newEnv(t)
+	old := madeUpBrowser()
+	old.UserAgent += " (old)"
+	e.edit(t, e.id, func(r *Record) { r.Browser = &old })
+	linkFrom := func(b *Browser) (sent []string) {
+		t.Helper()
+		token, other := e.sentAs(t, func() error {
+			return e.sess.LinkWithCookie(context.Background(), e.id, devwolt.DevRefreshToken, b)
+		})
+		if len(token) == 0 || len(other) == 0 {
+			t.Fatalf("%d token calls and %d others", len(token), len(other))
+		}
+		for _, h := range append(token, other...) {
+			sent = append(sent, h.Get("User-Agent"))
+		}
+		return sent
+	}
+	for name, step := range map[string]*Browser{"no browser": nil, "a tool": {UserAgent: "curl/8.0"}} {
+		for _, ua := range linkFrom(step) {
+			if ua != old.UserAgent {
+				t.Fatalf("%s: sent as %q", name, ua)
+			}
+		}
+		if r := e.state(t); r.Browser == nil || *r.Browser != old {
+			t.Fatalf("%s changed what is recorded: %+v", name, r.Browser)
+		}
+	}
+	b := madeUpBrowser()
+	for _, ua := range linkFrom(&b) {
+		if ua != b.UserAgent {
+			t.Fatalf("sent as %q", ua)
+		}
+	}
+	b.RecordedAt = e.clk.Now()
+	if r := e.state(t); r.Browser == nil || *r.Browser != b {
+		t.Fatalf("recorded %+v", r.Browser)
 	}
 }

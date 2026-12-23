@@ -2,6 +2,7 @@ package site
 
 import (
 	"context"
+	"html"
 	"io/fs"
 	"net/http"
 	"net/http/httptest"
@@ -271,5 +272,113 @@ func TestAnAccountSavedAsLinkedWithoutASessionIsToldToLinkAgain(t *testing.T) {
 		g.accs.recs[alex] = accounts.Record{State: accounts.Linked, Session: session, LastUsed: noon}
 		g.lk.err = accounts.ErrNotLinked
 		has(t, g.after(t, "/address", url.Values{"address_id": {"a1"}}), true, `class="notice"`, "link it again", "Unlink Wolt account")
+	}
+}
+
+func recordedRig(t *testing.T, b *accounts.Browser) rig {
+	g := linkedRig(t, true, fakeChoices{addrs: []wolt.Address{{ID: "a1", Name: "Home"}}}, accounts.Settings{})
+	rec := g.accs.recs[alex]
+	rec.Browser = b
+	g.accs.recs[alex] = rec
+	return g
+}
+
+func TestTheBrowserSectionShowsWhatWoltSeesBetweenTheAddressAndTheConnector(t *testing.T) {
+	t.Parallel()
+	b := sentBrowser()
+	b.RecordedAt = noon
+	body := recordedRig(t, &b).visit(t, "/")
+	has(t, html.UnescapeString(body), true, "Wolt sees Claude as this browser:", `<div class="field">`+chrome+`</div>`,
+		"Screen 1920 × 1080 · language en-GB · time zone UTC+1 · recorded 5 Jan 2026",
+		`<button class="btn" type="submit">Use the browser I'm in now</button>`)
+	has(t, body, false, "No browser is recorded yet")
+	address, browser, connector := strings.Index(body, "Deliver to"), strings.Index(body, "<h2>Browser</h2>"), strings.Index(body, "Claude connector URL")
+	if address < 0 || browser < address || connector < browser {
+		t.Errorf("sections at %d, %d, %d", address, browser, connector)
+	}
+	_, form, _ := strings.Cut(body, `action="/browser"`)
+	form, _, _ = strings.Cut(form, "</form>")
+	has(t, form, true, `name="screen_width"`, `name="screen_height"`, `name="colour_depth"`, `name="tz_offset"`)
+}
+
+func TestWithNoBrowserRecordedThePageSaysWoltSeesAStandardOne(t *testing.T) {
+	t.Parallel()
+	body := recordedRig(t, nil).visit(t, "/")
+	has(t, body, true, "No browser is recorded yet, so Wolt sees a standard one.",
+		`<button class="btn p" type="submit">Use the browser I&#39;m in now</button>`, `action="/browser"`)
+	has(t, body, false, "Wolt sees Claude as this browser")
+}
+
+func TestTheBrowserLineNamesTheConfiguredLanguageWhenTheBrowsersIsNotSent(t *testing.T) {
+	t.Parallel()
+	for _, theirs := range []string{"fr-FR", ""} {
+		b := sentBrowser()
+		b.Language, b.RecordedAt = theirs, noon
+		body := recordedRig(t, &b).visit(t, "/")
+		has(t, body, true, "1080 · language en · time zone")
+		has(t, body, false, "fr-FR")
+	}
+}
+
+// The stored offset is JavaScript's, which counts westwards.
+func TestTheTimeZoneIsShownEastOfUTCAndAnUnknownLanguageIsLeftOut(t *testing.T) {
+	t.Parallel()
+	for offset, want := range map[int]string{0: "UTC", -330: "UTC+5:30", 300: "UTC-5", 210: "UTC-3:30"} {
+		b := sentBrowser()
+		b.Language, b.TimeZoneOffset, b.RecordedAt = "", offset, noon
+		g := recordedRig(t, &b)
+		g.site.cfg.Language = ""
+		body := g.visit(t, "/")
+		// The + may reach the page as a character reference.
+		has(t, html.UnescapeString(body), true, "1080 · time zone "+want+" · recorded")
+	}
+}
+
+func TestPageEscapesTheRecordedUserAgent(t *testing.T) {
+	t.Parallel()
+	body := recordedRig(t, &accounts.Browser{UserAgent: "Mozilla/5.0 <b>x</b>"}).visit(t, "/")
+	has(t, body, true, "Mozilla/5.0 &lt;b&gt;x&lt;/b&gt;")
+	has(t, body, false, "<b>x</b>")
+}
+
+func TestThePageAPersonLinksFromWarnsAgainstASecondAccountAndThatACookieIsUsedUp(t *testing.T) {
+	t.Parallel()
+	for name, state := range map[string]accounts.State{"unlinked": accounts.NotLinked, "expired": accounts.Expired} {
+		g := newRig(t, false, fakeChoices{}, 5)
+		g.accs.recs[alex] = accounts.Record{State: state}
+		body := html.UnescapeString(g.visit(t, "/"))
+		steps, cookie, ok := strings.Cut(body, "</summary>")
+		_, afterPrefer, preferred := strings.Cut(cookie, "Prefer the sign-in link: it gives this server a sign-in of its own.</p>")
+		if !ok || !strings.Contains(steps, "Link the Wolt account you already order with. Wolt treats a second account as a duplicate and can ban you for it.") ||
+			!preferred || !strings.Contains(afterPrefer, "This uses up that browser's sign-in. Close Wolt there and do not open it again in that browser, or Wolt may end this link.") ||
+			strings.Contains(body, "shared with this server") {
+			t.Errorf("%s:\n%s", name, body)
+		}
+	}
+}
+
+func TestASavedDeviceIDIsSaidWithItsDateAndNeverShown(t *testing.T) {
+	t.Parallel()
+	g := deviceRig(t, &accounts.PastedDevice{ID: deviceID, SavedAt: noon})
+	body := g.visit(t, "/")
+	has(t, body, true, "Orders carry the device id of your browser, saved 5 Jan 2026.",
+		`<button class="btn" type="submit" name="do" value="forget">Forget device id</button>`)
+	has(t, body, false, "00000000-0000", "<details", `name="device"`)
+}
+
+func TestWithoutASavedDeviceIDTheFoldedPartOffersToPasteOne(t *testing.T) {
+	t.Parallel()
+	for name, b := range map[string]*accounts.Browser{"recorded": {UserAgent: chrome}, "not recorded": nil} {
+		body := recordedRig(t, b).visit(t, "/")
+		_, section, _ := strings.Cut(body, "<h2>Browser</h2>")
+		section, _, _ = strings.Cut(section, "</section>")
+		_, part, folded := strings.Cut(section, "<details>")
+		if !folded {
+			t.Errorf("%s: no folded part in the Browser section:\n%s", name, section)
+		}
+		has(t, part, true, "Optional: paste the <code>ravelinDeviceId</code> cookie", `action="/device"`,
+			`<input id="device" name="device" type="password" required autocomplete="one-time-code" autocapitalize="off" spellcheck="false" placeholder="rjs-…">`,
+			"Paste it only from a browser where you use this same Wolt account.", `name="do" value="save">Save device id</button>`)
+		has(t, body, false, "Forget device id")
 	}
 }

@@ -17,8 +17,6 @@ type Accounts interface {
 	// WithSession runs fn with a working Wolt access token, refreshing it when needed and once more if
 	// Wolt refuses it.
 	WithSession(ctx context.Context, id string, fn func(ctx context.Context, token string) error) error
-	// FreshToken is for a call that must be sent only once, so it is never retried.
-	FreshToken(ctx context.Context, id string) (string, error)
 	// Settings gives the account's saved choices.
 	Settings(ctx context.Context, id string) (accounts.Settings, error)
 	// SetLimit saves the account's per-order spending limit.

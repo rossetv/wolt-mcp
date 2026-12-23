@@ -138,7 +138,7 @@ func (c *Client) OrdersPage(ctx context.Context, tok, page string) (OrdersPage, 
 		Orders []wireOrder     `json:"orders"`
 		Next   json.RawMessage `json:"next_page_token"`
 	}
-	err := c.Do(ctx, Request{Method: http.MethodGet, Host: HostConsumer, Path: "/order-xp/web/v1/pages/orders", Query: q, Token: tok}, &out)
+	err := c.Do(ctx, Request{Method: http.MethodGet, Host: HostConsumer, Path: "/order-xp/web/v1/pages/orders", Query: q, Token: tok, appLocale: true}, &out)
 	if err != nil {
 		return OrdersPage{}, err
 	}

@@ -78,6 +78,7 @@ func TestOverridesAreRead(t *testing.T) {
 	for k, v := range map[string]string{
 		"LANGUAGE": "fi", "MAX_ACCOUNTS": "2", "IDLE_DAYS": "10", "PURGE_DAYS": "20", "DATA_DIR": "/x",
 		"KEY_FILE": "/y", "LISTEN": ":1", "HEALTH_LISTEN": ":2", "ORDERING": "on", "QUOTE_SECONDS": "30",
+		"CLIENT_VERSION": "1.2.3-test",
 	} {
 		env["WOLT_MCP_"+k] = v
 	}
@@ -87,7 +88,7 @@ func TestOverridesAreRead(t *testing.T) {
 	}
 	if c.Language != "fi" || c.MaxAccounts != 2 || c.IdleAfter != 240*time.Hour || c.PurgeAfter != 480*time.Hour ||
 		c.DataDir != "/x" || c.KeyFile != "/y" || c.Listen != ":1" || c.HealthListen != ":2" || !c.Ordering ||
-		c.QuoteTTL != 30*time.Second {
+		c.QuoteTTL != 30*time.Second || c.ClientVersion != "1.2.3-test" {
 		t.Fatalf("got %+v", c)
 	}
 }
@@ -108,6 +109,8 @@ func TestEachBadSettingIsRefused(t *testing.T) {
 		{"audience missing", Web, nil, "ACCESS_AUD_MCP", "ACCESS_AUD_MCP is missing"},
 		{"audiences equal", Web, map[string]string{"ACCESS_AUD_MCP": audA}, "", "is the same as"},
 		{"language upper", Local, map[string]string{"LANGUAGE": "EN"}, "", "LANGUAGE is wrong"},
+		{"client version with a space", Local, map[string]string{"CLIENT_VERSION": "1.2 3"}, "", "CLIENT_VERSION is wrong"},
+		{"client version too long", Local, map[string]string{"CLIENT_VERSION": strings.Repeat("1", 41)}, "", "CLIENT_VERSION is wrong"},
 		{"accounts zero", Local, map[string]string{"MAX_ACCOUNTS": "0"}, "", "MAX_ACCOUNTS is wrong"},
 		{"accounts text", Local, map[string]string{"MAX_ACCOUNTS": "many"}, "", "MAX_ACCOUNTS is wrong"},
 		{"purge equals idle", Local, map[string]string{"IDLE_DAYS": "30", "PURGE_DAYS": "30"}, "", "PURGE_DAYS is wrong"},
@@ -156,8 +159,9 @@ func TestAllProblemsAreListedInOneError(t *testing.T) {
 func TestErrorNeverHoldsTheValue(t *testing.T) {
 	env := webEnv()
 	env["WOLT_MCP_ACCESS_AUD_SITE"] = "secret-looking-value"
+	env["WOLT_MCP_CLIENT_VERSION"] = "another secret-looking-value"
 	_, err := run(t, Web, env)
-	if err == nil || strings.Contains(err.Error(), "secret-looking-value") {
+	if err == nil || !strings.Contains(err.Error(), "CLIENT_VERSION is wrong") || strings.Contains(err.Error(), "secret-looking-value") {
 		t.Fatalf("got %v", err)
 	}
 }

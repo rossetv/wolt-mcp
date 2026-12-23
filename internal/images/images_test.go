@@ -371,3 +371,39 @@ func TestPicturesAreAskedForAGapApart(t *testing.T) {
 		t.Fatalf("two pictures in %v", took)
 	}
 }
+
+type roundTrip func(*http.Request) (*http.Response, error)
+
+func (f roundTrip) RoundTrip(r *http.Request) (*http.Response, error) { return f(r) }
+
+// sentHeaders fetches one picture in ctx and returns the headers the request left with.
+func sentHeaders(ctx context.Context, t *testing.T, headers func(context.Context, http.Header)) http.Header {
+	t.Helper()
+	var sent http.Header
+	f := New(Options{Headers: headers, MinInterval: 1, Transport: roundTrip(func(r *http.Request) (*http.Response, error) {
+		sent = r.Header.Clone()
+		return &http.Response{StatusCode: http.StatusOK, Body: io.NopCloser(bytes.NewReader(tinyWebP))}, nil
+	})})
+	if _, err := f.Fetch(ctx, okURL); err != nil {
+		t.Fatal(err)
+	}
+	return sent
+}
+
+func TestTheCallersHeadersGoOnTheRequestWithTheFetchsContext(t *testing.T) {
+	type key struct{}
+	ctx := context.WithValue(context.Background(), key{}, "made-up-browser/1.0")
+	sent := sentHeaders(ctx, t, func(ctx context.Context, h http.Header) {
+		agent, _ := ctx.Value(key{}).(string)
+		h.Set("User-Agent", agent)
+	})
+	if got := sent.Get("User-Agent"); got != "made-up-browser/1.0" {
+		t.Fatalf("User-Agent %q", got)
+	}
+}
+
+func TestWithoutHeadersNoneAreAdded(t *testing.T) {
+	if sent := sentHeaders(context.Background(), t, nil); len(sent) != 0 {
+		t.Fatalf("headers %v", sent)
+	}
+}

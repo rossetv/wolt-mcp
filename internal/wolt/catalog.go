@@ -143,7 +143,7 @@ func (c *Client) VenueDynamic(ctx context.Context, tok, slug string, lat, lon fl
 			} `json:"delivery_specs"`
 		} `json:"venue_raw"`
 	}
-	err := c.Do(ctx, Request{Method: http.MethodGet, Host: HostConsumer, Path: "/order-xp/web/v1/venue/slug/" + slug + "/dynamic/", Query: q, Token: tok}, &out)
+	err := c.Do(ctx, Request{Method: http.MethodGet, Host: HostConsumer, Path: "/order-xp/web/v1/venue/slug/" + slug + "/dynamic/", Query: q, Token: tok, appLocale: true}, &out)
 	if err != nil {
 		return VenueInfo{}, err
 	}

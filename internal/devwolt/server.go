@@ -47,7 +47,10 @@ const maxCalls = 1000
 const keepTokens = 4
 
 // Call is one request the Server received.
-type Call struct{ Method, Host, Path string }
+type Call struct {
+	Method, Host, Path string
+	Header             http.Header
+}
 
 // Server is an http.Handler. All its methods are safe for concurrent use.
 type Server struct {
@@ -182,7 +185,7 @@ func route(method, p string) (host, name string, rest []string) {
 
 func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	s.mu.Lock()
-	s.calls = append(s.calls, Call{r.Method, r.Host, r.URL.Path})
+	s.calls = append(s.calls, Call{r.Method, r.Host, r.URL.Path, r.Header.Clone()})
 	if len(s.calls) > maxCalls {
 		s.calls = append(s.calls[:0], s.calls[len(s.calls)-maxCalls:]...)
 	}

@@ -11,6 +11,7 @@ import (
 	"io"
 	"net/http"
 	"net/url"
+	"slices"
 	"strings"
 	"time"
 	"unicode"
@@ -21,6 +22,11 @@ const (
 	answerLimit = 8 << 20
 	maxWords    = 300
 	maxConsents = 5
+
+	// The web app's own version, and the number format it asks for.
+	builtInVersion = "1.16.169"
+	currencyFormat = "wqQxLDIzNC41Ng=="
+	checkoutSDK    = "5.56.1"
 )
 
 var errBadBase = errors.New("not a usable base address")
@@ -30,10 +36,13 @@ type Client struct {
 	bases    map[Host]string
 	ordering bool
 	lang     string
-	now      func() time.Time
-	limiter  *Limiter
-	http     *http.Client
-	err      error
+	version  string
+	// What a call made outside any account is identified by.
+	clientID, sessionID string
+	now                 func() time.Time
+	limiter             *Limiter
+	http                *http.Client
+	err                 error
 }
 
 // Option changes what only a test or the ordering build needs.
@@ -48,6 +57,15 @@ func WithClock(now func() time.Time) Option { return func(c *Client) { c.now = n
 // WithLanguage sets the Accept-Language the answers come in.
 func WithLanguage(lang string) Option { return func(c *Client) { c.lang = lang } }
 
+// WithClientVersion replaces the web app version the requests name; an empty one keeps the built-in one.
+func WithClientVersion(v string) Option {
+	return func(c *Client) {
+		if v != "" {
+			c.version = v
+		}
+	}
+}
+
 // WithLimiter replaces the shared rate limiter.
 func WithLimiter(l *Limiter) Option { return func(c *Client) { c.limiter = l } }
 
@@ -56,7 +74,8 @@ func WithOrdering() Option { return func(c *Client) { c.ordering = true } }
 
 // New makes a client. A base address that is not a URL makes every call fail.
 func New(opts ...Option) *Client {
-	c := &Client{bases: map[Host]string{}, lang: "en", now: time.Now}
+	c := &Client{bases: map[Host]string{}, lang: "en", version: builtInVersion,
+		clientID: newUUID(), sessionID: newUUID(), now: time.Now}
 	for h, b := range defaultBases {
 		c.bases[h] = b
 	}
@@ -93,11 +112,15 @@ type Request struct {
 	Body   any    // marshalled as JSON when not nil
 	Token  string // the account's access token; empty for calls that need none
 
+	appLocale   bool   // the web app names its locale on this call
+	checkoutSDK bool   // the call carries the payment library's version
+	device      string // the device id the call itself sends, removed from the answer like the identity's
+
 	last func() error // asked as the request is about to leave; its error keeps it here
 }
 
 // Do makes the call and decodes the JSON answer into out (when not nil). The errors it gives hold no
-// URL, token or body.
+// URL, token or body. The identity's ids and user agent are removed from the answer before anything reads it.
 func (c *Client) Do(ctx context.Context, r Request, out any) error {
 	if c.err != nil {
 		return c.err
@@ -120,10 +143,23 @@ func (c *Client) Do(ctx context.Context, r Request, out any) error {
 	if err != nil {
 		return errors.New("wolt: the request could not be made")
 	}
-	req.Header.Set("Accept", "application/json")
+	id := c.identity(ctx)
+	c.setBrowser(req.Header, id, "empty", "cors")
+	req.Header.Set("Accept", "application/json, text/plain, */*")
 	// Without it Wolt refuses to list the saved cards (422).
 	req.Header.Set("Platform", "Web")
-	req.Header.Set("Accept-Language", c.lang)
+	req.Header.Set("App-Language", c.lang)
+	req.Header.Set("App-Currency-Format", currencyFormat)
+	req.Header.Set("Client-Version", c.version)
+	req.Header.Set("ClientVersionNumber", c.version)
+	setIfAny(req.Header, "X-Wolt-Web-Clientid", id.ClientID)
+	setIfAny(req.Header, "W-Wolt-Session-Id", id.SessionID)
+	if r.appLocale {
+		req.Header.Set("App-Locale", c.lang)
+	}
+	if r.checkoutSDK {
+		req.Header.Set("X-Adyen-Checkout-Sdk-Version", checkoutSDK)
+	}
 	if r.Body != nil {
 		req.Header.Set("Content-Type", "application/json")
 	}
@@ -150,9 +186,12 @@ func (c *Client) Do(ctx context.Context, r Request, out any) error {
 	if err != nil {
 		return &TransientError{Reason: "the answer could not be read", cause: "wolt's answer could not be read"}
 	}
+	// Measured before the cut, which may bring an answer back under the limit.
+	tooLarge := len(raw) > answerLimit
+	raw = id.cutFrom(raw, r.device)
 	if resp.StatusCode/100 != 2 {
 		err := statusError(resp.StatusCode)
-		answer := readRefusal(raw)
+		answer := readRefusal(raw, tooLarge)
 		var se *StatusError
 		var te *TransientError
 		switch {
@@ -165,7 +204,7 @@ func (c *Client) Do(ctx context.Context, r Request, out any) error {
 		}
 		return err
 	}
-	if len(raw) > answerLimit {
+	if tooLarge {
 		return &TransientError{Reason: "the answer is too large", cause: "wolt's answer was too large"}
 	}
 	if out == nil {
@@ -186,13 +225,66 @@ func (c *Client) Do(ctx context.Context, r Request, out any) error {
 // Words is the human message Wolt gave in a refused answer, cleaned and shortened, or "".
 func (e *StatusError) Words() string { return e.answer.words }
 
-func readRefusal(raw []byte) refusedAnswer {
+// cutFrom removes from an answer, in place, everything that tells the identity's browser and devices
+// apart, and the one more device id a call may have sent.
+func (id Identity) cutFrom(raw []byte, device string) []byte {
+	agent := id.Browser.UserAgent
+	raw = without(raw, "", agent, false)
+	// Some JSON writers escape a slash.
+	raw = without(raw, "", strings.ReplaceAll(agent, "/", `\/`), false)
+	raw = without(raw, "", id.ClientID, true)
+	raw = without(raw, "", id.SessionID, true)
+	for _, d := range append(slices.Clip(id.DeviceIDs), device) {
+		raw = without(raw, "rjs-", strings.TrimPrefix(d, "rjs-"), true)
+	}
+	return raw
+}
+
+// without removes in place every occurrence of text, along with prefix where that stands before it;
+// fold takes no account of case. An answer that holds none is not copied.
+func without(raw []byte, prefix, text string, fold bool) []byte {
+	if text == "" {
+		return raw
+	}
+	same := func(b []byte, s string) bool { return string(b) == s || fold && bytes.EqualFold(b, []byte(s)) }
+	// Candidates are found by one byte of the text: a dash, which has no case, when it has one.
+	k := max(strings.IndexByte(text, '-'), 0)
+	anchor := text[k : k+1]
+	if up := strings.ToUpper(anchor); fold && up != strings.ToLower(anchor) {
+		anchor = up + strings.ToLower(anchor)
+	}
+	// raw[:kept] is the answer so far; raw[done:] is still to be copied there.
+	kept, done := 0, 0
+	for from := 0; ; {
+		i := bytes.IndexAny(raw[from:], anchor)
+		if i < 0 {
+			break
+		}
+		start := from + i - k
+		from += i + 1
+		end := start + len(text)
+		if start < done || end > len(raw) || !same(raw[start:end], text) {
+			continue
+		}
+		if p := start - len(prefix); p >= done && same(raw[p:start], prefix) {
+			start = p
+		}
+		kept += copy(raw[kept:], raw[done:start])
+		done, from = end, max(from, end)
+	}
+	if done == 0 {
+		return raw
+	}
+	return append(raw[:kept], raw[done:]...)
+}
+
+func readRefusal(raw []byte, tooLarge bool) refusedAnswer {
 	var m map[string]json.RawMessage
 	_ = json.Unmarshal(raw, &m)
 	r, ok := m["results"]
 	results := ok && string(r) != "null"
 	// An answer past the limit was not read whole, so it might hold results.
-	a := refusedAnswer{results: results || len(raw) > answerLimit, orderID: namedOrder(raw)}
+	a := refusedAnswer{results: results || tooLarge, orderID: namedOrder(raw)}
 	for _, k := range []string{"msg", "message", "title", "description", "reason", "error"} {
 		var s string
 		if json.Unmarshal(m[k], &s) == nil {

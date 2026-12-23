@@ -6,6 +6,7 @@
 <meta name="color-scheme" content="light dark">
 <title>Wolt for Claude</title>
 <link rel="stylesheet" href="/static/site.css">
+<script src="/static/browser.js" defer></script>
 </head>
 <body>
 <main class="screen">
@@ -36,19 +37,28 @@
 <li>Open <b>wolt.com</b> and ask for a sign-in email.</li>
 <li>In the email, <b>copy</b> the sign-in link. Don't open it.</li>
 <li>Paste it here.</li>
-</ol>{{end}}
+</ol>
+<p>Link the Wolt account you already order with. Wolt treats a second account as a duplicate and can ban you for it.</p>{{end}}
+
+{{define "screen"}}<input type="hidden" name="screen_width">
+<input type="hidden" name="screen_height">
+<input type="hidden" name="colour_depth">
+<input type="hidden" name="tz_offset">{{end}}
 
 {{define "linkform"}}
 <form method="post" action="/link" autocomplete="off">
 <label for="link">Sign-in link</label>
 <input id="link" name="link" type="password" required autocomplete="one-time-code" autocapitalize="off" spellcheck="false" placeholder="https://wolt.com/en/me/magic_login?token=…">
+{{template "screen"}}
 <button class="btn p" type="submit">{{if eq .State "expired"}}Link again{{else}}Link account{{end}}</button>
 </form>
 <details{{if .CookieOpen}} open{{end}}>
 <summary>Other way: paste the <code>__wrtoken</code> cookie from a browser signed in to Wolt.</summary>
+<p class="cap">Prefer the sign-in link: it gives this server a sign-in of its own.</p>
 <form method="post" action="/cookie" autocomplete="off">
 <label for="cookie">Cookie value</label>
 <input id="cookie" name="cookie" type="password" required autocomplete="one-time-code" autocapitalize="off" spellcheck="false">
+{{template "screen"}}
 <button class="btn" type="submit">Link with cookie</button>
 </form>
 <p class="cap">This uses up that browser's sign-in. Close Wolt there and do not open it again in that browser, or Wolt may end this link.</p>
@@ -82,6 +92,34 @@
 {{else if .AddressName}}<p>Deliver to: <b>{{.AddressName}}</b></p>
 {{end}}
 {{if .AddressError}}<p class="cap">Wolt's saved addresses can't be read right now.</p>{{end}}
+</section>
+
+<section>
+<h2>Browser</h2>
+{{if .UserAgent}}<p>Wolt sees Claude as this browser:</p>
+<div class="field">{{.UserAgent}}</div>
+<p class="cap">{{.BrowserLine}}</p>
+{{else}}<p>No browser is recorded yet, so Wolt sees a standard one.</p>
+{{end}}
+<form method="post" action="/browser">
+{{template "screen"}}
+<button class="btn{{if not .UserAgent}} p{{end}}" type="submit">Use the browser I&#39;m in now</button>
+</form>
+{{if .DeviceSaved}}<p>Orders carry the device id of your browser, saved {{.DeviceSaved}}.</p>
+<form method="post" action="/device">
+<button class="btn" type="submit" name="do" value="forget">Forget device id</button>
+</form>
+{{else if .Ordering}}<details{{if .DeviceOpen}} open{{end}}>
+<summary>Optional: paste the <code>ravelinDeviceId</code> cookie from a browser where you order on Wolt.</summary>
+<form method="post" action="/device" autocomplete="off">
+<label for="device">Cookie value</label>
+<input id="device" name="device" type="password" required autocomplete="one-time-code" autocapitalize="off" spellcheck="false" placeholder="rjs-…">
+<p class="cap">Wolt's payment check knows that browser by this id. Without it, orders carry an id made on this server.</p>
+<p class="cap">Paste it only from a browser where you use this same Wolt account. Orders from this server and from that browser then look like one device to Wolt's payment check, so its distrust of one reaches the other.</p>
+<button class="btn" type="submit" name="do" value="save">Save device id</button>
+</form>
+</details>
+{{end}}
 </section>
 
 {{if .Ordering}}

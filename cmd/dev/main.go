@@ -141,7 +141,7 @@ func build(o options) (http.Handler, error) {
 		case "not-linked":
 			return app.Store.Unlink(id)
 		case "linked":
-			return app.Sessions.LinkWithCookie(ctx, id, devwolt.DevRefreshToken)
+			return app.Sessions.LinkWithCookie(ctx, id, devwolt.DevRefreshToken, nil)
 		case "expired":
 			return app.Store.Update(id, func(r *accounts.Record) error { r.State = accounts.Expired; return nil })
 		}

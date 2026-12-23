@@ -58,9 +58,6 @@ type BrowserInfo struct {
 	UserAgent      string `json:"user_agent"`
 }
 
-var defaultBrowser = BrowserInfo{ColorDepth: 24, Language: "en-GB", ScreenHeight: 1080, ScreenWidth: 1920,
-	UserAgent: "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36"}
-
 // PurchaseRequest is what the person was shown and agreed to. Total, DeliveryPrice and BagFee come from the
 // checkout preview, so what is charged is what was shown.
 type PurchaseRequest struct {
@@ -77,7 +74,6 @@ type PurchaseRequest struct {
 	BagFee         *int64 // nil when the bill has none
 	CheckoutID     string
 	PreEstimate    string // the delivery estimate the checkout showed, such as "30-40"
-	Browser        BrowserInfo
 
 	// Stop, once closed, keeps an order that has not left yet from being sent. One that has left goes on.
 	Stop <-chan struct{}
@@ -174,7 +170,7 @@ var errStopping = errors.New("the server is stopping, so nothing was ordered")
 
 var errPurchaseRequest = errors.New("wolt: the purchase request is incomplete")
 
-func (c *Client) purchaseBody(r PurchaseRequest) (purchaseBody, error) {
+func (c *Client) purchaseBody(r PurchaseRequest, browser BrowserInfo) (purchaseBody, error) {
 	if CheckID(r.VenueID) != nil || CheckID(r.DeliveryInfoID) != nil || CheckCardID(r.CardID) != nil ||
 		r.Currency == "" || r.Total <= 0 || len(r.Items) == 0 || r.CheckoutID == "" {
 		return purchaseBody{}, errPurchaseRequest
@@ -204,15 +200,12 @@ func (c *Client) purchaseBody(r PurchaseRequest) (purchaseBody, error) {
 	if r.Language == "" {
 		r.Language = c.lang
 	}
-	if r.Browser == (BrowserInfo{}) {
-		r.Browser = defaultBrowser
-	}
 	b := purchaseBody{
 		ClientNonce: r.Nonce, RavelinDeviceID: r.DeviceID, SignatureTime: dateField{r.At.UnixMilli()},
 		Language: r.Language, Currency: r.Currency, PreEstimate: r.PreEstimate,
 		DeliveryMethod: "homedelivery", Items: items, Type: "purchase", Signature: "N/A", PricingModel: 2023,
 		PaymentType: "card", PaymentID: r.CardID, EndAmount: r.Total, DeviceChannel: "browser", ToType: "venue",
-		VenueID: r.VenueID, Browser: r.Browser, DeliveryPrice: r.DeliveryPrice, BagFee: r.BagFee,
+		VenueID: r.VenueID, Browser: browser, DeliveryPrice: r.DeliveryPrice, BagFee: r.BagFee,
 		Discounts: []string{}, Offers: []string{}, Surcharges: []string{},
 		MenuSource: "consumer-assortment", CheckoutID: r.CheckoutID, SelfCancel: true,
 	}
@@ -258,7 +251,10 @@ func (c *Client) Purchase(ctx context.Context, tok string, r PurchaseRequest) Ou
 	if c.err != nil {
 		return refused("the Wolt address is not usable")
 	}
-	b, err := c.purchaseBody(r)
+	// The body names the same browser as the headers.
+	browser := c.identity(ctx).Browser
+	browser.Language = OrderLanguage(browser.Language, c.lang)
+	b, err := c.purchaseBody(r, browser)
 	if err != nil {
 		return refused(err.Error())
 	}
@@ -288,7 +284,8 @@ func (c *Client) Purchase(ctx context.Context, tok string, r PurchaseRequest) Ou
 		}
 	}
 	var raw json.RawMessage
-	err = c.Do(ctx, Request{Method: http.MethodPost, Host: HostRestaurant, Path: "/v2/purchases", Body: b, Token: tok, last: stopped}, &raw)
+	err = c.Do(ctx, Request{Method: http.MethodPost, Host: HostRestaurant, Path: "/v2/purchases", Body: b, Token: tok,
+		checkoutSDK: true, device: b.RavelinDeviceID, last: stopped}, &raw)
 	if errors.Is(err, errStopping) {
 		return refused(err.Error())
 	}

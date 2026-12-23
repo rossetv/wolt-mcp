@@ -82,6 +82,12 @@ type Record struct {
 	Attempts []Attempt `json:"attempts,omitempty"`
 	// Devices are the device ids that orders are sent with, by LoginKey of the Wolt login they pay from.
 	Devices map[string]string `json:"devices,omitempty"`
+	// Browser is the person's own, so it outlives the link.
+	Browser *Browser `json:"browser,omitempty"`
+	// ClientID is the web app's id for this browser, new at each link so that two Wolt accounts never share one.
+	ClientID string `json:"client_id,omitempty"`
+	// Pasted, when set, replaces the per-login device ids of orders.
+	Pasted *PastedDevice `json:"pasted_device,omitempty"`
 }
 
 // Counts are numbers only, for the health check.
@@ -100,6 +106,8 @@ type Store struct {
 	max int
 	mu  sync.Mutex // guards mus
 	mus map[string]*idMutex
+	// onRemove, when set, is told of each record this Store deletes.
+	onRemove func(id string)
 }
 
 // idMutex is a per-id mutex that is dropped from the map once nobody holds or waits for it.
@@ -377,6 +385,9 @@ func (s *Store) remove(id string) error {
 	}
 	for _, f := range []string{s.path(id) + ".lock", s.refreshPath(id) + ".lock"} {
 		_ = os.Remove(f)
+	}
+	if s.onRemove != nil {
+		s.onRemove(id)
 	}
 	return nil
 }

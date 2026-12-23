@@ -318,3 +318,15 @@ func TestOrdersAreListedAndTrackedFromWhatWasAdded(t *testing.T) {
 		t.Fatalf("unknown id answered: %v", none)
 	}
 }
+
+func TestCallKeepsTheHeadersItArrivedWith(t *testing.T) {
+	s := New(Options{})
+	r := httptest.NewRequest("GET", "/v2/delivery/info", nil)
+	r.Header.Set("X-Example", "made-up")
+	s.ServeHTTP(httptest.NewRecorder(), r)
+	r.Header["X-Example"][0] = "changed"
+	r.Header.Set("X-Later", "added")
+	if h := s.Calls()[0].Header; h.Get("X-Example") != "made-up" || h.Get("X-Later") != "" {
+		t.Fatalf("recorded headers = %v", h)
+	}
+}

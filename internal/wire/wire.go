@@ -32,6 +32,8 @@ type Options struct {
 	Wolt []wolt.Option
 	// Stop is closed when the server begins to stop, after which no order is begun.
 	Stop <-chan struct{}
+	// Pictures, when set, replaces the transport item pictures are fetched over.
+	Pictures http.RoundTripper
 }
 
 // App is the wired server. Its fields are shared, so nothing here is built twice.
@@ -61,7 +63,7 @@ func New(cfg config.Config, o Options) (*App, error) {
 	if err := writable(cfg.DataDir); err != nil {
 		return nil, fmt.Errorf("the data folder that WOLT_MCP_DATA_DIR names cannot be written: %w", err)
 	}
-	opts := []wolt.Option{wolt.WithLanguage(cfg.Language)}
+	opts := []wolt.Option{wolt.WithLanguage(cfg.Language), wolt.WithClientVersion(cfg.ClientVersion)}
 	if cfg.Ordering {
 		opts = append(opts, wolt.WithOrdering())
 	}
@@ -83,7 +85,7 @@ func New(cfg config.Config, o Options) (*App, error) {
 		// Only the stdio server's own setting turns local ordering on or off, so a link must not.
 		KeepOrdering: cfg.Mode == config.Local})
 
-	a := &App{Config: cfg, Log: log, Vault: v, Store: store, Client: client, Sessions: sessions, Images: images.New(images.Options{})}
+	a := &App{Config: cfg, Log: log, Vault: v, Store: store, Client: client, Sessions: sessions, Images: images.New(images.Options{Transport: o.Pictures, Headers: client.SetBrowserHeaders})}
 	acc := settingsOver{sessions, store}
 	a.Deps = &mcp.Deps{
 		Accounts: acc,
@@ -111,7 +113,7 @@ func New(cfg config.Config, o Options) (*App, error) {
 	if cfg.Mode == config.Web {
 		check := access.New(cfg.Team, map[access.Part]string{access.Site: cfg.AudienceSite, access.MCP: cfg.AudienceMCP})
 		a.Deps.Check = check
-		s, err := site.New(site.Config{URL: cfg.Site, Ordering: cfg.Ordering}, check, v, store, choicesOver{sessions}, log)
+		s, err := site.New(site.Config{URL: cfg.Site, Ordering: cfg.Ordering, Language: cfg.Language}, check, v, store, choicesOver{sessions}, log)
 		if err != nil {
 			return nil, err
 		}
