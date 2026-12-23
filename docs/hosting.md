@@ -27,7 +27,7 @@ docker compose -f deploy/docker-compose.example.yml up -d
 
 **4. Each person links Wolt.** Open your site and follow its three steps, then add `https://your-host/mcp` in Claude under Settings → Connectors → Add custom connector.
 
-Link the Wolt account you already order with. Wolt treats a second account as a duplicate and can ban you for it. Prefer the sign-in link: it gives this server a sign-in of its own. A pasted cookie is that browser's own sign-in, shared with this server from then on.
+Link the Wolt account you already order with. Wolt treats a second account as a duplicate and can ban you for it. Prefer the sign-in link: it gives this server a sign-in of its own. Pasting a browser's `__wrtoken` cookie instead uses up that browser's sign-in, so close Wolt there and do not open it again in that browser, or Wolt may end the link.
 
 ## What Wolt sees
 
