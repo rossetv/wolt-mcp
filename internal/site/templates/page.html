@@ -37,7 +37,8 @@
 <li>Open <b>wolt.com</b> and ask for a sign-in email.</li>
 <li>In the email, <b>copy</b> the sign-in link. Don't open it.</li>
 <li>Paste it here.</li>
-</ol>{{end}}
+</ol>
+<p>Link the Wolt account you already order with. Wolt treats a second account as a duplicate and can ban you for it.</p>{{end}}
 
 {{define "screen"}}<input type="hidden" name="screen_width">
 <input type="hidden" name="screen_height">
@@ -53,6 +54,7 @@
 </form>
 <details{{if .CookieOpen}} open{{end}}>
 <summary>Other way: paste the <code>__wrtoken</code> cookie from a browser signed in to Wolt.</summary>
+<p class="cap">Prefer the sign-in link: it gives this server a sign-in of its own. A pasted cookie is that browser's own sign-in, shared with this server from then on.</p>
 <form method="post" action="/cookie" autocomplete="off">
 <label for="cookie">Cookie value</label>
 <input id="cookie" name="cookie" type="password" required autocomplete="one-time-code" autocapitalize="off" spellcheck="false">
