@@ -145,6 +145,30 @@ func TestUnlinkKeepsAttemptsAndSettings(t *testing.T) {
 	}
 }
 
+// An unlinked page offers no way to forget it.
+func TestUnlinkForgetsThePastedDeviceAndKeepsTheBrowserAndClientID(t *testing.T) {
+	s, _ := newStore(t)
+	const id = "aa11bb22cc33dd44"
+	if err := s.Create(id, noon); err != nil {
+		t.Fatal(err)
+	}
+	b := madeUpBrowser()
+	if err := s.Update(id, func(r *Record) error {
+		r.Browser, r.ClientID = &b, "made-up-client"
+		r.Pasted = &PastedDevice{ID: "rjs-00000000-0000-4000-8000-000000000001"}
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.Unlink(id); err != nil {
+		t.Fatal(err)
+	}
+	r, err := s.Get(id)
+	if err != nil || r.Pasted != nil || r.Browser == nil || r.ClientID != "made-up-client" {
+		t.Fatalf("err=%v pasted %v, browser %v, client id %q", err, r.Pasted, r.Browser, r.ClientID)
+	}
+}
+
 func TestCountsIdlePurgeAndDelete(t *testing.T) {
 	s, _ := newStore(t)
 	for _, id := range []string{"a1", "b2", "c3"} {

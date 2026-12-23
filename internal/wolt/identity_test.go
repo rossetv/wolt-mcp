@@ -2,6 +2,7 @@ package wolt
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"net/http"
 	"reflect"
@@ -323,11 +324,61 @@ func TestAnIdentityWithNoUserAgentStillCutsItsDeviceIdsAndTheStandardAgent(t *te
 }
 
 func TestAnIdentityWithoutDeviceIdsCutsNothingElse(t *testing.T) {
-	const text = "rjs- and RJS-, " + devID + " in Mozilla/5.0"
+	text := "rjs- and RJS-, " + devID[4:] + " in Mozilla/5.0"
 	ctx := WithIdentity(context.Background(), Identity{DeviceIDs: []string{"", "rjs-"}})
 	for _, ctx := range []context.Context{person(), ctx} {
 		if got := readBack(t, ctx, 200, text); got != text {
 			t.Errorf("%q", got)
+		}
+	}
+}
+
+const forgottenDevID = "rjs-00000000-0000-4000-8000-00000000000a"
+
+func TestADeviceIdOnNobodysRecordIsCutFromEveryAnswer(t *testing.T) {
+	for name, ctx := range map[string]context.Context{"a person": withDevices(), "no identity": context.Background()} {
+		for _, echo := range []string{forgottenDevID, strings.ToUpper(forgottenDevID), "Rjs-" + forgottenDevID[4:]} {
+			for _, status := range []int{200, 422} {
+				if got := readBack(t, ctx, status, "no "+echo+"thanks"); got != "no thanks" {
+					t.Errorf("%s, %q, status %d: %q", name, echo, status, got)
+				}
+			}
+		}
+	}
+}
+
+func TestAnAnswerThatNamesNoDeviceIdIsNotChanged(t *testing.T) {
+	// Each is close to a device id without being one; in the last, \r is a carriage return.
+	body := `{"a": "rjs-", "b": "rjs-00000000-0000-4000-8000-00000000000", "c": "rjs-0000000g-0000-4000-8000-000000000001",` +
+		` "d": "00000000-0000-4000-8000-000000000001", "e": "\rjs-00000000-0000-4000-8000-000000000001"}`
+	c := testClient(t, func(w http.ResponseWriter, _ *http.Request) { _, _ = w.Write([]byte(body)) })
+	var out json.RawMessage
+	if err := c.Do(withDevices(), Request{Method: "GET", Host: HostRestaurant, Path: "/v2/delivery/info"}, &out); err != nil {
+		t.Fatal(err)
+	}
+	if string(out) != body {
+		t.Errorf("got %s", out)
+	}
+}
+
+func TestAUserAgentIsCutAsJSONWritesIt(t *testing.T) {
+	for name, agent := range map[string]string{
+		"holds a quote":       `Example/1.0 (the "quoted" one)`,
+		"ends in a backslash": `Example/1.0 \`,
+	} {
+		ctx := WithIdentity(context.Background(), Identity{Browser: BrowserInfo{UserAgent: agent}})
+		b, err := json.Marshal(agent)
+		if err != nil {
+			t.Fatal(err)
+		}
+		written := string(b[1 : len(b)-1])
+		for how, echo := range map[string]string{"as is": written, "slashes escaped": strings.ReplaceAll(written, "/", `\/`)} {
+			for _, status := range []int{200, 422} {
+				// An answer left invalid fails the call or loses the words.
+				if got := readBack(t, ctx, status, "no "+echo+"thanks "+echo); strings.TrimSpace(got) != "no thanks" {
+					t.Errorf("%s, %s, status %d: %q", name, how, status, got)
+				}
+			}
 		}
 	}
 }

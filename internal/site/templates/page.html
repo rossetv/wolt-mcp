@@ -43,7 +43,8 @@
 {{define "screen"}}<input type="hidden" name="screen_width">
 <input type="hidden" name="screen_height">
 <input type="hidden" name="colour_depth">
-<input type="hidden" name="tz_offset">{{end}}
+<input type="hidden" name="tz_offset">
+<input type="hidden" name="tz_name">{{end}}
 
 {{define "linkform"}}
 <form method="post" action="/link" autocomplete="off">
@@ -99,6 +100,7 @@
 {{if .UserAgent}}<p>Wolt sees Claude as this browser:</p>
 <div class="field">{{.UserAgent}}</div>
 <p class="cap">{{.BrowserLine}}</p>
+{{if .Elsewhere}}<p class="cap">You are in a different browser, or a newer version of this one, right now.</p>{{end}}
 {{else}}<p>No browser is recorded yet, so Wolt sees a standard one.</p>
 {{end}}
 <form method="post" action="/browser">
@@ -113,7 +115,7 @@
 <summary>Optional: paste the <code>ravelinDeviceId</code> cookie from a browser where you order on Wolt.</summary>
 <form method="post" action="/device" autocomplete="off">
 <label for="device">Cookie value</label>
-<input id="device" name="device" type="password" required autocomplete="one-time-code" autocapitalize="off" spellcheck="false" placeholder="rjs-…">
+<input id="device" name="device" type="password" required autocomplete="one-time-code" autocapitalize="off" spellcheck="false" maxlength="200" placeholder="rjs-…">
 <p class="cap">Wolt's payment check knows that browser by this id. Without it, orders carry an id made on this server.</p>
 <p class="cap">Paste it only from a browser where you use this same Wolt account. Orders from this server and from that browser then look like one device to Wolt's payment check, so its distrust of one reaches the other.</p>
 <button class="btn" type="submit" name="do" value="save">Save device id</button>

@@ -33,12 +33,14 @@ type Settings interface {
 // HandleActions adds the handlers of the page's forms.
 func (s *Site) HandleActions(l Linker, st Settings) {
 	s.Handle("POST /link", s.action("link", func(r *http.Request, id string) (string, error) {
+		had := s.hasPasted(id)
 		err := l.LinkWithSignInLink(r.Context(), id, strings.TrimSpace(r.PostFormValue("link")), browserOf(r))
-		return linkNotice(err), err
+		return forgotNotice(linkNotice(err), had), err
 	}))
 	s.Handle("POST /cookie", s.action("cookie", func(r *http.Request, id string) (string, error) {
+		had := s.hasPasted(id)
 		err := l.LinkWithCookie(r.Context(), id, strings.TrimSpace(r.PostFormValue("cookie")), browserOf(r))
-		return linkNotice(err), err
+		return forgotNotice(linkNotice(err), had), err
 	}))
 	s.Handle("POST /unlink", s.action("unlink", func(r *http.Request, id string) (string, error) {
 		if err := st.Unlink(id); err != nil {
@@ -77,10 +79,18 @@ func (s *Site) HandleActions(l Linker, st Settings) {
 		default:
 			return "needs_choice", nil
 		}
-		if err := st.Update(id, func(rec *accounts.Record) error {
+		err := st.Update(id, func(rec *accounts.Record) error {
+			// A tab left open can post after the link is gone; forgetting always works.
+			if pasted != nil && rec.State != accounts.Linked {
+				return accounts.ErrNotLinked
+			}
 			rec.Pasted = pasted
 			return nil
-		}); err != nil {
+		})
+		switch {
+		case errors.Is(err, accounts.ErrNotLinked):
+			return "device_unlinked", err
+		case err != nil:
 			return "not_saved", err
 		}
 		return notice, nil
@@ -144,6 +154,20 @@ func (s *Site) HandleActions(l Linker, st Settings) {
 	}))
 }
 
+// hasPasted is asked before a link, which drops the id.
+func (s *Site) hasPasted(id string) bool {
+	rec, err := s.accounts.Get(id)
+	return err == nil && rec.Pasted != nil
+}
+
+// forgotNotice is a link's notice, saying too that the link dropped a pasted device id.
+func forgotNotice(notice string, had bool) string {
+	if had && (notice == "linked" || notice == "link_unchecked") {
+		return notice + "_forgot"
+	}
+	return notice
+}
+
 // browserOf is the browser a form was posted from, or nil when the request is not a browser's.
 func browserOf(r *http.Request) *accounts.Browser {
 	number := func(field string) int {
@@ -160,6 +184,7 @@ func browserOf(r *http.Request) *accounts.Browser {
 		ScreenHeight:   number("screen_height"),
 		ColorDepth:     number("colour_depth"),
 		TimeZoneOffset: number("tz_offset"),
+		TimeZoneName:   r.PostFormValue("tz_name"),
 		Brands:         r.Header.Get("Sec-CH-UA"),
 		Mobile:         r.Header.Get("Sec-CH-UA-Mobile"),
 		Platform:       r.Header.Get("Sec-CH-UA-Platform"),
@@ -192,6 +217,11 @@ func (s *Site) action(name string, do func(r *http.Request, id string) (string, 
 		}
 		r.Body = http.MaxBytesReader(w, r.Body, maxForm)
 		if err := r.ParseForm(); err != nil {
+			// What is pasted into the device id field can be too large for the form.
+			if name == "device" {
+				http.Redirect(w, r, "/?notice=device_bad", http.StatusSeeOther)
+				return
+			}
 			http.Error(w, "That form was not understood.", http.StatusBadRequest)
 			return
 		}
@@ -210,7 +240,7 @@ func (s *Site) action(name string, do func(r *http.Request, id string) (string, 
 			q.Set("limit", clip(r.PostFormValue("limit")))
 			q.Set("currency", clip(r.PostFormValue("currency")))
 		}
-		if name == "cookie" && notice != "linked" && notice != "link_unchecked" {
+		if name == "cookie" && err != nil && !errors.Is(err, accounts.ErrLinkUnchecked) {
 			q.Set("form", "cookie")
 		}
 		http.Redirect(w, r, "/?"+q.Encode(), http.StatusSeeOther)

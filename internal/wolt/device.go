@@ -9,7 +9,8 @@ import (
 var (
 	errBadDeviceID = errors.New("this is not a Wolt device id: copy the value of the ravelinDeviceId cookie exactly, which starts with rjs-")
 
-	deviceID = regexp.MustCompile(`^rjs-[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$`)
+	deviceID     = regexp.MustCompile(`^rjs-[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$`)
+	deviceShaped = regexp.MustCompile(`[Rr][Jj][Ss]-[0-9A-Fa-f]{8}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{12}`)
 )
 
 // ParseDeviceID takes the device id out of a pasted ravelinDeviceId cookie, bare or as

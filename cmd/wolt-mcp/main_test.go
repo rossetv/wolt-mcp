@@ -949,3 +949,13 @@ func TestBothServersLimitWhatARequestsHeadersMayTakeAndWeigh(t *testing.T) {
 		}
 	}
 }
+
+func TestLinkAdvisesTheSignInLinkBeforeItAsksForOne(t *testing.T) {
+	localEnv(t)
+	var out bytes.Buffer
+	_ = run(t.Context(), []string{"link"}, strings.NewReader(" \n"), &out, quiet)
+	advice, _, asked := strings.Cut(out.String(), "Paste the sign-in link")
+	if !asked || !strings.Contains(advice, "Prefer the sign-in link") || !strings.Contains(advice, "do not open it again in that browser") {
+		t.Fatalf("got %q", out.String())
+	}
+}

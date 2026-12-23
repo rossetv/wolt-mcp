@@ -10,6 +10,7 @@ import (
 	"maps"
 	"net/http"
 	"net/http/httptest"
+	"os"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -112,16 +113,28 @@ func identityPictures(next http.Handler) http.Handler {
 
 func newIdentityRig(t *testing.T, clientVersion string) *identityRig {
 	t.Helper()
+	cfg := identityConfig(t)
+	cfg.ClientVersion = clientVersion
+	return startIdentityRig(t, cfg)
+}
+
+// identityConfig is the settings of a web server with ordering on, in a folder of its own.
+func identityConfig(t *testing.T) config.Config {
+	t.Helper()
 	dir := t.TempDir()
 	key := filepath.Join(dir, "key")
 	if err := vault.GenerateKeyFile(key); err != nil {
 		t.Fatal(err)
 	}
-	r := &identityRig{wolt: devwolt.New(devwolt.Options{SignInTokens: []string{identityAnn().signIn, identityBob().signIn}})}
-	cfg := config.Config{Mode: config.Web, Site: "https://wolt.example.test", Team: team,
+	return config.Config{Mode: config.Web, Site: "https://wolt.example.test", Team: team,
 		AudienceSite: audiences[access.Site], AudienceMCP: audiences[access.MCP], Language: "en", MaxAccounts: 5,
-		IdleAfter: time.Hour, PurgeAfter: 2 * time.Hour, DataDir: dir, KeyFile: key, Ordering: true, QuoteTTL: 5 * time.Minute,
-		ClientVersion: clientVersion}
+		IdleAfter: time.Hour, PurgeAfter: 2 * time.Hour, DataDir: dir, KeyFile: key, Ordering: true, QuoteTTL: 5 * time.Minute}
+}
+
+// startIdentityRig builds the server from cfg, with Wolt and the picture server stood in for.
+func startIdentityRig(t *testing.T, cfg config.Config) *identityRig {
+	t.Helper()
+	r := &identityRig{wolt: devwolt.New(devwolt.Options{SignInTokens: []string{identityAnn().signIn, identityBob().signIn}})}
 	opts := []wolt.Option{wolt.WithLimiter(wolt.NewLimiter(1000, 1000, time.Now))}
 	for h, name := range woltHosts {
 		fake := httptest.NewServer(identityPictures(r.echoing(asHost(t, name, r.wolt))))
@@ -554,5 +567,155 @@ func TestIdentityIsNeverInAToolAnswer(t *testing.T) {
 				t.Errorf("an answer holds %q: %.600s", secret, answer)
 			}
 		}
+	}
+}
+
+func TestIdentityOnAServerInAnotherLanguageIsTheWholeHeaderSetOfEachKindOfRequest(t *testing.T) {
+	cfg := identityConfig(t)
+	cfg.Language, cfg.ClientVersion = "de", "9.8.7-test"
+	r := startIdentityRig(t, cfg)
+	ann := identityAnn()
+	r.link(t, ann)
+	rec := r.record(t, ann)
+	// What the browser itself puts on every request.
+	browser := func(dest, mode string, more map[string]string) http.Header {
+		h := http.Header{}
+		for name, value := range map[string]string{
+			"User-Agent": ann.browser.UserAgent, "Accept-Language": "de", "Referer": "https://wolt.com/",
+			"Sec-Ch-Ua": ann.browser.Brands, "Sec-Ch-Ua-Mobile": ann.browser.Mobile, "Sec-Ch-Ua-Platform": ann.browser.Platform,
+			"Sec-Fetch-Dest": dest, "Sec-Fetch-Mode": mode, "Sec-Fetch-Site": "same-site",
+		} {
+			h.Set(name, value)
+		}
+		for name, value := range more {
+			h.Set(name, value)
+		}
+		return h
+	}
+	same := func(kind string, got, want http.Header) {
+		t.Helper()
+		if !maps.EqualFunc(got, want, slices.Equal) {
+			t.Errorf("%s went out with\n%v\nwant\n%v", kind, got, want)
+		}
+	}
+
+	linking := r.wolt.Calls()
+	i := slices.IndexFunc(linking, func(c devwolt.Call) bool { return c.Path == identityToken })
+	if i < 0 {
+		t.Fatalf("linking made no token call: %v", linking)
+	}
+	token := linking[i].Header
+	same("a token call", token, browser("empty", "cors", map[string]string{
+		"Origin": "https://wolt.com", "Accept": "application/json", "Accept-Encoding": "gzip",
+		"Content-Type": "application/x-www-form-urlencoded", "Content-Length": token.Get("Content-Length"),
+	}))
+
+	from := len(r.wolt.Calls())
+	if _, err := r.app.Sessions.Addresses(t.Context(), r.account(ann)); err != nil {
+		t.Fatal(err)
+	}
+	calls := r.wolt.Calls()[from:]
+	if len(calls) != 1 {
+		t.Fatalf("listing addresses made %d calls: %v", len(calls), calls)
+	}
+	session := calls[0].Header.Get("W-Wolt-Session-Id")
+	if session == "" || rec.ClientID == "" {
+		t.Fatalf("session id %q, client id %q", session, rec.ClientID)
+	}
+	same("an API call", calls[0].Header, browser("empty", "cors", map[string]string{
+		"Origin": "https://wolt.com", "Accept": "application/json, text/plain, */*", "Accept-Encoding": "gzip",
+		"Platform": "Web", "App-Language": "de", "App-Currency-Format": "wqQxLDIzNC41Ng==",
+		"Client-Version": "9.8.7-test", "ClientVersionNumber": "9.8.7-test",
+		"X-Wolt-Web-Clientid": rec.ClientID, "W-Wolt-Session-Id": session,
+		"Authorization": "Bearer " + rec.Session.Access,
+	}))
+
+	r.call(t, ann, "get_item_images", `{"store":"northside-market","item_ids":["8d3adf81d8bd50a1bfaf646f"]}`)
+	if len(r.pictures) != 1 {
+		t.Fatalf("%d pictures were fetched, want 1", len(r.pictures))
+	}
+	same("a picture fetch", r.pictures[0], browser("image", "no-cors", nil))
+}
+
+func TestIdentityOfABrowserThatSendsNoClientHintsGoesOutWithNone(t *testing.T) {
+	r := newIdentityRig(t, "")
+	bob := identityBob() // a Firefox
+	r.link(t, bob)
+	r.order(t, bob)
+	r.call(t, bob, "get_item_images", `{"store":"northside-market","item_ids":["8d3adf81d8bd50a1bfaf646f"]}`)
+	calls := r.wolt.Calls()
+	if !slices.ContainsFunc(calls, func(c devwolt.Call) bool { return c.Path == identityToken }) || len(r.pictures) != 1 {
+		t.Fatalf("want a token call and one picture, saw %d pictures and %v", len(r.pictures), calls)
+	}
+	sent := slices.Clone(r.pictures)
+	for _, c := range calls {
+		sent = append(sent, c.Header)
+	}
+	for _, h := range sent {
+		if got := h.Get("User-Agent"); got != bob.browser.UserAgent {
+			t.Errorf("a request went out as %q", got)
+		}
+		for name := range h {
+			if strings.HasPrefix(name, "Sec-Ch-Ua") {
+				t.Errorf("a request carries %s: %q", name, h[name])
+			}
+		}
+	}
+}
+
+func TestIdentityNamesTheWebAppVersionThatTheEnvironmentSets(t *testing.T) {
+	// The settings of whoever runs the tests must not get in.
+	for _, pair := range os.Environ() {
+		if name, _, _ := strings.Cut(pair, "="); strings.HasPrefix(name, "WOLT_MCP_") {
+			t.Setenv(name, "")
+		}
+	}
+	key := filepath.Join(t.TempDir(), "key")
+	if err := vault.GenerateKeyFile(key); err != nil {
+		t.Fatal(err)
+	}
+	for name, value := range map[string]string{
+		"SITE_URL": "https://wolt.example.test", "ACCESS_TEAM": team,
+		"ACCESS_AUD_SITE": audiences[access.Site], "ACCESS_AUD_MCP": audiences[access.MCP],
+		"DATA_DIR": t.TempDir(), "KEY_FILE": key, "ORDERING": "on", "CLIENT_VERSION": "9.8.7-test",
+	} {
+		t.Setenv("WOLT_MCP_"+name, value)
+	}
+	cfg, err := config.Load(config.Web)
+	if err != nil {
+		t.Fatal(err)
+	}
+	r := startIdentityRig(t, cfg)
+	ann := identityAnn()
+	r.link(t, ann)
+	from := len(r.wolt.Calls())
+	r.order(t, ann)
+	calls := r.wolt.Calls()[from:]
+	if len(calls) == 0 {
+		t.Fatal("ordering made no call")
+	}
+	for _, c := range calls {
+		if c.Path == identityToken {
+			continue
+		}
+		if got := c.Header.Get("Client-Version"); got != "9.8.7-test" {
+			t.Errorf("%s: version %q", c.Path, got)
+		}
+	}
+}
+
+func TestIdentityShownOnThePageNamesTheConfiguredLanguageWoltIsSent(t *testing.T) {
+	cfg := identityConfig(t)
+	cfg.Language = "de"
+	r := startIdentityRig(t, cfg)
+	ann := identityAnn() // her browser asks for en-GB, which an order to a server in German must not name
+	r.link(t, ann)
+	proof, err := pretend.Proof(ann.email, access.Site)
+	if err != nil {
+		t.Fatal(err)
+	}
+	w := do(t, r.web, "GET", "/", "", proof)
+	if page := w.Body.String(); w.Code != http.StatusOK || !strings.Contains(page, "· language de ·") {
+		t.Fatalf("status %d, the page does not say that Wolt is sent de: %s", w.Code, page)
 	}
 }

@@ -15,6 +15,8 @@ import (
 	"github.com/rossetv/wolt-mcp/internal/wolt"
 )
 
+const forgotDevice = " The device id you pasted was forgotten: paste it again if orders should still carry it."
+
 // notices are the only messages the page shows after an action; the query holds a code, never text.
 var notices = map[string]string{
 	"browser_saved":      "This browser is now the one Wolt sees.",
@@ -22,6 +24,7 @@ var notices = map[string]string{
 	"device_saved":       "Orders now carry the device id of your browser.",
 	"device_bad":         "That is not a ravelinDeviceId cookie value, so nothing was saved.",
 	"device_forgotten":   "Orders carry an id made on this server again.",
+	"device_unlinked":    "Nothing was saved: your Wolt account is not linked.",
 	"bad_link":           "That is not a Wolt sign-in link. Copy the link from the email exactly as it is, without opening it.",
 	"bad_cookie":         "That is not a Wolt cookie value. Copy the value of the __wrtoken cookie exactly as it is.",
 	"link_refused":       "Wolt refused that sign-in. Get a new sign-in link, or copy the cookie again, and try again.",
@@ -40,6 +43,9 @@ var notices = map[string]string{
 	"needs_limit":        "Set a limit first: ordering stays refused until you do.",
 	"needs_choice":       "Pick one of the saved options.",
 	"order_held":         "Ordering was not turned on: an earlier record on this server could not be read, so an order you made here before may have gone through. Check your Wolt order history first.",
+
+	"linked_forgot":         "Your Wolt account is linked." + forgotDevice,
+	"link_unchecked_forgot": "Your Wolt account is linked, but Wolt could not be reached to check it. Reload in a moment." + forgotDevice,
 }
 
 // noticeFor gives the message of a code from the address bar, if it is still true of the page: the address
@@ -54,6 +60,8 @@ func (s *Site) noticeFor(code string, rec accounts.Record) string {
 		fits = linked && s.cfg.Ordering && rec.Pasted != nil
 	case "device_forgotten":
 		fits = linked && rec.Pasted == nil
+	case "device_unlinked":
+		fits = !linked
 	case "needs_limit":
 		fits = linked && s.cfg.Ordering && rec.Settings.Ordering && rec.Settings.Limit == nil
 	case "order_held":
@@ -66,6 +74,8 @@ func (s *Site) noticeFor(code string, rec accounts.Record) string {
 		fits = rec.State == accounts.Expired
 	case "bad_link", "bad_cookie", "link_refused":
 		fits = !linked
+	case "linked_forgot", "link_unchecked_forgot":
+		fits = linked && rec.Pasted == nil
 	case "wolt_failed", "wolt_refused", "wolt_busy", "not_saved":
 		fits = true
 	}
@@ -139,6 +149,8 @@ type view struct {
 
 	UserAgent   string // empty while no browser is recorded
 	BrowserLine string
+	// Elsewhere: the page is being shown to another user agent than the recorded one.
+	Elsewhere   bool
 	DeviceSaved string // the date a device id was saved, empty while none is; the id itself never reaches the page
 	DeviceOpen  bool   // the device id form is unfolded, after a value that was not accepted
 
@@ -188,6 +200,7 @@ func (s *Site) page(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	v.Email = email
+	v.Elsewhere = r.UserAgent() != v.UserAgent
 	q := r.URL.Query()
 	code := q.Get("notice")
 	notice := s.noticeFor(code, rec)
@@ -225,7 +238,7 @@ func (s *Site) view(ctx context.Context, id string, rec accounts.Record) view {
 func (s *Site) linked(ctx context.Context, v *view, id string, rec accounts.Record) {
 	v.LastUsed = ago(s.now().Sub(rec.LastUsed))
 	if b := rec.Browser; b != nil {
-		v.UserAgent, v.BrowserLine = b.UserAgent, browserLine(*b, s.cfg.Language)
+		v.UserAgent, v.BrowserLine = b.UserAgent, browserLine(*b, s.cfg.Language, s.now())
 	}
 	if p := rec.Pasted; p != nil {
 		v.DeviceSaved = p.SavedAt.Format("2 Jan 2006")
@@ -288,12 +301,12 @@ func (s *Site) linked(ctx context.Context, v *view, id string, rec accounts.Reco
 }
 
 // browserLine is the rest of what Wolt is told of a browser, under its user agent.
-func browserLine(b accounts.Browser, configured string) string {
+func browserLine(b accounts.Browser, configured string, at time.Time) string {
 	line := fmt.Sprintf("Screen %d × %d", b.ScreenWidth, b.ScreenHeight)
 	if lang := wolt.OrderLanguage(b.Language, configured); lang != "" {
 		line += " · language " + lang
 	}
-	return line + " · time zone " + timeZone(b.TimeZoneOffset) + " · recorded " + b.RecordedAt.Format("2 Jan 2006")
+	return line + " · time zone " + timeZone(b.OffsetAt(at)) + " · recorded " + b.RecordedAt.Format("2 Jan 2006")
 }
 
 // timeZone writes an offset as JavaScript gives it, in minutes west of UTC, the usual way round.

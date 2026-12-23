@@ -8,4 +8,6 @@ for (const form of document.forms) {
   fill("screen_height", screen.height);
   fill("colour_depth", screen.colorDepth);
   fill("tz_offset", new Date().getTimezoneOffset());
+  // A browser without Intl, or one that names no zone, sends an empty field.
+  fill("tz_name", globalThis.Intl?.DateTimeFormat?.().resolvedOptions().timeZone ?? "");
 }

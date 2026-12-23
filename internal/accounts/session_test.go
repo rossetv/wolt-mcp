@@ -1099,8 +1099,11 @@ func TestLinkingAgainMakesNewIDsAndForgetsThePastedDevice(t *testing.T) {
 	if err := e.store.Unlink(e.id); err != nil {
 		t.Fatal(err)
 	}
-	kept("after unlinking")
-	e.edit(t, e.id, func(r *Record) { r.State = Expired })
+	// Unlinking forgets a pasted id, so one is put back for linking again to forget.
+	e.edit(t, e.id, func(r *Record) {
+		r.Pasted = &PastedDevice{ID: "rjs-00000000-1111-4222-8333-444444444444"}
+		r.State = Expired
+	})
 	kept("after expiry")
 	e.linked(t)
 	r := e.state(t)

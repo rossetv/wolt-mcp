@@ -131,6 +131,29 @@ func TestLinkNoticesSayWhatWentWrong(t *testing.T) {
 	}
 }
 
+func TestLinkingAgainSaysThePastedDeviceIDWasForgottenOnlyWhenALinkDroppedOne(t *testing.T) {
+	t.Parallel()
+	const forgot = "The device id you pasted was forgotten: paste it again if orders should still carry it."
+	for _, path := range []string{"/link", "/cookie"} {
+		for said, err := range map[string]error{"Your Wolt account is linked.": nil, "could not be reached to check it": accounts.ErrLinkUnchecked} {
+			g := deviceRig(t, &accounts.PastedDevice{ID: deviceID, SavedAt: noon})
+			g.lk.err = err
+			to := g.post(t, "alex@example.com", path, nil).Header().Get("Location")
+			// As a link leaves the record; the fake linker changes none.
+			rec := g.accs.recs[alex]
+			rec.Pasted = nil
+			g.accs.recs[alex] = rec
+			has(t, g.visit(t, to), true, said, forgot)
+			has(t, to, false, "00000000-0000", "form=")
+
+			has(t, g.visit(t, g.post(t, "alex@example.com", path, nil).Header().Get("Location")), false, "forgotten")
+		}
+		g := deviceRig(t, &accounts.PastedDevice{ID: deviceID, SavedAt: noon})
+		g.lk.err = accounts.ErrLinkRefused
+		wantNotice(t, g.post(t, "alex@example.com", path, nil), "link_refused")
+	}
+}
+
 func TestAFailedLinkNeverEchoesOrLogsWhatWasPasted(t *testing.T) {
 	t.Parallel()
 	const secret = "SUPERSECRETTOKEN123"
@@ -325,12 +348,12 @@ func browserHeader(userAgent string) http.Header {
 }
 
 func screenForm() url.Values {
-	return url.Values{"screen_width": {"1920"}, "screen_height": {"1080"}, "colour_depth": {"24"}, "tz_offset": {"-60"}}
+	return url.Values{"screen_width": {"2560"}, "screen_height": {"1440"}, "colour_depth": {"30"}, "tz_offset": {"-60"}}
 }
 
 func sentBrowser() accounts.Browser {
 	return accounts.Browser{
-		UserAgent: chrome, Language: "en-GB", ScreenWidth: 1920, ScreenHeight: 1080, ColorDepth: 24, TimeZoneOffset: -60,
+		UserAgent: chrome, Language: "en-GB", ScreenWidth: 2560, ScreenHeight: 1440, ColorDepth: 30, TimeZoneOffset: -60,
 		Brands: `"Chromium";v="158"`, Mobile: "?0", Platform: `"Linux"`,
 	}
 }
@@ -351,6 +374,20 @@ func TestLinkingByLinkAndByCookiePassesTheBrowserItIsDoneFrom(t *testing.T) {
 	}
 	if strings.Contains(g.log.String(), "Mozilla") {
 		t.Errorf("the log holds the user agent:\n%s", g.log)
+	}
+}
+
+func TestUsingThisBrowserKeepsItsZoneByName(t *testing.T) {
+	t.Parallel()
+	g := linkedRig(t, false, fakeChoices{}, accounts.Settings{})
+	form := screenForm()
+	form.Set("tz_name", "Europe/Berlin")
+	wantNotice(t, g.postFrom(t, "alex@example.com", "/browser", form, browserHeader(chrome)), "browser_saved")
+	if b := g.accs.recs[alex].Browser; b == nil || b.TimeZoneName != "Europe/Berlin" {
+		t.Errorf("browser %+v", b)
+	}
+	if strings.Contains(g.log.String(), "Berlin") {
+		t.Errorf("the log holds the zone:\n%s", g.log)
 	}
 }
 
@@ -484,6 +521,20 @@ func TestWhatIsNotADeviceIDIsRefusedWithoutBeingRepeatedAndThePartStaysOpen(t *t
 	}
 }
 
+func TestAnOversizedDevicePasteGetsThePagesNoticeAndIsNotRepeated(t *testing.T) {
+	t.Parallel()
+	g := deviceRig(t, nil)
+	has(t, g.visit(t, "/"), true, `maxlength="200"`)
+	w := g.post(t, "alex@example.com", "/device", saveDevice("SECRETVALUE"+strings.Repeat("a", maxForm)))
+	wantNotice(t, w, "device_bad")
+	if p := g.accs.recs[alex].Pasted; p != nil {
+		t.Errorf("saved %+v", p)
+	}
+	if strings.Contains(w.Header().Get("Location")+w.Body.String()+g.log.String(), "SECRETVALUE") {
+		t.Errorf("the pasted value came back:\n%s", g.log)
+	}
+}
+
 func TestForgettingTheDeviceIDRemovesItAndSaysSo(t *testing.T) {
 	t.Parallel()
 	g := deviceRig(t, &accounts.PastedDevice{ID: deviceID, SavedAt: noon})
@@ -499,6 +550,27 @@ func TestADeviceIDThatCannotBeSavedSaysSo(t *testing.T) {
 	g := deviceRig(t, nil)
 	g.accs.writeErr = syscall.ENOSPC
 	wantNotice(t, g.post(t, "alex@example.com", "/device", saveDevice(deviceID)), "not_saved")
+}
+
+// A tab left open can post after the account was unlinked or its sign-in ended.
+func TestADeviceIDIsNotSavedOnAnAccountThatIsNotLinkedButCanStillBeForgotten(t *testing.T) {
+	t.Parallel()
+	for name, state := range map[string]accounts.State{"unlinked": accounts.NotLinked, "expired": accounts.Expired} {
+		g := deviceRig(t, nil)
+		rec := g.accs.recs[alex]
+		rec.State = state
+		g.accs.recs[alex] = rec
+		has(t, g.after(t, "/device", saveDevice(deviceID)), true, "Nothing was saved: your Wolt account is not linked.")
+		if p := g.accs.recs[alex].Pasted; p != nil {
+			t.Errorf("%s: saved %+v", name, p)
+		}
+		rec.Pasted = &accounts.PastedDevice{ID: deviceID, SavedAt: noon}
+		g.accs.recs[alex] = rec
+		wantNotice(t, g.post(t, "alex@example.com", "/device", url.Values{"do": {"forget"}}), "device_forgotten")
+		if p := g.accs.recs[alex].Pasted; p != nil {
+			t.Errorf("%s: still saved: %+v", name, p)
+		}
+	}
 }
 
 func TestWithOrderingOffNoDeviceIDIsAskedForOrSaved(t *testing.T) {
