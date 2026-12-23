@@ -1134,6 +1134,71 @@ func TestATokenNeverGoesOutWithTheClientIDOfALaterLink(t *testing.T) {
 	}
 }
 
+// idsKept is how many ids are held in memory.
+func (e *env) idsKept() int {
+	e.sess.mu.Lock()
+	defer e.sess.mu.Unlock()
+	return len(e.sess.sessionIDs) + len(e.sess.clientIDs)
+}
+
+func TestARefusedLinkLeavesNoIDInMemoryAndARelinkReplacesTheOldOnes(t *testing.T) {
+	e := newEnv(t).linked(t)
+	e.ids(t, e.sess, e.id)
+	for range 3 {
+		if err := e.sess.LinkWithCookie(context.Background(), e.id, "made-up-refused-value", nil); !errors.Is(err, ErrLinkRefused) {
+			t.Fatalf("err = %v, want ErrLinkRefused", err)
+		}
+	}
+	if n := e.idsKept(); n != 1 {
+		t.Fatalf("after refused links %d entries are kept, want 1", n)
+	}
+	e.linked(t)
+	e.ids(t, e.sess, e.id)
+	if n := e.idsKept(); n != 1 {
+		t.Fatalf("after a relink %d entries are kept, want 1", n)
+	}
+}
+
+func TestADeletedAccountsIDsLeaveMemory(t *testing.T) {
+	for name, remove := range map[string]func(*testing.T, *env){
+		"deleted": func(t *testing.T, e *env) {
+			if err := e.store.Delete(e.id); err != nil {
+				t.Fatal(err)
+			}
+		},
+		"purged": func(_ *testing.T, e *env) {
+			e.clk.Advance(91 * 24 * time.Hour)
+			e.sess.Sweep(context.Background())
+		},
+		"deleted by another process": func(t *testing.T, e *env) {
+			if err := New(e.store.v, filepath.Dir(e.store.dir), 50).Delete(e.id); err != nil {
+				t.Fatal(err)
+			}
+			if err := e.sess.WithSession(context.Background(), e.id, probe(e)); !errors.Is(err, ErrNotLinked) {
+				t.Fatalf("err = %v, want ErrNotLinked", err)
+			}
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			e := newEnv(t).linked(t)
+			e.ids(t, e.sess, e.id)
+			remove(t, e)
+			if n := e.idsKept(); n != 0 {
+				t.Fatalf("%d entries are still kept", n)
+			}
+		})
+	}
+}
+
+func TestAClientIDThatWasSavedIsNotAlsoKeptInMemory(t *testing.T) {
+	e := newEnv(t).linked(t)
+	e.edit(t, e.id, func(r *Record) { r.ClientID = "" })
+	e.ids(t, e.sess, e.id)
+	if n := e.idsKept(); n != 1 {
+		t.Fatalf("%d entries are kept, want only the one in use", n)
+	}
+}
+
 func TestLinkingSendsAndRecordsTheBrowserThePersonLinksFrom(t *testing.T) {
 	e := newEnv(t)
 	old := madeUpBrowser()

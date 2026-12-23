@@ -55,27 +55,35 @@ func CleanBrowser(b Browser) (Browser, bool) {
 	return b, true
 }
 
+// webIDs are the two ids a person's web requests go out with.
+type webIDs struct{ client, session string }
+
 // newID is a random UUID, which is what follows the prefix of a device id.
 func newID() string { return strings.TrimPrefix(wolt.NewDeviceID(), "rjs-") }
 
 // as attaches to ctx the identity that the requests of rec's person go out with.
 func (s *Sessions) as(ctx context.Context, rec Record) context.Context {
-	return s.withIdentity(ctx, rec.Browser, s.clientID(rec))
+	return s.withIdentity(ctx, rec.Browser, s.sessionFor(rec.ID, s.clientID(rec)))
 }
 
-func (s *Sessions) withIdentity(ctx context.Context, b *Browser, clientID string) context.Context {
+// sessionFor pairs the account's client id with its session id, which is new whenever the client id is.
+func (s *Sessions) sessionFor(account, clientID string) webIDs {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.sessionIDs[account].client != clientID {
+		s.sessionIDs[account] = webIDs{clientID, newID()}
+	}
+	return s.sessionIDs[account]
+}
+
+func (s *Sessions) withIdentity(ctx context.Context, b *Browser, ids webIDs) context.Context {
 	id := wolt.Standard(s.cfg.Now())
 	if b != nil {
 		id.Browser = wolt.BrowserInfo{ColorDepth: b.ColorDepth, Language: b.Language, ScreenHeight: b.ScreenHeight,
 			ScreenWidth: b.ScreenWidth, TimeZoneOffset: b.TimeZoneOffset, UserAgent: b.UserAgent}
 		id.Brands, id.Mobile, id.Platform = b.Brands, b.Mobile, b.Platform
 	}
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	if s.sessionIDs[clientID] == "" {
-		s.sessionIDs[clientID] = newID()
-	}
-	id.ClientID, id.SessionID = clientID, s.sessionIDs[clientID]
+	id.ClientID, id.SessionID = ids.client, ids.session
 	return wolt.WithIdentity(ctx, id)
 }
 
@@ -109,5 +117,9 @@ func (s *Sessions) saveClientID(account string) {
 	})
 	if err != nil && !errors.Is(err, errNoChange) {
 		s.log(account).Warn("saving the web client id failed", "err", Pathless(err))
+		return
 	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	delete(s.clientIDs, account)
 }

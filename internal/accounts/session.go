@@ -61,10 +61,10 @@ type Sessions struct {
 	mu      sync.Mutex // guards what follows
 	unsaved map[string]unsaved
 	links   map[string]int // how many times each account was linked
-	// clientIDs holds, by account, the web client id made for a record that had none.
+	// clientIDs holds, by account, the web client id of a record that it could not be saved on.
 	clientIDs map[string]string
-	// sessionIDs is by web client id, so that a new link starts a new session as well.
-	sessionIDs map[string]string
+	// sessionIDs is by account: the client id its requests last went out with, and that one's session id.
+	sessionIDs map[string]webIDs
 	busy       int           // refreshes and links under way
 	idle       chan struct{} // closed when busy drops to zero; nil when nobody waits
 	closing    bool
@@ -84,8 +84,10 @@ func NewSessions(store *Store, client *wolt.Client, cfg Config) *Sessions {
 	if cfg.Log == nil {
 		cfg.Log = slog.Default()
 	}
-	return &Sessions{store: store, wolt: client, cfg: cfg, unsaved: map[string]unsaved{}, links: map[string]int{},
-		clientIDs: map[string]string{}, sessionIDs: map[string]string{}}
+	s := &Sessions{store: store, wolt: client, cfg: cfg, unsaved: map[string]unsaved{}, links: map[string]int{},
+		clientIDs: map[string]string{}, sessionIDs: map[string]webIDs{}}
+	store.onRemove = s.forget
+	return s
 }
 
 // Client returns the shared Wolt client.
@@ -152,7 +154,7 @@ func (s *Sessions) linkedRecord(id string) (Record, error) {
 		rec, err = s.store.Get(id)
 	}
 	if errors.Is(err, ErrNotFound) {
-		s.drop(id)
+		s.forget(id)
 		return Record{}, ErrNotLinked
 	}
 	if err != nil {
@@ -366,6 +368,15 @@ func (s *Sessions) drop(id string) {
 	delete(s.unsaved, id)
 }
 
+// forget removes what is held in memory for an account that is gone.
+func (s *Sessions) forget(id string) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	delete(s.unsaved, id)
+	delete(s.clientIDs, id)
+	delete(s.sessionIDs, id)
+}
+
 func (s *Sessions) keptIDs() []string {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -467,8 +478,9 @@ func (s *Sessions) link(ctx context.Context, id string, b *Browser, exchange fun
 	// The exchange spends the link or cookie, so from here a caller who goes away stops nothing.
 	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), linkLimit)
 	defer cancel()
-	// A new id at every link: the account being linked may not be the one linked before.
-	clientID := newID()
+	// New ids at every link: the account being linked may not be the one linked before. They are kept
+	// only once the link succeeds.
+	ids := webIDs{newID(), newID()}
 	done, err := s.begin(false)
 	if err != nil {
 		return err
@@ -481,7 +493,7 @@ func (s *Sessions) link(ctx context.Context, id string, b *Browser, exchange fun
 			recorded = &clean
 		}
 	}
-	ctx = s.withIdentity(ctx, cmp.Or(recorded, rec.Browser), clientID)
+	ctx = s.withIdentity(ctx, cmp.Or(recorded, rec.Browser), ids)
 	t, err := exchange(ctx)
 	if errors.Is(err, wolt.ErrSignedOut) {
 		return ErrLinkRefused
@@ -513,7 +525,7 @@ func (s *Sessions) link(ctx context.Context, id string, b *Browser, exchange fun
 		// It may be another Wolt account: its addresses and cards are not these, and on the site ordering is a new choice.
 		r.Settings.AddressID, r.Settings.AddressName = "", ""
 		r.Settings.CardID, r.Settings.CardLabel = "", ""
-		r.ClientID, r.Pasted = clientID, nil
+		r.ClientID, r.Pasted = ids.client, nil
 		if recorded != nil {
 			r.Browser = recorded
 		}
@@ -529,6 +541,10 @@ func (s *Sessions) link(ctx context.Context, id string, b *Browser, exchange fun
 		return err
 	}
 	s.drop(id)
+	s.mu.Lock()
+	s.sessionIDs[id] = ids
+	delete(s.clientIDs, id)
+	s.mu.Unlock()
 	s.log(id).Info("wolt account linked")
 	if unchecked {
 		return ErrLinkUnchecked

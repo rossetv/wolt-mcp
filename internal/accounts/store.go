@@ -106,6 +106,8 @@ type Store struct {
 	max int
 	mu  sync.Mutex // guards mus
 	mus map[string]*idMutex
+	// onRemove, when set, is told of each record this Store deletes.
+	onRemove func(id string)
 }
 
 // idMutex is a per-id mutex that is dropped from the map once nobody holds or waits for it.
@@ -383,6 +385,9 @@ func (s *Store) remove(id string) error {
 	}
 	for _, f := range []string{s.path(id) + ".lock", s.refreshPath(id) + ".lock"} {
 		_ = os.Remove(f)
+	}
+	if s.onRemove != nil {
+		s.onRemove(id)
 	}
 	return nil
 }
