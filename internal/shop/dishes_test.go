@@ -123,16 +123,19 @@ func TestMergeMakesOneLineOfTwoThatComeToBeEqual(t *testing.T) {
 	it := combo
 	it.MaxQuantity = 4
 	limited["combo"] = it
-	lines, out = Merge(cur, limited, []Line{{LineID: idOf(sprite), KeepQuantity: true, Options: meal("cola")}})
-	same(t, drinks(t, lines), []string{"cola x4 1720000"})
-	if out[0].Result != Capped {
-		t.Errorf("%+v", out[0])
-	}
-
-	lines, out = Merge(cur, dishes, []Line{{LineID: idOf(sprite), Quantity: MaxQuantity, Options: meal("cola")}})
-	same(t, drinks(t, lines), []string{"sprite x2 860000", "cola x3 1290000"})
-	if out[0].Result != Invalid {
-		t.Errorf("%+v", out[0])
+	// A joined line past a limit would lose dishes, so the two stay two and the rest goes in.
+	for name, tc := range map[string]struct {
+		items map[string]wolt.Item
+		ask   Line
+	}{
+		"the dish's own limit": {limited, Line{LineID: idOf(sprite), KeepQuantity: true, Options: meal("cola")}},
+		"the line limit":       {dishes, Line{LineID: idOf(sprite), Quantity: MaxQuantity, Options: meal("cola")}},
+	} {
+		lines, out = Merge(cur, tc.items, []Line{tc.ask, {ItemID: "combo", Quantity: 1, Options: meal("fanta")}})
+		same(t, drinks(t, lines), []string{"sprite x2 860000", "cola x3 1290000", "fanta x1 430000"})
+		if out[0].Result != Invalid || out[0].LineID != idOf(sprite) || out[1].Result != Added {
+			t.Errorf("%s: %+v", name, out)
+		}
 	}
 }
 
@@ -150,8 +153,8 @@ func TestMergeReadsEveryLineIDAgainstTheBasketAsItWas(t *testing.T) {
 		"a remove": {[]Line{toCola, {LineID: idOf(cola)}}, []string{"cola x1 430000"}},
 		"the other way round": {[]Line{{LineID: idOf(cola), KeepQuantity: true, Options: meal("fanta")}, toCola},
 			[]string{"cola x1 430000", "fanta x2 860000"}},
-		"a set of the choices being left": {[]Line{{ItemID: "combo", Quantity: 1, Options: meal("cola")},
-			{LineID: idOf(cola), KeepQuantity: true, Options: meal("fanta")}}, []string{"sprite x1 430000", "fanta x2 860000", "cola x1 430000"}},
+		"a set and then a change of one line": {[]Line{{ItemID: "combo", Quantity: 1, Options: meal("cola")},
+			{LineID: idOf(cola), KeepQuantity: true, Options: meal("fanta")}}, []string{"sprite x1 430000", "fanta x1 430000"}},
 	} {
 		lines, _ := Merge(cur, dishes, tc.req)
 		if got := drinks(t, lines); !slices.Equal(got, tc.want) && !slices.Equal(got, reversed(tc.want)) {
@@ -254,5 +257,57 @@ func TestMergeWritesUnnamedLinesWithTodaysOptionPricesAndTheirStoredPrice(t *tes
 		if got := lines[i+1]; string(got.Options) != string(l.Options) || got.Price != l.Price {
 			t.Errorf("not as read: %s", got.Options)
 		}
+	}
+}
+
+func TestMergeAppliesEveryEntryToItsOwnLineAndJoinsEqualOnesAfter(t *testing.T) {
+	t.Parallel()
+	sprite, cola := stored(t, "combo", 1, 430000, meal("sprite")), stored(t, "combo", 3, 1290000, meal("cola"))
+	toCola := Line{LineID: idOf(sprite), KeepQuantity: true, Options: meal("cola")}
+	oneCola := Line{LineID: idOf(sprite), Quantity: 1, Options: meal("cola")}
+	for name, tc := range map[string]struct {
+		req  []Line
+		want []string
+	}{
+		"then another amount":  {[]Line{toCola, {LineID: idOf(sprite), Quantity: 2}}, []string{"cola x5 2150000"}},
+		"then removed":         {[]Line{toCola, {LineID: idOf(sprite)}}, []string{"cola x3 1290000"}},
+		"the same entry twice": {[]Line{oneCola, oneCola}, []string{"cola x4 1720000"}},
+		"then another choice":  {[]Line{toCola, {LineID: idOf(sprite), KeepQuantity: true, Options: meal("fanta")}}, []string{"fanta x1 430000", "cola x3 1290000"}},
+	} {
+		lines, out := Merge([]wolt.BasketItem{sprite, cola}, dishes, tc.req)
+		if got := drinks(t, lines); !slices.Equal(got, tc.want) {
+			t.Errorf("%s: %v, want %v", name, got, tc.want)
+			continue
+		}
+		// Each outcome says what the basket ends with, not what it passed through.
+		for _, o := range out {
+			i := slices.IndexFunc(lines, func(l wolt.WriteLine) bool { return LineID(l.ID, l.Options) == o.LineID })
+			if o.Result == Updated && (i < 0 || o.NewPrice != lines[i].Price || o.OldPrice != 430000) {
+				t.Errorf("%s: %+v", name, o)
+			}
+		}
+	}
+}
+
+func TestMergeRefusesToRemoveADishOfSeveralLinesWhateverTheyHaveBecome(t *testing.T) {
+	t.Parallel()
+	sprite, cola := stored(t, "combo", 1, 430000, meal("sprite")), stored(t, "combo", 3, 1290000, meal("cola"))
+	lines, out := Merge([]wolt.BasketItem{sprite, cola}, dishes, []Line{
+		{LineID: idOf(sprite), KeepQuantity: true, Options: meal("cola")}, {ItemID: "combo"}})
+	same(t, drinks(t, lines), []string{"cola x4 1720000"})
+	if o := out[1]; o.Result != SeveralLines || !slices.Equal(o.LineIDs, []string{idOf(sprite), idOf(cola)}) {
+		t.Errorf("%+v", o)
+	}
+}
+
+func TestMergeKeepsTwoLinesAlikeThatTogetherPassTheDishsLimit(t *testing.T) {
+	t.Parallel()
+	it := combo
+	it.MaxQuantity = 4
+	sprite := stored(t, "combo", 3, 1290000, meal("sprite"))
+	lines, out := Merge([]wolt.BasketItem{sprite, sprite}, map[string]wolt.Item{"combo": it}, []Line{{LineID: idOf(sprite), KeepQuantity: true}})
+	same(t, drinks(t, lines), []string{"sprite x3 1290000", "sprite x3 1290000"})
+	if out[0].Result != Invalid {
+		t.Errorf("%+v", out[0])
 	}
 }

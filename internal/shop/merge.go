@@ -3,6 +3,7 @@
 package shop
 
 import (
+	"cmp"
 	"encoding/json"
 	"slices"
 
@@ -82,80 +83,169 @@ func (r Result) Changed() bool {
 	return r == Added || r == Updated || r == Removed || r == Capped
 }
 
-// working is a basket line being merged. was is its id in the basket as read, which is what a request's LineID
-// means, whatever an earlier line of the same request has since turned it into.
+// working is a basket line being merged. was is its id in the basket as read, empty for a line the request adds;
+// by are the requests that set it.
 type working struct {
 	wolt.WriteLine
 	was string
+	by  []int
 }
 
 func (w working) id() string { return LineID(w.ID, w.Options) }
+
+// key is what a request finds the line by: its id as read, whatever an earlier request has since made of it.
+func (w working) key() string {
+	if w.was != "" {
+		return w.was
+	}
+	return w.id()
+}
 
 // Merge applies the requested lines to the basket's current lines and returns the lines to write
 // and one outcome per request. A line nobody named keeps its dish, count, choices and price; its options are
 // written with today's option prices, as Wolt's site does. Prices come only from items, Wolt's own data for the
 // store. One bad request never stops the others, and leaves the lines it names as they were.
 func Merge(current []wolt.BasketItem, items map[string]wolt.Item, req []Line) ([]wolt.WriteLine, []Outcome) {
+	// A request whose line cannot be joined is refused and the rest applied afresh, which undoes all it did.
+	refused := map[int]bool{}
+	for {
+		lines, outcomes := apply(current, items, req, refused)
+		lines, bad := join(lines, items)
+		if len(bad) > 0 {
+			for _, i := range bad {
+				refused[i] = true
+			}
+			continue
+		}
+		report(outcomes, req, current, lines)
+		out := make([]wolt.WriteLine, len(lines))
+		for i, l := range lines {
+			out[i] = l.WriteLine
+			if c, err := wolt.ParseChoices(l.Options); err == nil && len(c) > 0 {
+				// A line whose item was not read, or has lost an option, is resent as it was read.
+				if priced, err := c.Priced(items[l.ID].Groups); err == nil {
+					out[i].Options = priced
+				}
+			}
+		}
+		return out, outcomes
+	}
+}
+
+// apply does each request that is not refused to its own line, leaving lines that come to be equal apart.
+func apply(current []wolt.BasketItem, items map[string]wolt.Item, req []Line, refused map[int]bool) ([]working, []Outcome) {
 	lines := make([]working, len(current))
 	for i, c := range current {
-		lines[i] = working{c.WriteLine(), LineID(c.ID, c.Options)}
+		lines[i] = working{WriteLine: c.WriteLine(), was: LineID(c.ID, c.Options)}
 	}
-	outcomes := make([]Outcome, 0, len(req))
+	outcomes := make([]Outcome, len(req))
 	for i, r := range req {
-		var o Outcome
-		if r.LineID != "" {
-			lines, o = changeLine(lines, items, r, req[i+1:])
-		} else {
-			lines, o = setItem(lines, items, r, req[i+1:])
+		switch {
+		case refused[i]:
+			outcomes[i] = Outcome{ItemID: r.ItemID, LineID: r.LineID, Result: Invalid}
+		case r.LineID != "":
+			lines, outcomes[i] = changeLine(lines, items, r, i)
+		default:
+			lines, outcomes[i] = setItem(lines, items, r, i)
 		}
-		outcomes = append(outcomes, o)
 	}
-	out := make([]wolt.WriteLine, len(lines))
-	for i, l := range lines {
-		out[i] = l.WriteLine
-		if c, err := wolt.ParseChoices(l.Options); err == nil && len(c) > 0 {
-			// A line whose item was not read, or has lost an option, is resent as it was read.
-			if priced, err := c.Priced(items[l.ID].Groups); err == nil {
-				out[i].Options = priced
+	return lines, outcomes
+}
+
+// join makes one line of equal lines of which a request set one. Those that cannot be one stay apart, and bad
+// are the requests that made them equal.
+func join(lines []working, items map[string]wolt.Item) (_ []working, bad []int) {
+	for i := 0; i < len(lines); i++ {
+		id := lines[i].id()
+		equal := func(l working) bool { return l.id() == id }
+		var n, count int
+		var set bool
+		var moved []int
+		for _, l := range lines[i:] {
+			if !equal(l) {
+				continue
+			}
+			n, count, set = n+1, count+l.Count, set || len(l.by) > 0
+			if l.was != id {
+				moved = append(moved, l.by...)
+			}
+		}
+		// Two lines alike that nobody set are left as they are.
+		if n < 2 || !set {
+			continue
+		}
+		it := items[lines[i].ID]
+		chosen, _ := wolt.ParseChoices(lines[i].Options)
+		line, res, _ := build(it, Line{Quantity: count}, chosen)
+		// Weights are not added up: two lines of a weighed item with options cannot be priced anyway.
+		if it.ByWeight || res != Added {
+			bad = append(bad, moved...)
+			continue
+		}
+		lines = replace(lines, equal, line)
+	}
+	return lines, bad
+}
+
+// report puts on the outcome of each change the line as the basket ends with it.
+func report(outcomes []Outcome, req []Line, current []wolt.BasketItem, lines []working) {
+	for i := range outcomes {
+		o := &outcomes[i]
+		if !o.Result.Changed() || o.Result == Removed {
+			continue
+		}
+		at := slices.IndexFunc(lines, func(l working) bool { return slices.Contains(l.by, i) })
+		if at < 0 { // a later request removed it
+			*o = Outcome{ItemID: o.ItemID, LineID: cmp.Or(req[i].LineID, o.LineID), Result: Removed}
+			continue
+		}
+		l := lines[at]
+		o.LineID = l.id()
+		if o.LineIDs != nil {
+			o.LineIDs = distinct(lines, func(x working) bool { return x.ID == l.ID && x.id() != o.LineID }, working.id)
+		}
+		if req[i].LineID != "" {
+			o.NewPrice = l.Price
+			for _, c := range current {
+				if LineID(c.ID, c.Options) == req[i].LineID {
+					o.OldPrice += c.Price
+				}
 			}
 		}
 	}
-	return out, outcomes
 }
 
-// awaits reports whether a later request names the line; with choicesOnly, one that gives it new choices.
-func awaits(rest []Line, l working, choicesOnly bool) bool {
-	return slices.ContainsFunc(rest, func(r Line) bool {
-		return r.LineID != "" && r.LineID == l.was && (!choicesOnly || r.Options != nil)
-	})
-}
-
-// distinctIDs are the ids of the lines that match, each once.
-func distinctIDs(lines []working, match func(working) bool) []string {
+// distinct is what name says of the lines that match, each once.
+func distinct(lines []working, match func(working) bool, name func(working) string) []string {
 	var ids []string
 	for _, l := range lines {
-		if match(l) && !slices.Contains(ids, l.id()) {
-			ids = append(ids, l.id())
+		if match(l) && !slices.Contains(ids, name(l)) {
+			ids = append(ids, name(l))
 		}
 	}
 	return ids
 }
 
 // replace puts line where the first of the matched lines is, or at the end, and drops the other matched ones.
-func replace(lines []working, match func(working) bool, line wolt.WriteLine) []working {
+func replace(lines []working, match func(working) bool, line wolt.WriteLine, by ...int) []working {
 	at := slices.IndexFunc(lines, match)
 	if at < 0 {
-		return append(lines, working{WriteLine: line})
+		return append(lines, working{WriteLine: line, by: by})
+	}
+	for _, l := range lines[at:] {
+		if match(l) {
+			by = append(by, l.by...)
+		}
 	}
 	line.Substitution = lines[at].Substitution
 	was := lines[at].was
 	rest := slices.DeleteFunc(lines[at+1:], match)
-	lines[at] = working{line, was}
+	lines[at] = working{line, was, by}
 	return append(lines[:at+1], rest...)
 }
 
 // setItem applies a request that names an item.
-func setItem(lines []working, items map[string]wolt.Item, r Line, rest []Line) ([]working, Outcome) {
+func setItem(lines []working, items map[string]wolt.Item, r Line, i int) ([]working, Outcome) {
 	o := Outcome{ItemID: r.ItemID, Result: Invalid}
 	if r.Quantity < 0 || r.Grams < 0 || r.KeepQuantity {
 		return lines, o
@@ -174,9 +264,9 @@ func setItem(lines []working, items map[string]wolt.Item, r Line, rest []Line) (
 		// Removing needs no catalogue entry: a line Wolt no longer sells can still go.
 		match := ofItem
 		if r.Options != nil {
-			match = func(l working) bool { return ofItem(l) && l.id() == named }
+			match = func(l working) bool { return ofItem(l) && l.key() == named }
 		}
-		switch ids := distinctIDs(lines, match); len(ids) {
+		switch ids := distinct(lines, match, working.key); len(ids) {
 		case 0:
 			o.Result = NotFound
 		case 1:
@@ -212,19 +302,19 @@ func setItem(lines []working, items map[string]wolt.Item, r Line, rest []Line) (
 		o.Result = HasOptions
 		return lines, o
 	}
-	same := func(l working) bool { return ofItem(l) && l.id() == named && !awaits(rest, l, true) }
+	same := func(l working) bool { return ofItem(l) && l.key() == named }
 	o.Result, o.LineID = res, named
 	switch {
 	case !slices.ContainsFunc(lines, same):
-		o.LineIDs = distinctIDs(lines, ofItem)
+		o.LineIDs = distinct(lines, ofItem, working.id)
 	case res != Capped:
 		o.Result = Updated
 	}
-	return replace(lines, same, line), o
+	return replace(lines, same, line, i), o
 }
 
 // changeLine applies a request that names a basket line.
-func changeLine(lines []working, items map[string]wolt.Item, r Line, rest []Line) ([]working, Outcome) {
+func changeLine(lines []working, items map[string]wolt.Item, r Line, i int) ([]working, Outcome) {
 	o := Outcome{ItemID: r.ItemID, LineID: r.LineID, Result: Invalid}
 	named := func(l working) bool { return l.was == r.LineID }
 	at := slices.IndexFunc(lines, named)
@@ -268,21 +358,14 @@ func changeLine(lines []working, items map[string]wolt.Item, r Line, rest []Line
 		return lines, o
 	}
 
-	id := choicesID(old.ID, chosen)
-	// A line a later request names is left for that request: it may be about to change or go.
-	partner := func(l working) bool { return !named(l) && l.id() == id && !awaits(rest, l, false) }
-	var count, grams, others int
-	var oldPrice int64
+	var n, count, grams int
 	for _, l := range lines {
-		switch {
-		case named(l):
+		if named(l) {
+			n++
 			count += l.Count
-			oldPrice += l.Price
 			if l.Weighted != nil {
 				grams += l.Weighted.PurchasedGrams
 			}
-		case partner(l):
-			others += l.Count
 		}
 	}
 	amount := Line{Quantity: r.Quantity, Grams: r.Grams}
@@ -292,13 +375,6 @@ func changeLine(lines []working, items map[string]wolt.Item, r Line, rest []Line
 			amount = Line{Grams: grams}
 		}
 	}
-	if others > 0 {
-		// Weights are not added up: two lines of a weighed item with options cannot be priced anyway.
-		if it.ByWeight {
-			return lines, o
-		}
-		amount.Quantity += others
-	}
 	line, res, problem := build(it, amount, chosen)
 	if !res.Changed() {
 		o.Result, o.Problem = res, problem
@@ -307,11 +383,14 @@ func changeLine(lines []working, items map[string]wolt.Item, r Line, rest []Line
 		}
 		return lines, o
 	}
-	if res != Capped {
+	switch {
+	case res != Capped:
 		res = Updated
+	case n > 1 && r.KeepQuantity: // cutting the sum of lines alike would lose dishes nobody asked to
+		return lines, o
 	}
-	o.Result, o.LineID, o.OldPrice, o.NewPrice = res, id, oldPrice, line.Price
-	return replace(slices.DeleteFunc(lines, partner), named, line), o
+	o.Result = res
+	return replace(lines, named, line, i), o
 }
 
 // hasOptions reports whether a line carries chosen options; a value that cannot be read counts as one.
