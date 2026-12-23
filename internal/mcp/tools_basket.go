@@ -17,7 +17,8 @@ import (
 func registerBasket(r *registry) {
 	readTool(r, "view_baskets",
 		"Show the person's open Wolt baskets, or one store's: each line, Wolt's exact bill for delivery to the chosen address, "+
-			"Wolt's notes, how far the basket is from the store's minimum order, and a link that opens the store in the Wolt app. "+
+			"Wolt's notes, how much more would spare the small order fee, and a link that opens the store in the Wolt app. "+
+			"A basket under that amount can still be ordered: Wolt adds the fee to the bill. "+
 			"The person pays in the app.", viewBaskets)
 	writeTool(r, "clear_baskets",
 		"Empty and remove the person's Wolt basket at one or more stores, or all of them. "+
@@ -53,21 +54,22 @@ type rowView struct {
 
 // basketView is one basket as Claude sees it; the bill parts are empty when Wolt gave no bill.
 type basketView struct {
-	StoreID   string      `json:"store_id"`
-	Slug      string      `json:"slug"`
-	Link      string      `json:"open_in_wolt"`
-	Lines     []lineView  `json:"lines"`
-	Subtotal  Money       `json:"items_subtotal,omitzero"`
-	Priced    bool        `json:"priced"`
-	Bill      []rowView   `json:"bill,omitempty"`
-	Total     *Money      `json:"total,omitempty"`
-	Notes     []Untrusted `json:"notes,omitempty"` // Wolt's notes, such as a small order fee
-	Minimum   *Money      `json:"minimum_order,omitempty"`
-	Short     *Money      `json:"short_of_minimum,omitempty"` // zero when the minimum is met
-	Message   string      `json:"message,omitempty"`
-	Untrusted Untrusted   `json:"untrusted"`         // the store's name
-	Warning   string      `json:"warning,omitempty"` // an earlier order stands in the way of paying
-	basketID  string      // Wolt's id of the basket
+	StoreID  string      `json:"store_id"`
+	Slug     string      `json:"slug"`
+	Link     string      `json:"open_in_wolt"`
+	Lines    []lineView  `json:"lines"`
+	Subtotal Money       `json:"items_subtotal,omitzero"`
+	Priced   bool        `json:"priced"`
+	Bill     []rowView   `json:"bill,omitempty"`
+	Total    *Money      `json:"total,omitempty"`
+	Notes    []Untrusted `json:"notes,omitempty"` // Wolt's notes, such as a small order fee
+	// Wolt adds a small order fee to a basket under SmallOrderBelow; Short is what would spare it, zero when none is added.
+	SmallOrderBelow *Money    `json:"small_order_fee_below,omitempty"`
+	Short           *Money    `json:"add_to_avoid_small_order_fee,omitempty"`
+	Message         string    `json:"message,omitempty"`
+	Untrusted       Untrusted `json:"untrusted"`         // the store's name
+	Warning         string    `json:"warning,omitempty"` // an earlier order stands in the way of paying
+	basketID        string    // Wolt's id of the basket
 }
 
 // renderBill shows a priced basket the way view_baskets does; lang is Wolt's language for the link.
@@ -109,8 +111,8 @@ func renderBill(lang string, b shop.Bill) (basketView, error) {
 	if v.Subtotal, err = money(b.Subtotal); err != nil {
 		return basketView{}, err
 	}
-	if b.MinKnown {
-		min, err := money(b.Minimum)
+	if b.SmallOrderKnown {
+		min, err := money(b.SmallOrderBelow)
 		if err != nil {
 			return basketView{}, err
 		}
@@ -118,7 +120,7 @@ func renderBill(lang string, b shop.Bill) (basketView, error) {
 		if err != nil {
 			return basketView{}, err
 		}
-		v.Minimum, v.Short = &min, &short
+		v.SmallOrderBelow, v.Short = &min, &short
 	}
 	if !b.Priced {
 		switch {

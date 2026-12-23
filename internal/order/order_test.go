@@ -131,7 +131,6 @@ func TestPrepareRefuses(t *testing.T) {
 		"wolt asks more":    func(f *fake) { f.bill.Checkout.ContinueDisabled = true },
 		"not priced":        func(f *fake) { f.bill.Priced = false },
 		"no longer sold":    func(f *fake) { f.bill.Priced, f.bill.Unlisted = false, true },
-		"below minimum":     func(f *fake) { f.bill.MinKnown, f.bill.Short = true, eur(50) },
 		"no basket":         func(f *fake) { f.baskets = nil },
 		"basket without id": func(f *fake) { f.baskets[0].ID = "" },
 		"empty basket":      func(f *fake) { f.baskets[0].Items = nil },
@@ -172,7 +171,7 @@ func TestPrepareRefuses(t *testing.T) {
 			r, ok := IsRefusal(err)
 			next := "Wolt app"
 			switch name {
-			case "no basket", "empty basket", "below minimum", "line gone", "no longer sold", "no longer sold by weight", "now sold by weight", "between two weights", "half a piece", "other pieces than weight":
+			case "no basket", "empty basket", "line gone", "no longer sold", "no longer sold by weight", "now sold by weight", "between two weights", "half a piece", "other pieces than weight":
 				next = "update_basket"
 			case "no limit":
 				next = "set_order_limit"
@@ -229,20 +228,26 @@ func TestAWeightThatCannotBeOrderedIsRefusedNamingTheLineByItsCheckedID(t *testi
 	}
 }
 
-// Raising the limit or adding items does not help a basket that cannot be ordered here.
-func TestALineThatCannotBeOrderedIsRefusedBeforeTheLimitAndTheMinimum(t *testing.T) {
-	for name, also := range map[string]func(*fake){
-		"above the limit":   func(f *fake) { f.bill.Checkout.Total, f.bill.Checkout.Payable = eur(1001), eur(1001) },
-		"below the minimum": func(f *fake) { f.bill.MinKnown, f.bill.Short = true, eur(50) },
-	} {
-		f := happy()
-		f.weigh("some_new_way", wolt.WeightedInfo{Count: 1, PurchasedGrams: 500})
-		also(f)
-		p, _ := prep(f)
-		_, err := p.Prepare(context.Background(), "acc", venue)
-		if r, ok := IsRefusal(err); !ok || !strings.Contains(r.Error(), "priced by weight") {
-			t.Errorf("%s: %v", name, err)
-		}
+// Raising the limit does not help a basket that cannot be ordered here.
+func TestALineThatCannotBeOrderedIsRefusedBeforeTheLimit(t *testing.T) {
+	f := happy()
+	f.weigh("some_new_way", wolt.WeightedInfo{Count: 1, PurchasedGrams: 500})
+	f.bill.Checkout.Total, f.bill.Checkout.Payable = eur(1001), eur(1001)
+	p, _ := prep(f)
+	_, err := p.Prepare(context.Background(), "acc", venue)
+	if r, ok := IsRefusal(err); !ok || !strings.Contains(r.Error(), "priced by weight") {
+		t.Fatal(err)
+	}
+}
+
+// Wolt takes a basket under the store's small-order amount and adds a fee to its bill.
+func TestABasketThatPaysASmallOrderFeeIsPrepared(t *testing.T) {
+	f := happy()
+	f.bill.SmallOrderKnown, f.bill.SmallOrderBelow, f.bill.Short = true, eur(950), eur(50)
+	p, _ := prep(f)
+	q, err := p.Prepare(context.Background(), "acc", venue)
+	if err != nil || q.Code == "" || q.Total != eur(1000) {
+		t.Fatalf("quote %+v, %v", q, err)
 	}
 }
 

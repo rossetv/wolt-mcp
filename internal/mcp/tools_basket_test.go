@@ -116,7 +116,7 @@ func (e basketEnv) open(t *testing.T) []wolt.Basket {
 	return bs
 }
 
-func TestViewBasketsShowsWoltsBillNotesAndTheGapToTheMinimum(t *testing.T) {
+func TestViewBasketsShowsWoltsBillNotesAndWhatWouldSpareTheSmallOrderFee(t *testing.T) {
 	t.Parallel()
 	e := newBasketEnv(t, false)
 	e.put(t, northsideID, milkID, "Whole milk 1 l", 2, 298)
@@ -142,8 +142,8 @@ func TestViewBasketsShowsWoltsBillNotesAndTheGapToTheMinimum(t *testing.T) {
 	if len(b.Notes) != 1 || !strings.Contains(b.Notes[0].Text, "small order fee") {
 		t.Errorf("notes = %+v", b.Notes)
 	}
-	if b.Minimum == nil || b.Short == nil || b.Short.Amount != "7.02" || b.Minimum.Amount != "10.00" {
-		t.Errorf("minimum %+v short %+v", b.Minimum, b.Short)
+	if b.SmallOrderBelow == nil || b.Short == nil || b.Short.Amount != "7.02" || b.SmallOrderBelow.Amount != "10.00" {
+		t.Errorf("small order below %+v short %+v", b.SmallOrderBelow, b.Short)
 	}
 	if b.Link != "https://wolt.com/en/fin/helsinki/venue/northside-market" || b.Untrusted.Name != "Northside Market" {
 		t.Errorf("link %q name %q", b.Link, b.Untrusted.Name)
