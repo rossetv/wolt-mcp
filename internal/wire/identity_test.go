@@ -42,7 +42,7 @@ type identityPerson struct {
 func identityAnn() identityPerson {
 	return identityPerson{"ann@example.test", "identity-sign-in-ann", &accounts.Browser{
 		UserAgent: "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/150.0.0.0 Safari/537.36 AnnsBrowser",
-		Language:  "en-GB", ScreenWidth: 1920, ScreenHeight: 1080, ColorDepth: 24, TimeZoneOffset: -180,
+		Language:  "en-GB", ScreenWidth: 2560, ScreenHeight: 1440, ColorDepth: 30, TimeZoneOffset: -180,
 		Brands: `"Chromium";v="150"`, Mobile: "?0", Platform: `"Linux"`,
 	}}
 }
@@ -428,7 +428,7 @@ func TestIdentityOfAPastedDeviceReplacesTheLoginsUntilCleared(t *testing.T) {
 		return r.lastOrderBody(t).Device
 	}
 	own := device()
-	const pasted = "rjs-3f0c9a52-7d1e-4b86-a2c4-5e9d17b0f6a3"
+	const pasted = "rjs-00000000-0000-4000-8000-00000000000a"
 	r.update(t, ann, func(rec *accounts.Record) { rec.Pasted = &accounts.PastedDevice{ID: pasted, SavedAt: time.Now()} })
 	if got := device(); got != pasted {
 		t.Errorf("with a pasted id the order was sent from %q", got)
@@ -516,7 +516,7 @@ func TestIdentityIsNeverInAToolAnswer(t *testing.T) {
 	ann, bob := identityAnn(), identityBob()
 	r.link(t, ann)
 	r.link(t, bob)
-	const pasted = "rjs-b7e2d914-0a6c-4f35-9c81-2d4f6a8e1c50"
+	const pasted = "rjs-00000000-0000-4000-8000-00000000000b"
 	r.update(t, bob, func(rec *accounts.Record) { rec.Pasted = &accounts.PastedDevice{ID: pasted, SavedAt: time.Now()} })
 	r.everyTool(t, ann)
 	r.everyTool(t, bob)

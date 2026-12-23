@@ -15,7 +15,7 @@ import (
 const madeUpAgent = "Mozilla/5.0 (X11; Linux x86_64) Example/1.0"
 
 func madeUpBrowser() Browser {
-	return Browser{UserAgent: madeUpAgent, Language: "en-GB", ScreenWidth: 1000, ScreenHeight: 700, ColorDepth: 24,
+	return Browser{UserAgent: madeUpAgent, Language: "en-GB", ScreenWidth: 1000, ScreenHeight: 700, ColorDepth: 32,
 		TimeZoneOffset: -60, Brands: `"Example";v="1"`, Mobile: "?0", Platform: `"Linux"`}
 }
 
