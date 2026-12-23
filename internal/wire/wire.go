@@ -83,7 +83,7 @@ func New(cfg config.Config, o Options) (*App, error) {
 		// Only the stdio server's own setting turns local ordering on or off, so a link must not.
 		KeepOrdering: cfg.Mode == config.Local})
 
-	a := &App{Config: cfg, Log: log, Vault: v, Store: store, Client: client, Sessions: sessions, Images: images.New(images.Options{})}
+	a := &App{Config: cfg, Log: log, Vault: v, Store: store, Client: client, Sessions: sessions, Images: images.New(images.Options{Headers: client.SetBrowserHeaders})}
 	acc := settingsOver{sessions, store}
 	a.Deps = &mcp.Deps{
 		Accounts: acc,

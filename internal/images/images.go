@@ -64,12 +64,15 @@ type Options struct {
 	Transport http.RoundTripper
 	// MinInterval is the gap kept between requests; default 200ms.
 	MinInterval time.Duration
+	// Headers, when set, adds to the headers of each request before it is sent.
+	Headers func(ctx context.Context, h http.Header)
 }
 
 // Fetcher downloads and downscales pictures.
 type Fetcher struct {
-	client *http.Client
-	gap    time.Duration
+	client  *http.Client
+	gap     time.Duration
+	headers func(context.Context, http.Header)
 
 	mu   sync.Mutex
 	next time.Time
@@ -93,7 +96,8 @@ func New(o Options) *Fetcher {
 		gap = 200 * time.Millisecond
 	}
 	return &Fetcher{
-		gap: gap,
+		gap:     gap,
+		headers: o.Headers,
 		client: &http.Client{
 			Transport:     rt,
 			Timeout:       fetchTimeout,
@@ -155,6 +159,9 @@ func (f *Fetcher) Fetch(ctx context.Context, rawURL string) (Image, error) {
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, rawURL, nil)
 	if err != nil {
 		return Image{}, causedError{errors.New("images: invalid picture address"), "address refused"}
+	}
+	if f.headers != nil {
+		f.headers(ctx, req.Header)
 	}
 	resp, err := f.client.Do(req)
 	if err != nil {
