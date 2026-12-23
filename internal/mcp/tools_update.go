@@ -3,6 +3,7 @@ package mcp
 import (
 	"context"
 	"errors"
+	"fmt"
 	"slices"
 
 	"github.com/rossetv/wolt-mcp/internal/shop"
@@ -17,7 +18,7 @@ const maxUpdateLines = 50
 type UpdateLine struct {
 	ItemID   string `json:"item_id" jsonschema:"the item id from a search of this store"`
 	Quantity *int   `json:"quantity,omitempty" jsonschema:"how many to have in the basket; 0 removes the line"`
-	Grams    int    `json:"grams,omitempty" jsonschema:"for items sold by weight: the weight to have in the basket, in grams"`
+	Grams    int    `json:"grams,omitempty" jsonschema:"for items sold by weight: the weight to have in the basket, in grams, a multiple of the item's grams_per_step"`
 }
 
 // UpdateIn is the input of update_basket.
@@ -191,6 +192,9 @@ func updateAnswer(ctx context.Context, c *Call, store string, asked []shop.Outco
 	said := "Basket at " + store + "."
 	for i, o := range asked {
 		w := resultWords[o.Result]
+		if o.Result == shop.BetweenSteps {
+			w = fmt.Sprintf("not changed: it is sold in steps of %d g; give a multiple of that in grams", o.GramsPerStep)
+		}
 		out.Results[i] = lineResult{ItemID: o.ItemID, Result: w}
 		said += " " + shortened(o.ItemID) + ": " + w + "."
 	}

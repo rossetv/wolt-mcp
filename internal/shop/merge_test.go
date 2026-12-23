@@ -153,6 +153,14 @@ func TestMergeTakesPiecesOrTheirWeightForAnItemBoughtByThePiece(t *testing.T) {
 	}
 }
 
+func TestMergeLeavesALineAloneWhenTheWeightIsBetweenTwoSteps(t *testing.T) {
+	cur := []wolt.BasketItem{{ID: "apple", Name: "Apples", Count: 1, Price: 99, Weighted: &wolt.WeightedInfo{Count: 1, PurchasedGrams: 300}}}
+	lines, out := Merge(cur, catalogue, []Line{{ItemID: "apple", Grams: 250}})
+	if out[0].Result != BetweenSteps || out[0].Result.Changed() || out[0].GramsPerStep != 100 || len(lines) != 1 || lines[0].Weighted.PurchasedGrams != 300 {
+		t.Fatalf("%+v, %+v", out, lines)
+	}
+}
+
 func TestMergeCapsAWeighedItemAtItsMaximumSteps(t *testing.T) {
 	cat := map[string]wolt.Item{"ham": {ID: "ham", Name: "Ham", InStock: true, ByWeight: true, GramsPerStep: 100,
 		MaxQuantity: 5, PricePerKg: &wolt.Money{Amount: 1000, Currency: "EUR"}}}

@@ -37,6 +37,7 @@ const (
 	NotFound     Result = "not_found"
 	NeedsOptions Result = "needs_options"
 	NeedsGrams   Result = "needs_grams"
+	BetweenSteps Result = "between_steps"
 	Invalid      Result = "invalid"
 	HasOptions   Result = "has_options"
 )
@@ -45,6 +46,8 @@ const (
 type Outcome struct {
 	ItemID string `json:"item_id"`
 	Result Result `json:"result"`
+	// GramsPerStep is what the grams have to be a multiple of; set for BetweenSteps only.
+	GramsPerStep int `json:"grams_per_step,omitempty"`
 }
 
 // Changed reports whether the outcome changed the basket.
@@ -63,7 +66,7 @@ func Merge(current []wolt.BasketItem, items map[string]wolt.Item, req []Line) ([
 	}
 	outcomes := make([]Outcome, 0, len(req))
 	for _, r := range req {
-		res := Invalid
+		res, step := Invalid, 0
 		it, known := items[r.ItemID]
 		switch {
 		case r.Quantity < 0 || r.Grams < 0:
@@ -84,7 +87,10 @@ func Merge(current []wolt.BasketItem, items map[string]wolt.Item, req []Line) ([
 		default:
 			var line wolt.WriteLine
 			line, res = build(it, r)
-			if res == Invalid || res == NeedsGrams {
+			if res == BetweenSteps {
+				step = it.GramsPerStep
+			}
+			if res == Invalid || res == NeedsGrams || res == BetweenSteps {
 				break
 			}
 			same := func(l wolt.WriteLine) bool { return l.ID == r.ItemID }
@@ -107,7 +113,7 @@ func Merge(current []wolt.BasketItem, items map[string]wolt.Item, req []Line) ([
 				}
 			}
 		}
-		outcomes = append(outcomes, Outcome{ItemID: r.ItemID, Result: res})
+		outcomes = append(outcomes, Outcome{ItemID: r.ItemID, Result: res, GramsPerStep: step})
 	}
 	return lines, outcomes
 }
@@ -120,7 +126,8 @@ func hasOptions(l wolt.WriteLine) bool {
 
 // build makes the line for an item at the requested amount. The result is Capped when the amount
 // was cut to the item's maximum (for a weighed item, that many weight steps), Invalid when the request
-// does not fit the item, NeedsGrams for an item bought in grams asked for by count, else Added.
+// does not fit the item, NeedsGrams for an item bought in grams asked for by count, BetweenSteps for a weight that
+// is not a whole number of steps, else Added.
 func build(it wolt.Item, r Line) (wolt.WriteLine, Result) {
 	w := wolt.WriteLine{ID: it.ID, Name: it.Name, Options: json.RawMessage("[]")}
 	if r.Quantity > MaxQuantity || r.Grams > MaxGrams {
@@ -139,6 +146,9 @@ func build(it wolt.Item, r Line) (wolt.WriteLine, Result) {
 		}
 		if grams <= 0 || grams > MaxGrams || it.PricePerKg == nil {
 			return w, Invalid
+		}
+		if it.GramsPerStep > 0 && grams%it.GramsPerStep != 0 {
+			return w, BetweenSteps
 		}
 		w.Count = 1
 		w.Price = wolt.WeightedPrice(it.PricePerKg.Amount, grams)

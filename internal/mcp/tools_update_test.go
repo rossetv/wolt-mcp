@@ -215,6 +215,15 @@ func TestUpdateSetsPiecesOfAnItemPricedByWeightAndShowsTheirWeight(t *testing.T)
 	}
 }
 
+func TestUpdateSaysTheStepOfAWeightThatIsBetweenTwo(t *testing.T) {
+	t.Parallel()
+	c := updEnv(t, &updAccounts{})
+	o := runUpdate(t, c, UpdateLine{ItemID: updApple, Grams: 250})
+	if !strings.Contains(words(o)[updApple], "steps of 100 g") || len(o.Basket.Lines) != 0 {
+		t.Errorf("answer = %+v", o)
+	}
+}
+
 func TestUpdateAnswersALinkRequestWhenTheAccountIsNotLinked(t *testing.T) {
 	t.Parallel()
 	c := updEnv(t, &updAccounts{accountsFake: accountsFake{err: accounts.ErrNotLinked}})
