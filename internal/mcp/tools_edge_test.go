@@ -49,3 +49,12 @@ func TestALineWhosePriceCannotBeKnownIsSaidSoAndItsAmountsAreNotCalledTodays(t *
 		})
 	}
 }
+
+func TestAnItemIDGivenTwiceHasItsPictureAttachedOnce(t *testing.T) {
+	t.Parallel()
+	res, out, _ := run(t, catalogClient(t, linked()), "get_item_images",
+		map[string]any{"store": "northside-market", "item_ids": []string{catApple, catApple}})
+	if res.IsError || len(list(out["pictures"])) != 1 || len(res.Content) != 3 {
+		t.Errorf("error %v, pictures %v, %d parts of content", res.IsError, out["pictures"], len(res.Content))
+	}
+}
