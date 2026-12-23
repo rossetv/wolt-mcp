@@ -73,8 +73,7 @@ type PurchaseRequest struct {
 	DeliveryPrice  int64
 	BagFee         *int64 // nil when the bill has none
 	CheckoutID     string
-	PreEstimate    string      // the delivery estimate the checkout showed, such as "30-40"
-	Browser        BrowserInfo // empty: that of the context's identity
+	PreEstimate    string // the delivery estimate the checkout showed, such as "30-40"
 
 	// Stop, once closed, keeps an order that has not left yet from being sent. One that has left goes on.
 	Stop <-chan struct{}
@@ -171,7 +170,7 @@ var errStopping = errors.New("the server is stopping, so nothing was ordered")
 
 var errPurchaseRequest = errors.New("wolt: the purchase request is incomplete")
 
-func (c *Client) purchaseBody(r PurchaseRequest) (purchaseBody, error) {
+func (c *Client) purchaseBody(r PurchaseRequest, browser BrowserInfo) (purchaseBody, error) {
 	if CheckID(r.VenueID) != nil || CheckID(r.DeliveryInfoID) != nil || CheckCardID(r.CardID) != nil ||
 		r.Currency == "" || r.Total <= 0 || len(r.Items) == 0 || r.CheckoutID == "" {
 		return purchaseBody{}, errPurchaseRequest
@@ -206,7 +205,7 @@ func (c *Client) purchaseBody(r PurchaseRequest) (purchaseBody, error) {
 		Language: r.Language, Currency: r.Currency, PreEstimate: r.PreEstimate,
 		DeliveryMethod: "homedelivery", Items: items, Type: "purchase", Signature: "N/A", PricingModel: 2023,
 		PaymentType: "card", PaymentID: r.CardID, EndAmount: r.Total, DeviceChannel: "browser", ToType: "venue",
-		VenueID: r.VenueID, Browser: r.Browser, DeliveryPrice: r.DeliveryPrice, BagFee: r.BagFee,
+		VenueID: r.VenueID, Browser: browser, DeliveryPrice: r.DeliveryPrice, BagFee: r.BagFee,
 		Discounts: []string{}, Offers: []string{}, Surcharges: []string{},
 		MenuSource: "consumer-assortment", CheckoutID: r.CheckoutID, SelfCancel: true,
 	}
@@ -253,11 +252,9 @@ func (c *Client) Purchase(ctx context.Context, tok string, r PurchaseRequest) Ou
 		return refused("the Wolt address is not usable")
 	}
 	// The body names the same browser as the headers.
-	if r.Browser == (BrowserInfo{}) {
-		r.Browser = c.identity(ctx).Browser
-		r.Browser.Language = c.orderLanguage(r.Browser.Language)
-	}
-	b, err := c.purchaseBody(r)
+	browser := c.identity(ctx).Browser
+	browser.Language = c.orderLanguage(browser.Language)
+	b, err := c.purchaseBody(r, browser)
 	if err != nil {
 		return refused(err.Error())
 	}
