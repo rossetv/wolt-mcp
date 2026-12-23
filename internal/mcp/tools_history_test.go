@@ -581,7 +581,7 @@ func TestOrderHistoryNamesTheOptionsChosenOnEachDish(t *testing.T) {
 		t.Fatal(err)
 	}
 	o := out.(historyOut).Orders[0]
-	if o.OrderID != dishes || o.Problem != "" || len(o.Items) != 2 || !strings.Contains(said, "options a line shows") {
+	if o.OrderID != dishes || o.Problem != "" || len(o.Items) != 2 || !strings.Contains(said, "[] where it shows []") {
 		t.Fatalf("order %+v said %q", o, said)
 	}
 	var got []string
@@ -867,5 +867,30 @@ func TestLinesOfTheSameDishAndOptionsAreShownAsOne(t *testing.T) {
 	// What was chosen on the two bowls is not known, so nor is whether they are the same.
 	if want := []string{"combo 2 0", "combo 1 0", "apples 0 1000", "bowl 1 0", "bowl 1 0"}; !slices.Equal(got, want) {
 		t.Errorf("lines = %q", got)
+	}
+}
+
+// Without its options an item that has some is refused at the first try, even when none were chosen.
+func TestALineShowsThatNoOptionsWereChosenInTheWayTheBasketTakesIt(t *testing.T) {
+	t.Parallel()
+	v := historyView("en", wolt.Order{Items: []wolt.OrderItem{{ID: updMilk, Count: 2}, {ID: updApple, Grams: 700}, {ID: updRye, Count: 1, OptionsUnreadable: true}}})
+	var lines []UpdateLine
+	for i, want := range []string{`"options":[]`, `"options":[]`, `"options_problem":`} {
+		b, _ := json.Marshal(v.Items[i])
+		if !strings.Contains(string(b), want) || strings.Contains(string(b), `"options":`) != (i < 2) {
+			t.Errorf("line %d = %s, want %s", i, b, want)
+		}
+		if i < 2 {
+			var l UpdateLine
+			if err := json.Unmarshal(b, &l); err != nil || l.Options == nil {
+				t.Errorf("line %d is read as %+v, %v", i, l, err)
+			}
+			lines = append(lines, l)
+		}
+	}
+	for _, r := range runUpdate(t, updEnv(t, &updAccounts{}), lines...).Results {
+		if r.Result != "added" {
+			t.Errorf("%s: %s", r.ItemID, r.Result)
+		}
 	}
 }

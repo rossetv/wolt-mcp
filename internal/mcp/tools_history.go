@@ -34,7 +34,7 @@ func registerHistory(r *registry) {
 			"It starts at the newest; when older orders remain it gives next_cursor, and passing that as cursor gives the next ones, as far back as the orders go. "+
 			"For an order on its way it adds the live status, expected arrival and a tracking link. "+
 			"The item ids can go to update_basket to order the same things again: pass grams, not quantity, for a line that shows grams, "+
-			"and for a line that shows options pass them too, only each group and its picks' option and count. "+
+			"and pass each line's options too, only every group and its picks' option and count, or [] where it shows []. "+
 			"Today's menu may differ: update_basket says which options no longer fit, and item_options reads today's. "+
 			"An order's store field is what search_items and update_basket take as store. "+
 			"placed is in local time with no zone named. placed_utc, which matches the UTC times in order messages, "+
@@ -58,7 +58,7 @@ type orderItemView struct {
 	Grams     int       `json:"grams,omitempty"`    // what was bought of a line sold by weight
 	Untrusted Untrusted `json:"untrusted"`          // the item's name
 
-	Options        []chosenGroup `json:"options,omitempty"` // on each one of the item
+	Options        []chosenGroup `json:"options,omitzero"` // on each one of the item; [] for none, absent only with a problem
 	OptionsProblem string        `json:"options_problem,omitempty"`
 }
 
@@ -169,9 +169,11 @@ func historyView(lang string, o wolt.Order) orderView {
 	}
 	v.setTotal(o.TotalMinor, o.Currency)
 	for _, i := range o.Items {
-		iv := orderItemView{ID: i.ID, Quantity: i.Count, Grams: i.Grams, Untrusted: Untrusted{Name: shortened(i.Name)}, Options: chosenView(i.Options, nil)}
+		iv := orderItemView{ID: i.ID, Quantity: i.Count, Grams: i.Grams, Untrusted: Untrusted{Name: shortened(i.Name)}}
 		if i.OptionsUnreadable {
 			iv.OptionsProblem = lineUnreadable
+		} else {
+			iv.Options = append([]chosenGroup{}, chosenView(i.Options, nil)...)
 		}
 		if i.Grams > 0 {
 			iv.Quantity = 0
@@ -425,7 +427,7 @@ func orderHistory(ctx context.Context, c *Call, in historyIn) (any, string, erro
 		return out, "There are no orders yet." + failedNote, nil
 	}
 	return out, fmt.Sprintf("%d order(s), newest first. To order the same again, pass the item ids and quantities (grams for items sold by weight) to update_basket, "+
-		"with the options a line shows: each group and its picks' option and count, no names or prices. "+
+		"with each line's options: every group and its picks' option and count, no names or prices, and [] where it shows []. "+
 		"Today's menu may differ, so go by what update_basket or item_options says of them. "+
 		"The placed times are local, with no zone named; order messages use UTC. placed_utc gives that "+
 		"for orders on their way; for other orders Wolt still follows, track_order with its id gives it.", len(out.Orders)) + older + failedNote + countNote(out.Orders), nil
