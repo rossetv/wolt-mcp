@@ -19,7 +19,7 @@ func registerBasket(r *registry) {
 		"Show the person's open Wolt baskets, or one store's: each line with its line id and chosen options "+
 			"(price is what one adds before free picks; a group's free_picks cost nothing), Wolt's exact bill for delivery to the chosen address, "+
 			"Wolt's notes, how much more would spare the small order fee, and a link that opens the store in the Wolt app. "+
-			"Tell the person when a line has price_changed or price_unknown. "+
+			"Tell the person when a line has price_changed. "+
 			"A basket under that amount can still be ordered: Wolt adds the fee to the bill. "+
 			"The person pays in the app.", viewBaskets)
 	writeTool(r, "clear_baskets",
@@ -50,9 +50,7 @@ type lineView struct {
 	// OptionsProblem says the line's chosen options could not be read.
 	OptionsProblem string `json:"options_problem,omitempty"`
 	// PriceChanged says the line's price is no longer today's.
-	PriceChanged string `json:"price_changed,omitempty"`
-	// PriceUnknown says today's price of the line cannot be worked out.
-	PriceUnknown string    `json:"price_unknown,omitempty"`
+	PriceChanged string    `json:"price_changed,omitempty"`
 	Untrusted    Untrusted `json:"untrusted"` // the item's name
 }
 
@@ -118,16 +116,13 @@ func renderBill(lang string, b shop.Bill) (basketView, error) {
 			lv.Options = chosenView(chosen, item)
 			if item != nil && known {
 				// The order refuses a line by the same check, so the two cannot disagree.
-				switch check := shop.CheckLine(l, *item); check.State {
-				case shop.LinePriceChanged:
+				if check := shop.CheckLine(l, *item); check.State == shop.LinePriceChanged {
 					today, err := money(wolt.Money{Amount: check.Today, Currency: bk.Currency})
 					if err != nil {
 						return basketView{}, err
 					}
 					lv.PriceChanged = "Its price differs: it was " + lv.Price.String() + " and is " + today.String() +
 						" today; tell the person, then name the line in update_basket to take today's price."
-				case shop.LinePriceUnknown:
-					lv.PriceUnknown = "Tell the person: " + priceUnknownWords + "."
 				}
 			}
 		}
@@ -185,7 +180,7 @@ func renderBill(lang string, b shop.Bill) (basketView, error) {
 		default:
 			v.Message = noFees
 		}
-		v.noteDoubtfulAmounts()
+		v.noteOldPrices()
 		return v, nil
 	}
 	for _, r := range b.Checkout.Rows {
@@ -210,24 +205,17 @@ func renderBill(lang string, b shop.Bill) (basketView, error) {
 	for _, t := range b.Checkout.Toasts {
 		v.Notes = append(v.Notes, Untrusted{Text: shortened(t.Text)})
 	}
-	v.noteDoubtfulAmounts()
+	v.noteOldPrices()
 	return v, nil
 }
 
-// noteDoubtfulAmounts adds to the basket's message that its amounts hold a price that is not, or may not be, today's.
-func (v *basketView) noteDoubtfulAmounts() {
+// noteOldPrices adds to the basket's message that its amounts hold a line's old price.
+func (v *basketView) noteOldPrices() {
 	if slices.ContainsFunc(v.Lines, func(l lineView) bool { return l.PriceChanged != "" }) {
 		v.Message = strings.TrimSpace(v.Message + " A line's price has changed (see price_changed), so this basket's amounts are worked out " +
 			"with the old price: do not quote them as today's.")
 	}
-	if slices.ContainsFunc(v.Lines, func(l lineView) bool { return l.PriceUnknown != "" }) {
-		v.Message = strings.TrimSpace(v.Message + " A line's price cannot be known here (see price_unknown), so this basket's amounts " +
-			"may not be today's: do not quote them as today's.")
-	}
 }
-
-// priceUnknownWords is what the view and a refused order both say of a line whose price cannot be worked out.
-const priceUnknownWords = "its price cannot be known here; order this basket in the Wolt app, or remove the line"
 
 // unpricedWords says which lines keep Wolt from being asked for a bill, and what puts each right.
 func unpricedWords(lines []shop.UnpricedLine) string {
@@ -235,8 +223,6 @@ func unpricedWords(lines []shop.UnpricedLine) string {
 	for _, u := range lines {
 		what := "an option on it is no longer offered or the choices no longer fit; choose again with update_basket, or remove it"
 		switch p := u.Check.Problem; {
-		case u.Check.State == shop.LinePriceUnknown:
-			what = priceUnknownWords
 		case u.Check.State == shop.LineUnreadable:
 			what = "its chosen options cannot be read; remove it, or change it in the Wolt app"
 		case p != nil && p.Kind == shop.ItemUnreadable:
@@ -389,7 +375,7 @@ func viewBaskets(ctx context.Context, c *Call, in viewIn) (any, string, error) {
 				v.Message = "Wolt did not answer in time, so the prices of this basket could not be read; the Wolt app shows them."
 			case slow:
 				v.Message = noFees
-				v.noteDoubtfulAmounts()
+				v.noteOldPrices()
 			case short:
 				late++
 				v.Message = "Not priced here: this call was running out of time; ask for this store alone to see its bill."
