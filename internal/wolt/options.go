@@ -40,18 +40,27 @@ type rawValues struct {
 	} `json:"values"`
 }
 
-// valuesByID indexes the answer's option lists. An id whose list cannot be read, or is there twice, maps to nil.
+// valuesByID indexes the answer's option lists. An id whose list cannot be read, or is there twice with different
+// content, maps to nil.
 func valuesByID(list json.RawMessage) map[string]*rawValues {
 	var raws []json.RawMessage
 	if json.Unmarshal(list, &raws) != nil {
 		return nil
 	}
 	m := map[string]*rawValues{}
+	first := map[string]json.RawMessage{}
 	for _, raw := range raws {
 		v := &rawValues{}
 		err := json.Unmarshal(raw, v) // fills the id even when another field is of the wrong type
 		id := v.ID
-		if _, twice := m[id]; twice || err != nil {
+		if was, twice := first[id]; twice {
+			if !bytes.Equal(was, raw) {
+				m[id] = nil
+			}
+			continue
+		}
+		first[id] = raw
+		if err != nil {
 			v = nil
 		}
 		m[id] = v

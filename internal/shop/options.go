@@ -25,6 +25,8 @@ const (
 	TooOften       ProblemKind = "option_too_often"
 	MixedFreePicks ProblemKind = "free_pick_of_different_prices"
 	ByWeight       ProblemKind = "options_on_weighed_item"
+	// JoinOverLimit: two lines that come out equal would together pass Problem.Limit.
+	JoinOverLimit ProblemKind = "join_over_limit"
 )
 
 // Problem names what is wrong and where. The names are Wolt's text, empty for what the dish does not have.
@@ -34,6 +36,7 @@ type Problem struct {
 	GroupName  string      `json:"group_name,omitempty"`
 	Option     string      `json:"option,omitempty"`
 	OptionName string      `json:"option_name,omitempty"`
+	Limit      int         `json:"limit,omitempty"`
 }
 
 // PriceUnknown reports choices that keep the rules and still have no price.
@@ -126,6 +129,43 @@ func Price(it wolt.Item, choices wolt.Choices) (int64, *Problem) {
 		return 0, unknown
 	}
 	return price, nil
+}
+
+// pricedListed is a line's stored options with today's price on each one the dish still lists, and the rest as
+// stored. With none of them listed, as for a dish that was not read, it is raw itself.
+func pricedListed(raw json.RawMessage, groups []wolt.OptionGroup) json.RawMessage {
+	var stored []struct {
+		ID     string `json:"id"`
+		Values []struct {
+			ID    string `json:"id"`
+			Count int    `json:"count"`
+			Price *int64 `json:"price,omitempty"`
+		} `json:"values"`
+	}
+	if json.Unmarshal(raw, &stored) != nil {
+		return raw
+	}
+	listed := false
+	for _, s := range stored {
+		for _, g := range groups {
+			if g.ID != s.ID {
+				continue
+			}
+			for i, v := range s.Values {
+				if at := slices.IndexFunc(g.Options, func(o wolt.DishOption) bool { return o.ID == v.ID }); at >= 0 {
+					s.Values[i].Price, listed = &g.Options[at].Price.Amount, true
+				}
+			}
+		}
+	}
+	if !listed {
+		return raw
+	}
+	out, err := json.Marshal(stored)
+	if err != nil {
+		return raw
+	}
+	return out
 }
 
 // LineID names a basket line by its item and chosen options, so a change of menu or price does not rename it.

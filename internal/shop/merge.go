@@ -5,6 +5,7 @@ package shop
 import (
 	"cmp"
 	"encoding/json"
+	"maps"
 	"slices"
 
 	"github.com/rossetv/wolt-mcp/internal/wolt"
@@ -30,6 +31,9 @@ type Line struct {
 	// KeepQuantity leaves a line named by LineID at its amount, unless Grams says another.
 	KeepQuantity bool
 	Options      *wolt.Choices
+	// Refused marks an entry the caller has already turned down. It changes nothing and its outcome is Invalid, but
+	// a line it names with other choices is still not one a request by item id means.
+	Refused bool
 
 	// written is set by Update once the request this line is part of has been written.
 	written *written
@@ -73,9 +77,11 @@ type Outcome struct {
 	// LineIDs are the other lines of the dish a line was added beside, or those to choose from for SeveralLines.
 	LineIDs []string `json:"line_ids,omitempty"`
 	Problem *Problem `json:"problem,omitempty"`
-	// OldPrice and NewPrice are the line's price before and after a change made by LineID.
+	// OldPrice and NewPrice are the line's price before and after a change made by LineID. By item id they are set
+	// when the price of one dish changed, and are for one dish, as PerDish says, if the line's quantity did too.
 	OldPrice int64 `json:"old_price,omitempty"`
 	NewPrice int64 `json:"new_price,omitempty"`
+	PerDish  bool  `json:"per_dish,omitempty"`
 }
 
 // Changed reports whether the outcome changed the basket.
@@ -107,14 +113,12 @@ func (w working) key() string {
 // store. One bad request never stops the others, and leaves the lines it names as they were.
 func Merge(current []wolt.BasketItem, items map[string]wolt.Item, req []Line) ([]wolt.WriteLine, []Outcome) {
 	// A request whose line cannot be joined is refused and the rest applied afresh, which undoes all it did.
-	refused := map[int]bool{}
+	refused := map[int]*Problem{}
 	for {
 		lines, outcomes := apply(current, items, req, refused)
 		lines, bad := join(lines, items)
 		if len(bad) > 0 {
-			for _, i := range bad {
-				refused[i] = true
-			}
+			maps.Copy(refused, bad)
 			continue
 		}
 		report(outcomes, req, current, lines)
@@ -122,9 +126,10 @@ func Merge(current []wolt.BasketItem, items map[string]wolt.Item, req []Line) ([
 		for i, l := range lines {
 			out[i] = l.WriteLine
 			if c, err := wolt.ParseChoices(l.Options); err == nil && len(c) > 0 {
-				// A line whose item was not read, or has lost an option, is resent as it was read.
 				if priced, err := c.Priced(items[l.ID].Groups); err == nil {
 					out[i].Options = priced
+				} else {
+					out[i].Options = pricedListed(l.Options, items[l.ID].Groups)
 				}
 			}
 		}
@@ -133,7 +138,7 @@ func Merge(current []wolt.BasketItem, items map[string]wolt.Item, req []Line) ([
 }
 
 // apply does each request that is not refused to its own line, leaving lines that come to be equal apart.
-func apply(current []wolt.BasketItem, items map[string]wolt.Item, req []Line, refused map[int]bool) ([]working, []Outcome) {
+func apply(current []wolt.BasketItem, items map[string]wolt.Item, req []Line, refused map[int]*Problem) ([]working, []Outcome) {
 	lines := make([]working, len(current))
 	for i, c := range current {
 		lines[i] = working{WriteLine: c.WriteLine(), was: LineID(c.ID, c.Options)}
@@ -141,9 +146,10 @@ func apply(current []wolt.BasketItem, items map[string]wolt.Item, req []Line, re
 	rechosen := rechosen(current, req)
 	outcomes := make([]Outcome, len(req))
 	for i, r := range req {
+		problem, no := refused[i]
 		switch {
-		case refused[i]:
-			outcomes[i] = Outcome{ItemID: r.ItemID, LineID: r.LineID, Result: Invalid}
+		case no, r.Refused:
+			outcomes[i] = Outcome{ItemID: r.ItemID, LineID: r.LineID, Result: Invalid, Problem: problem}
 		case r.LineID != "":
 			lines, outcomes[i] = changeLine(lines, items, r, i)
 		default:
@@ -177,8 +183,9 @@ func rechosen(current []wolt.BasketItem, req []Line) map[string]bool {
 }
 
 // join makes one line of equal lines of which a request set one. Those that cannot be one stay apart, and bad
-// are the requests that made them equal.
-func join(lines []working, items map[string]wolt.Item) (_ []working, bad []int) {
+// are the requests that made them equal, each with what to say of it.
+func join(lines []working, items map[string]wolt.Item) (_ []working, bad map[int]*Problem) {
+	bad = map[int]*Problem{}
 	for i := 0; i < len(lines); i++ {
 		id := lines[i].id()
 		equal := func(l working) bool { return l.id() == id }
@@ -203,12 +210,29 @@ func join(lines []working, items map[string]wolt.Item) (_ []working, bad []int) 
 		line, res, _ := build(it, Line{Quantity: count}, chosen)
 		// Weights are not added up: two lines of a weighed item with options cannot be priced anyway.
 		if it.ByWeight || res != Added {
-			bad = append(bad, moved...)
+			for _, j := range moved {
+				bad[j] = nil
+				if !it.ByWeight {
+					bad[j] = overLimit(it, count)
+				}
+			}
 			continue
 		}
 		lines = replace(lines, equal, line)
 	}
 	return lines, bad
+}
+
+// overLimit is the problem of a line of this many, nil when that is within what one line may have.
+func overLimit(it wolt.Item, count int) *Problem {
+	limit := MaxQuantity
+	if it.MaxQuantity > 0 {
+		limit = min(limit, it.MaxQuantity)
+	}
+	if count <= limit {
+		return nil
+	}
+	return &Problem{Kind: JoinOverLimit, Limit: limit}
 }
 
 // report puts on the outcome of each change the line as the basket ends with it.
@@ -235,8 +259,39 @@ func report(outcomes []Outcome, req []Line, current []wolt.BasketItem, lines []w
 					o.OldPrice += c.Price
 				}
 			}
+		} else {
+			o.OldPrice, o.NewPrice, o.PerDish = repriced(current, l)
 		}
 	}
+}
+
+// repriced is what one dish of a line set by item id cost and costs, when that differs: as the line's price if its
+// quantity stayed, else for one dish. A weighed line is compared only at the same weight.
+func repriced(current []wolt.BasketItem, l working) (old, now int64, perDish bool) {
+	if l.was != l.id() { // a line the request added
+		return 0, 0, false
+	}
+	var count, grams int
+	for _, c := range current {
+		if LineID(c.ID, c.Options) == l.was {
+			old, count = old+c.Price, count+c.Count
+			if c.Weighted != nil {
+				grams += c.Weighted.PurchasedGrams
+			}
+		}
+	}
+	switch {
+	case l.Weighted != nil:
+		if grams == l.Weighted.PurchasedGrams {
+			return old, l.Price, false
+		}
+	case count > 0 && old*int64(l.Count) != l.Price*int64(count):
+		if count == l.Count {
+			return old, l.Price, false
+		}
+		return old / int64(count), l.Price / int64(l.Count), true
+	}
+	return 0, 0, false
 }
 
 // distinct is what name says of the lines that match, each once.
@@ -404,6 +459,13 @@ func changeLine(lines []working, items map[string]wolt.Item, r Line, i int) ([]w
 		}
 	}
 	line, res, problem := build(it, amount, chosen)
+	// Cutting the sum of lines alike would lose dishes nobody asked to.
+	if n > 1 && r.KeepQuantity && !it.ByWeight {
+		if p := overLimit(it, count); p != nil {
+			o.Problem = p
+			return lines, o
+		}
+	}
 	if !res.Changed() {
 		o.Result, o.Problem = res, problem
 		if res == BetweenSteps {
@@ -414,7 +476,7 @@ func changeLine(lines []working, items map[string]wolt.Item, r Line, i int) ([]w
 	switch {
 	case res != Capped:
 		res = Updated
-	case n > 1 && r.KeepQuantity: // cutting the sum of lines alike would lose dishes nobody asked to
+	case n > 1 && r.KeepQuantity: // lines alike of a weighed item: their weights cannot be cut either
 		return lines, o
 	}
 	o.Result = res

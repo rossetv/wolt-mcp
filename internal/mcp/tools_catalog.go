@@ -465,7 +465,7 @@ func itemImages(ctx context.Context, c *Call, in itemImagesIn) (itemImagesOut, [
 	for _, id := range in.ItemIDs {
 		if wolt.CheckID(id) != nil {
 			out.Malformed = append(out.Malformed, shortened(id))
-		} else {
+		} else if !slices.Contains(ids, id) {
 			ids = append(ids, id)
 		}
 	}

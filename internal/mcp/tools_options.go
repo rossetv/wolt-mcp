@@ -77,7 +77,7 @@ func itemOptions(ctx context.Context, c *Call, in itemOptionsIn) (any, string, e
 	for _, id := range in.ItemIDs {
 		if wolt.CheckID(id) != nil {
 			out.Malformed = append(out.Malformed, shortened(id))
-		} else if !slices.Contains(ids, id) { // an id asked twice can make the answer unreadable
+		} else if !slices.Contains(ids, id) { // an id asked twice is unreadable if its copies differ
 			ids = append(ids, id)
 		}
 	}

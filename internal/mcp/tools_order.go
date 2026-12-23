@@ -137,6 +137,9 @@ func changedRefusal(err error, currency string) error {
 			what = "its chosen options cannot be read; remove the line, or order this basket in the Wolt app"
 		case p != nil && p.Kind == shop.ItemUnreadable:
 			what = "the options of the dish could not be read; try again later, or remove the line"
+		case p != nil && p.Group != "" && p.Kind != shop.UnknownGroup && p.Kind != shop.UnknownOption:
+			// The id only: the group's name is the store's text, which stays out of a sentence.
+			what = problemWords[p.Kind] + " (group " + shortened(p.Group) + "); ask the person to choose again and send the new options for the line"
 		default:
 			what = "an option is no longer offered or the choices no longer fit; ask the person to choose again and send the new options for the line"
 		}

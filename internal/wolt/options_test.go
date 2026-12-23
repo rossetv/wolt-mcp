@@ -116,6 +116,21 @@ func TestItemOptionsThatCannotBeReadAreMarkedAndNeverGuessed(t *testing.T) {
 	}
 }
 
+func TestAnOptionListThatComesTwiceTheSameIsStillRead(t *testing.T) {
+	const list = `{"id":"o","type":"choice","values":[{"id":"v","price":30,"deposit":null}]}`
+	for name, lists := range map[string]string{
+		"twice the same":             list + "," + list,
+		"twice the same, then other": list + "," + list + `,{"id":"o"}`,
+	} {
+		t.Run(name, func(t *testing.T) {
+			m := valuesByID(json.RawMessage("[" + lists + "]"))
+			if same := !strings.Contains(name, "other"); (m["o"] != nil) != same {
+				t.Errorf("list %+v", m["o"])
+			}
+		})
+	}
+}
+
 func TestItemStandardOptionNeedsAChoiceOfExactlyOne(t *testing.T) {
 	for name, tc := range map[string]struct{ old, new, want string }{
 		"choice":                        {`"type":"choice"`, `"type":"choice"`, "v"},

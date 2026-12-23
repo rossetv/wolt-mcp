@@ -118,6 +118,8 @@ var problemWords = map[shop.ProblemKind]string{
 	shop.MixedFreePicks: "which of these picks the store gives free cannot be known, so neither can the price: " +
 		"pick options of one price, or add this dish in the Wolt app",
 	shop.ByWeight: "the price of an item sold by weight with options cannot be known: add it in the Wolt app",
+	shop.JoinOverLimit: "this dish is already in the basket with the same choices, and as one line the two would pass " +
+		"the limit of %d; the lines in the basket stay as they were",
 }
 
 func registerUpdate(r *registry) {
@@ -155,12 +157,13 @@ func updateBasket(ctx context.Context, c *Call, in UpdateIn) (any, string, error
 	sent := make([]int, 0, len(in.Lines))
 	for i, l := range in.Lines {
 		asked[i] = shop.Outcome{ItemID: l.ItemID, LineID: l.Line, Result: shop.Invalid}
-		if (l.ItemID == "") == (l.Line == "") {
-			asked[i].Result = oneName
-			continue
-		}
 		bare := l.Quantity == nil && l.Grams == 0
-		if l.Line == "" && bare || l.Quantity != nil && l.Grams != 0 {
+		refused := l.Line == "" && bare || l.Quantity != nil && l.Grams != 0
+		if (l.ItemID == "") == (l.Line == "") {
+			asked[i].Result, refused = oneName, true
+		}
+		// One that names a line still goes on: it says that line was not meant by an entry with an item id.
+		if refused && l.Line == "" {
 			continue
 		}
 		q := 0
@@ -168,7 +171,7 @@ func updateBasket(ctx context.Context, c *Call, in UpdateIn) (any, string, error
 			q = *l.Quantity
 		}
 		req = append(req, shop.Line{ItemID: l.ItemID, LineID: l.Line, Quantity: q, Grams: l.Grams,
-			KeepQuantity: l.Line != "" && bare, Options: l.choices()})
+			KeepQuantity: l.Line != "" && bare, Options: l.choices(), Refused: refused})
 		sent = append(sent, i)
 	}
 
@@ -220,7 +223,8 @@ func updateBasket(ctx context.Context, c *Call, in UpdateIn) (any, string, error
 		return nil, "", err
 	}
 	for i, o := range outcomes {
-		if i < len(sent) {
+		// A refused entry keeps the words it was refused with.
+		if i < len(sent) && !req[i].Refused {
 			asked[sent[i]] = o
 		}
 	}
@@ -297,6 +301,9 @@ func lineResultOf(o shop.Outcome, currency string) lineResult {
 	}
 	if p := o.Problem; p != nil {
 		r.Result = "not changed: " + problemWords[p.Kind]
+		if p.Limit > 0 {
+			r.Result = fmt.Sprintf(r.Result, p.Limit)
+		}
 		r.Group, r.Option = shortened(p.Group), shortened(p.Option)
 		if r.Group != "" {
 			r.Result += " (group " + r.Group + ")"
@@ -312,7 +319,11 @@ func lineResultOf(o shop.Outcome, currency string) lineResult {
 	now, errNow := money(wolt.Money{Amount: o.NewPrice, Currency: currency})
 	if err == nil && errNow == nil {
 		r.OldPrice, r.NewPrice = &old, &now
-		r.Result += "; the line's price was " + old.String() + " and is now " + now.String()
+		what := "the line's price"
+		if o.PerDish {
+			what = "one of this dish"
+		}
+		r.Result += "; " + what + " was " + old.String() + " and is now " + now.String()
 	}
 	return r
 }
