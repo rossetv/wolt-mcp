@@ -32,6 +32,8 @@ type Options struct {
 	Wolt []wolt.Option
 	// Stop is closed when the server begins to stop, after which no order is begun.
 	Stop <-chan struct{}
+	// Pictures, when set, replaces the transport item pictures are fetched over.
+	Pictures http.RoundTripper
 }
 
 // App is the wired server. Its fields are shared, so nothing here is built twice.
@@ -83,7 +85,7 @@ func New(cfg config.Config, o Options) (*App, error) {
 		// Only the stdio server's own setting turns local ordering on or off, so a link must not.
 		KeepOrdering: cfg.Mode == config.Local})
 
-	a := &App{Config: cfg, Log: log, Vault: v, Store: store, Client: client, Sessions: sessions, Images: images.New(images.Options{Headers: client.SetBrowserHeaders})}
+	a := &App{Config: cfg, Log: log, Vault: v, Store: store, Client: client, Sessions: sessions, Images: images.New(images.Options{Transport: o.Pictures, Headers: client.SetBrowserHeaders})}
 	acc := settingsOver{sessions, store}
 	a.Deps = &mcp.Deps{
 		Accounts: acc,
