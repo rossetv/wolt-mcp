@@ -130,7 +130,7 @@ func registerUpdate(r *registry) {
 			"The same options again set that line's quantity, others add a line. "+
 			"By line: change its quantity or its options (the full new set); without a quantity it keeps its own, and the line alone takes today's price. "+
 			"Lines not named stay. Prices come only from Wolt. The answer says what happened to each line and shows the basket with Wolt's bill; "+
-			"tell the person when a line has price_changed. "+
+			"tell the person when a line has price_changed or price_unknown. "+
 			"It changes the basket only; the person reviews and pays in the Wolt app.",
 		true, updateBasket)
 }
