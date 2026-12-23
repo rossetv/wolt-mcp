@@ -127,9 +127,10 @@ func Merge(current []wolt.BasketItem, items map[string]wolt.Item, req []Line) ([
 		for i, l := range lines {
 			out[i] = l.WriteLine
 			if c, err := wolt.ParseChoices(l.Options); err == nil && len(c) > 0 {
-				// A line whose item was not read, or has lost an option, is resent as it was read.
 				if priced, err := c.Priced(items[l.ID].Groups); err == nil {
 					out[i].Options = priced
+				} else {
+					out[i].Options = pricedListed(l.Options, items[l.ID].Groups)
 				}
 			}
 		}

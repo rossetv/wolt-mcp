@@ -131,6 +131,43 @@ func Price(it wolt.Item, choices wolt.Choices) (int64, *Problem) {
 	return price, nil
 }
 
+// pricedListed is a line's stored options with today's price on each one the dish still lists, and the rest as
+// stored. With none of them listed, as for a dish that was not read, it is raw itself.
+func pricedListed(raw json.RawMessage, groups []wolt.OptionGroup) json.RawMessage {
+	var stored []struct {
+		ID     string `json:"id"`
+		Values []struct {
+			ID    string `json:"id"`
+			Count int    `json:"count"`
+			Price *int64 `json:"price,omitempty"`
+		} `json:"values"`
+	}
+	if json.Unmarshal(raw, &stored) != nil {
+		return raw
+	}
+	listed := false
+	for _, s := range stored {
+		for _, g := range groups {
+			if g.ID != s.ID {
+				continue
+			}
+			for i, v := range s.Values {
+				if at := slices.IndexFunc(g.Options, func(o wolt.DishOption) bool { return o.ID == v.ID }); at >= 0 {
+					s.Values[i].Price, listed = &g.Options[at].Price.Amount, true
+				}
+			}
+		}
+	}
+	if !listed {
+		return raw
+	}
+	out, err := json.Marshal(stored)
+	if err != nil {
+		return raw
+	}
+	return out
+}
+
 // LineID names a basket line by its item and chosen options, so a change of menu or price does not rename it.
 func LineID(itemID string, options json.RawMessage) string {
 	if c, err := wolt.ParseChoices(options); err == nil {

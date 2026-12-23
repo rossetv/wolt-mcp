@@ -248,17 +248,22 @@ func TestMergeWritesUnnamedLinesWithTodaysOptionPricesAndTheirStoredPrice(t *tes
 	t.Parallel()
 	cheese := choose(in("side", "potatoes"), in("drink", "cola"))
 	priced := stored(t, "combo", 2, 777, &cheese)
-	gone := stored(t, "combo", 1, 222, meal("tea"))
+	// One drink has left the menu; the side chosen beside it has not.
+	tea := choose(in("side", "potatoes"), in("drink", "tea"))
+	gone := stored(t, "combo", 3, 222, &tea)
 	unread := stored(t, "elsewhere", 1, 333, meal("cola"))
 	lines, _ := Merge([]wolt.BasketItem{priced, gone, unread}, dishes, []Line{{ItemID: "milk", Quantity: 1}})
 	want := `[{"id":"side","values":[{"id":"potatoes","count":1,"price":26000}]},{"id":"drink","values":[{"id":"cola","count":1,"price":0}]}]`
 	if string(lines[0].Options) != want || lines[0].Count != 2 || lines[0].Price != 777 {
 		t.Errorf("%s %+v", lines[0].Options, lines[0])
 	}
-	for i, l := range []wolt.BasketItem{gone, unread} {
-		if got := lines[i+1]; string(got.Options) != string(l.Options) || got.Price != l.Price {
-			t.Errorf("not as read: %s", got.Options)
-		}
+	// The stored order stays, and only the gone drink has no price.
+	want = `[{"id":"side","values":[{"id":"potatoes","count":1,"price":26000}]},{"id":"drink","values":[{"id":"tea","count":1}]}]`
+	if string(lines[1].Options) != want || lines[1].Count != 3 || lines[1].Price != 222 {
+		t.Errorf("%s %+v", lines[1].Options, lines[1])
+	}
+	if string(lines[2].Options) != string(unread.Options) || lines[2].Price != 333 {
+		t.Errorf("not as read: %s", lines[2].Options)
 	}
 }
 
