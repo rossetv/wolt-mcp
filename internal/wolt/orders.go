@@ -219,6 +219,10 @@ var statusWords = map[string]string{
 	"delivered":    "Order delivered",
 	"rejected":     "Rejected by the store",
 	"cancelled":    "Cancelled",
+
+	"deferred_payment_failed":        "Payment failed",
+	"process_payment_failed":         "Payment failed",
+	"payment_method_not_valid_error": "Payment failed",
 }
 
 // TrackOrder reads the live state of one order. The status is in the app's words for a code Wolt is

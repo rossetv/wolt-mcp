@@ -62,13 +62,14 @@ var baseRules = []rule{
 	{http.MethodPost, HostPayment, "/v1/payment-methods/checkout", nil},
 	{http.MethodGet, HostConsumer, "/order-xp/web/v1/pages/orders", nil},
 	{http.MethodGet, HostRestaurant, "/v2/order_details/by_ids", nil},
+	{http.MethodGet, HostConsumer, "/order-tracking-api/v1/order_history/", nil},
+	{http.MethodGet, HostRestaurant, "", pat(`/v2/order_details/purchase_tracking/` + idSeg)},
 }
 
 // orderingRules are the calls that place an order. Only a client built with WithOrdering has them.
 var orderingRules = []rule{
 	{http.MethodPost, HostRestaurant, "/v2/purchases", nil},
 	{http.MethodPost, HostRestaurant, "/v1/post-checkout-config", nil},
-	{http.MethodGet, HostRestaurant, "", pat(`/v2/order_details/purchase_tracking/` + idSeg)},
 }
 
 // allowTransport refuses, before anything leaves, a request that is not in the table.

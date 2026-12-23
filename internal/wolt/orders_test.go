@@ -241,7 +241,7 @@ func TestOnlyCalledRoutesAreAllowed(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	r, _ := http.NewRequest(http.MethodGet, "https://consumer-api.wolt.com/order-tracking-api/v1/order_history/", nil)
+	r, _ := http.NewRequest(http.MethodGet, "https://consumer-api.wolt.com/order-tracking-api/v1/order_history/purchase/"+activeID, nil)
 	if tr.allowed(r) {
 		t.Fatal("a route no code calls is allowed")
 	}
