@@ -15,6 +15,8 @@ import (
 	"github.com/rossetv/wolt-mcp/internal/wolt"
 )
 
+const forgotDevice = " The device id you pasted was forgotten: paste it again if orders should still carry it."
+
 // notices are the only messages the page shows after an action; the query holds a code, never text.
 var notices = map[string]string{
 	"browser_saved":      "This browser is now the one Wolt sees.",
@@ -41,6 +43,9 @@ var notices = map[string]string{
 	"needs_limit":        "Set a limit first: ordering stays refused until you do.",
 	"needs_choice":       "Pick one of the saved options.",
 	"order_held":         "Ordering was not turned on: an earlier record on this server could not be read, so an order you made here before may have gone through. Check your Wolt order history first.",
+
+	"linked_forgot":         "Your Wolt account is linked." + forgotDevice,
+	"link_unchecked_forgot": "Your Wolt account is linked, but Wolt could not be reached to check it. Reload in a moment." + forgotDevice,
 }
 
 // noticeFor gives the message of a code from the address bar, if it is still true of the page: the address
@@ -69,6 +74,8 @@ func (s *Site) noticeFor(code string, rec accounts.Record) string {
 		fits = rec.State == accounts.Expired
 	case "bad_link", "bad_cookie", "link_refused":
 		fits = !linked
+	case "linked_forgot", "link_unchecked_forgot":
+		fits = linked && rec.Pasted == nil
 	case "wolt_failed", "wolt_refused", "wolt_busy", "not_saved":
 		fits = true
 	}

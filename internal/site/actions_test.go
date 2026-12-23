@@ -131,6 +131,29 @@ func TestLinkNoticesSayWhatWentWrong(t *testing.T) {
 	}
 }
 
+func TestLinkingAgainSaysThePastedDeviceIDWasForgottenOnlyWhenALinkDroppedOne(t *testing.T) {
+	t.Parallel()
+	const forgot = "The device id you pasted was forgotten: paste it again if orders should still carry it."
+	for _, path := range []string{"/link", "/cookie"} {
+		for said, err := range map[string]error{"Your Wolt account is linked.": nil, "could not be reached to check it": accounts.ErrLinkUnchecked} {
+			g := deviceRig(t, &accounts.PastedDevice{ID: deviceID, SavedAt: noon})
+			g.lk.err = err
+			to := g.post(t, "alex@example.com", path, nil).Header().Get("Location")
+			// As a link leaves the record; the fake linker changes none.
+			rec := g.accs.recs[alex]
+			rec.Pasted = nil
+			g.accs.recs[alex] = rec
+			has(t, g.visit(t, to), true, said, forgot)
+			has(t, to, false, "00000000-0000", "form=")
+
+			has(t, g.visit(t, g.post(t, "alex@example.com", path, nil).Header().Get("Location")), false, "forgotten")
+		}
+		g := deviceRig(t, &accounts.PastedDevice{ID: deviceID, SavedAt: noon})
+		g.lk.err = accounts.ErrLinkRefused
+		wantNotice(t, g.post(t, "alex@example.com", path, nil), "link_refused")
+	}
+}
+
 func TestAFailedLinkNeverEchoesOrLogsWhatWasPasted(t *testing.T) {
 	t.Parallel()
 	const secret = "SUPERSECRETTOKEN123"

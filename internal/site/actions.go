@@ -33,12 +33,14 @@ type Settings interface {
 // HandleActions adds the handlers of the page's forms.
 func (s *Site) HandleActions(l Linker, st Settings) {
 	s.Handle("POST /link", s.action("link", func(r *http.Request, id string) (string, error) {
+		had := s.hasPasted(id)
 		err := l.LinkWithSignInLink(r.Context(), id, strings.TrimSpace(r.PostFormValue("link")), browserOf(r))
-		return linkNotice(err), err
+		return forgotNotice(linkNotice(err), had), err
 	}))
 	s.Handle("POST /cookie", s.action("cookie", func(r *http.Request, id string) (string, error) {
+		had := s.hasPasted(id)
 		err := l.LinkWithCookie(r.Context(), id, strings.TrimSpace(r.PostFormValue("cookie")), browserOf(r))
-		return linkNotice(err), err
+		return forgotNotice(linkNotice(err), had), err
 	}))
 	s.Handle("POST /unlink", s.action("unlink", func(r *http.Request, id string) (string, error) {
 		if err := st.Unlink(id); err != nil {
@@ -152,6 +154,20 @@ func (s *Site) HandleActions(l Linker, st Settings) {
 	}))
 }
 
+// hasPasted is asked before a link, which drops the id.
+func (s *Site) hasPasted(id string) bool {
+	rec, err := s.accounts.Get(id)
+	return err == nil && rec.Pasted != nil
+}
+
+// forgotNotice is a link's notice, saying too that the link dropped a pasted device id.
+func forgotNotice(notice string, had bool) string {
+	if had && (notice == "linked" || notice == "link_unchecked") {
+		return notice + "_forgot"
+	}
+	return notice
+}
+
 // browserOf is the browser a form was posted from, or nil when the request is not a browser's.
 func browserOf(r *http.Request) *accounts.Browser {
 	number := func(field string) int {
@@ -218,7 +234,7 @@ func (s *Site) action(name string, do func(r *http.Request, id string) (string, 
 			q.Set("limit", clip(r.PostFormValue("limit")))
 			q.Set("currency", clip(r.PostFormValue("currency")))
 		}
-		if name == "cookie" && notice != "linked" && notice != "link_unchecked" {
+		if name == "cookie" && err != nil && !errors.Is(err, accounts.ErrLinkUnchecked) {
 			q.Set("form", "cookie")
 		}
 		http.Redirect(w, r, "/?"+q.Encode(), http.StatusSeeOther)
