@@ -5,9 +5,11 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"maps"
 	"net/http"
 	"net/http/httptest"
+	"slices"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -539,5 +541,190 @@ func TestOrderHistorySaysSoWhenOlderOrdersCannotBeFollowed(t *testing.T) {
 	out, said, err := orderHistory(t.Context(), e.c, historyIn{})
 	if err != nil || out.(historyOut).Next != "" || !strings.Contains(said, "cannot be followed here") {
 		t.Fatalf("out %+v said %q, %v", out, said, err)
+	}
+}
+
+const purchasePage = "/order-tracking-api/v1/order_history/purchase/"
+
+// chose is a combo's options as the order list gives them: a side, a drink, and extra cheese taken so many times.
+func chose(side, drink string, cheese int) string {
+	group := func(group, option string, count int) string {
+		return fmt.Sprintf(`{"id":"%s","values":[{"id":"%s","count":%d}]}`, comboGroup+group, option, count)
+	}
+	return "[" + group("2", side, 1) + "," + group("3", drink, 1) + "," + group("5", comboOption+"09", cheese) + "]"
+}
+
+// dishWorld has a plain order and a newer one of two combos that differ in their options; answer, unless nil, may
+// answer a request itself, by returning true.
+func dishWorld(t *testing.T, answer func(w http.ResponseWriter, r *http.Request) bool) (e basketEnv, srv *devwolt.Server, dishes string) {
+	t.Helper()
+	e, _, _ = historyWorld(t, false, func(s *devwolt.Server) http.Handler {
+		srv = s
+		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			if answer == nil || !answer(w, r) {
+				s.ServeHTTP(w, r)
+			}
+		})
+	})
+	dishes = srv.AddDishes(northsideID, []devwolt.Dish{
+		{ItemID: comboID, Count: 2, Options: chose(comboOption+"03", drinkSprite, 2)},
+		{ItemID: comboID, Count: 1, Options: chose(comboOption+"02", drinkFanta, 1)},
+	}, devwolt.StatusDelivered, time.Date(2026, 12, 3, 12, 0, 0, 0, time.UTC))
+	return e, srv, dishes
+}
+
+func TestOrderHistoryNamesTheOptionsChosenOnEachDish(t *testing.T) {
+	t.Parallel()
+	e, srv, dishes := dishWorld(t, nil)
+	out, said, err := orderHistory(t.Context(), e.c, historyIn{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	o := out.(historyOut).Orders[0]
+	if o.OrderID != dishes || o.Problem != "" || len(o.Items) != 2 || !strings.Contains(said, "options a line shows") {
+		t.Fatalf("order %+v said %q", o, said)
+	}
+	var got []string
+	for _, l := range o.Items {
+		for _, g := range l.Options {
+			for _, p := range g.Picks {
+				if p.Price == nil || p.Note != "" {
+					t.Fatalf("pick = %+v", p)
+				}
+				got = append(got, fmt.Sprintf("%s: %d %s %s", g.Untrusted.Name, p.Count, p.Untrusted.Name, p.Price))
+			}
+		}
+	}
+	want := []string{"Choose a side: 1 Country potatoes EUR 260.00", "Choose a side: 1 Sprite EUR 0.00", "Extras: 2 Extra cheese EUR 230.00",
+		"Choose a side: 1 French fries EUR 0.00", "Choose a side: 1 Fanta EUR 0.00", "Extras: 1 Extra cheese EUR 230.00"}
+	if !slices.Equal(got, want) {
+		t.Errorf("options = %q", got)
+	}
+	raw, _ := json.Marshal(out)
+	for _, personal := range []string{"Esimerkkikatu", "+358", "Ring the bell"} {
+		if strings.Contains(string(raw), personal) {
+			t.Errorf("the answer holds %q", personal)
+		}
+	}
+	var pages []string
+	for _, c := range srv.Calls() {
+		if id, ok := strings.CutPrefix(c.Path, purchasePage); ok {
+			pages = append(pages, id)
+		}
+	}
+	if !slices.Equal(pages, []string{dishes}) {
+		t.Errorf("asked for the pages of %v, want only the order with options", pages)
+	}
+}
+
+func TestOptionsWhoseNamesCannotBeReadAreStillListedByIDAndCount(t *testing.T) {
+	t.Parallel()
+	for name, answer := range map[string]http.HandlerFunc{
+		"fails":             answering(http.StatusBadGateway),
+		"is not known":      answering(http.StatusNotFound),
+		"runs out of time":  hanging,
+		"is another order":  func(w http.ResponseWriter, _ *http.Request) { _, _ = w.Write([]byte(`{"order_id":"x","items":[]}`)) },
+		"has other options": nil,
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			e, _, dishes := dishWorld(t, func(w http.ResponseWriter, r *http.Request) bool {
+				id, page := strings.CutPrefix(r.URL.Path, purchasePage)
+				switch {
+				case !page:
+					return false
+				case answer != nil:
+					answer(w, r)
+				default:
+					_, _ = fmt.Fprintf(w, `{"order_id":%q,"currency":"EUR","items":[{"id":%q,"options":[{"id":%q,"name":"Drink","values":[{"id":%q,"name":"Cola","count":1,"price":0}]}]}]}`,
+						id, comboID, comboGroup+"3", comboOption+"04")
+				}
+				return true
+			})
+			ctx, cancel := context.WithTimeout(t.Context(), time.Second)
+			defer cancel()
+			out, said, err := orderHistory(ctx, e.c, historyIn{})
+			if err != nil {
+				t.Fatal(err)
+			}
+			os := out.(historyOut).Orders
+			if len(os) != 2 || os[0].OrderID != dishes || !strings.Contains(os[0].Problem, "item_options") || os[1].Problem != "" ||
+				!strings.Contains(said, "partial") {
+				t.Fatalf("orders %+v said %q", os, said)
+			}
+			extras := os[0].Items[0].Options[2]
+			if p := extras.Picks[0]; extras.Group != comboGroup+"5" || p.Option != comboOption+"09" || p.Count != 2 || p.Note != nameNotRead || p.Untrusted != nil {
+				t.Errorf("extras = %+v", extras)
+			}
+		})
+	}
+}
+
+func TestOptionsThatCannotBeReadAreNotShownAsNone(t *testing.T) {
+	t.Parallel()
+	e, _, _ := dishWorld(t, func(w http.ResponseWriter, r *http.Request) bool {
+		if strings.HasSuffix(r.URL.Path, "/pages/orders") {
+			_, _ = w.Write([]byte(`{"orders":[{"purchase_id":"a1f0c2d3e4b5968778695a4b","items":[{"id":"a","name":"Bowl","count":1,"options":[{"id":"g"}]},` +
+				`{"id":"b","name":"Milk","count":1,"options":[]}]}]}`))
+			return true
+		}
+		return false
+	})
+	out, said, err := orderHistory(t.Context(), e.c, historyIn{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	o := out.(historyOut).Orders[0]
+	if o.Items[0].OptionsProblem == "" || o.Items[1].OptionsProblem != "" || !strings.Contains(o.Problem, "options_problem") || !strings.Contains(said, "partial") {
+		t.Errorf("order %+v said %q", o, said)
+	}
+}
+
+func TestARefusedTokenWhileNamingOptionsStopsTheCallSoTheSessionCanRefresh(t *testing.T) {
+	t.Parallel()
+	e, srv, dishes := dishWorld(t, nil)
+	srv.FailNext(purchasePage+dishes, http.StatusUnauthorized)
+	if _, _, err := orderHistory(t.Context(), e.c, historyIn{}); !errors.Is(err, wolt.ErrUnauthorized) {
+		t.Fatalf("err = %v", err)
+	}
+}
+
+func TestOneAnswerNamesTheOptionsOfOnlySoManyOrders(t *testing.T) {
+	t.Parallel()
+	e, srv, oldest := dishWorld(t, nil)
+	for range maxNamed {
+		srv.AddDishes(northsideID, []devwolt.Dish{{ItemID: comboID, Count: 1, Options: chose(comboOption+"02", drinkFanta, 1)}},
+			devwolt.StatusDelivered, time.Date(2026, 12, 4, 12, 0, 0, 0, time.UTC))
+	}
+	out, _, err := orderHistory(t.Context(), e.c, historyIn{Limit: maxOrders})
+	if err != nil {
+		t.Fatal(err)
+	}
+	os := out.(historyOut).Orders
+	if last := os[maxNamed-1]; last.Problem != "" || last.Items[0].Options[0].Picks[0].Note != "" {
+		t.Errorf("the last one named = %+v", last)
+	}
+	if past := os[maxNamed]; past.OrderID != oldest || !strings.Contains(past.Problem, "fewer orders") || past.Items[0].Options[0].Picks[0].Note != nameNotRead {
+		t.Errorf("the one past the bound = %+v", past)
+	}
+}
+
+// Not parallel: it changes namesTime.
+func TestSlowOptionNamesDoNotHoldUpTheAnswer(t *testing.T) {
+	old := namesTime
+	namesTime = 200 * time.Millisecond
+	t.Cleanup(func() { namesTime = old })
+	e, _, _ := dishWorld(t, func(w http.ResponseWriter, r *http.Request) bool {
+		if strings.HasPrefix(r.URL.Path, purchasePage) {
+			hanging(w, r)
+			return true
+		}
+		return false
+	})
+	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
+	defer cancel()
+	out, _, err := orderHistory(ctx, e.c, historyIn{})
+	if err != nil || ctx.Err() != nil || out.(historyOut).Orders[0].Problem == "" {
+		t.Fatalf("out %+v, %v, %v", out, err, ctx.Err())
 	}
 }
