@@ -201,7 +201,8 @@ func (c *Client) items(ctx context.Context, tok, slug, currency, tail string, bo
 			ID      string   `json:"id"`
 			ItemIDs []string `json:"item_ids"`
 		} `json:"categories"`
-		Items []rawItem `json:"items"`
+		Items   []rawItem       `json:"items"`
+		Options json.RawMessage `json:"options"`
 	}
 	err := c.Do(ctx, Request{
 		Method: http.MethodPost, Host: HostConsumer,
@@ -217,9 +218,10 @@ func (c *Client) items(ctx context.Context, tok, slug, currency, tail string, bo
 			cats[id] = append(cats[id], cat.ID)
 		}
 	}
+	values := valuesByID(out.Options)
 	items := make([]Item, 0, len(out.Items))
 	for _, r := range out.Items {
-		items = append(items, r.item(currency, cats[r.ID]))
+		items = append(items, r.item(currency, cats[r.ID], values))
 	}
 	return items, nil
 }
@@ -238,7 +240,7 @@ type rawItem struct {
 	Disabled json.RawMessage `json:"disabled_info"`
 	MaxQty   *int            `json:"max_quantity_per_purchase"`
 	Weight   *weightConfig   `json:"sell_by_weight_config"`
-	Options  []any           `json:"options"`
+	Options  json.RawMessage `json:"options"`
 	Alcohol  int             `json:"alcohol_permille"`
 	Restrict json.RawMessage `json:"restrictions"`
 	Tags     []string        `json:"product_hierarchy_tags"`
@@ -257,13 +259,22 @@ type weightConfig struct {
 	PricePerKg   int64  `json:"price_per_kg"`
 }
 
-func (r rawItem) item(cur string, cats []string) Item {
+func (r rawItem) item(cur string, cats []string, values map[string]*rawValues) Item {
 	it := Item{
 		ID: r.ID, Name: r.Name, Price: Money{r.Price, cur},
 		InStock:         jsonEmpty(r.Disabled) && (r.Balance == nil || *r.Balance > 0),
-		NeedsOptions:    len(r.Options) > 0, // a conservative reading: any option group may be required
 		AlcoholPermille: r.Alcohol, CategoryIDs: cats,
 		ProductTags: r.Tags, Checksum: r.Checksum, VATCategoryCode: r.VATCode, VATPercentage: r.VATPct, VATPercentageDecimal: r.VATDec,
+	}
+	var bindings []json.RawMessage
+	var err error
+	if !jsonEmpty(r.Options) {
+		err = json.Unmarshal(r.Options, &bindings)
+	}
+	it.NeedsOptions = err != nil || len(bindings) > 0 // a conservative reading: any option group may be required
+	if it.NeedsOptions {
+		groups, ok := optionGroups(bindings, values, cur)
+		it.Groups, it.OptionsUnreadable = groups, err != nil || !ok
 	}
 	if r.OriginalPrice != nil && *r.OriginalPrice != r.Price {
 		it.OriginalPrice = &Money{*r.OriginalPrice, cur}
