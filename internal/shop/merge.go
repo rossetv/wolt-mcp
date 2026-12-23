@@ -15,13 +15,23 @@ const (
 	MaxGrams    = 100_000
 )
 
-// Line is one requested change. Quantity is the count to set (0 removes every line of the item). For an item sold
-// by weight, Grams is the weight to set; a Quantity alone is the pieces of one bought by the piece, and gets
-// NeedsGrams for any other.
+// Line is one requested change. It names an item by ItemID, or one basket line by LineID. Quantity is the count to
+// set (0 removes). For an item sold by weight, Grams is the weight to set; a Quantity alone is the pieces of one
+// bought by the piece, and gets NeedsGrams for any other.
+//
+// Options nil says nothing of the choices; an empty list says "none wanted". By item id it names the line with
+// these choices; by line id it is the line's new choices, all of them.
 type Line struct {
 	ItemID   string
+	LineID   string
 	Quantity int
 	Grams    int
+	// KeepQuantity leaves a line named by LineID at its amount, unless Grams says another.
+	KeepQuantity bool
+	Options      *wolt.Choices
+
+	// written is set by Update once the request this line is part of has been written.
+	written *written
 }
 
 // Result is what happened to one requested line.
@@ -40,6 +50,15 @@ const (
 	BetweenSteps Result = "between_steps"
 	Invalid      Result = "invalid"
 	HasOptions   Result = "has_options"
+	// BadOptions: the choices are invalid; Outcome.Problem says why.
+	BadOptions Result = "bad_options"
+	// PriceUnknown: the choices are valid and their price cannot be told; Outcome.Problem says why.
+	PriceUnknown Result = "price_unknown"
+	// UnreadableLine: the line's stored options cannot be read, so it can only be removed.
+	UnreadableLine Result = "unreadable_line"
+	NoSuchLine     Result = "no_such_line"
+	// SeveralLines: the name fits more than one line; Outcome.LineIDs has them.
+	SeveralLines Result = "several_lines"
 )
 
 // Outcome pairs a requested item with what happened to it.
@@ -48,6 +67,14 @@ type Outcome struct {
 	Result Result `json:"result"`
 	// GramsPerStep is what the grams have to be a multiple of; set for BetweenSteps only.
 	GramsPerStep int `json:"grams_per_step,omitempty"`
+	// LineID is the line as it now is after a change, else the line id asked for.
+	LineID string `json:"line_id,omitempty"`
+	// LineIDs are the other lines of the dish a line was added beside, or those to choose from for SeveralLines.
+	LineIDs []string `json:"line_ids,omitempty"`
+	Problem *Problem `json:"problem,omitempty"`
+	// OldPrice and NewPrice are the line's price before and after a change made by LineID.
+	OldPrice int64 `json:"old_price,omitempty"`
+	NewPrice int64 `json:"new_price,omitempty"`
 }
 
 // Changed reports whether the outcome changed the basket.
@@ -55,67 +82,236 @@ func (r Result) Changed() bool {
 	return r == Added || r == Updated || r == Removed || r == Capped
 }
 
+// working is a basket line being merged. was is its id in the basket as read, which is what a request's LineID
+// means, whatever an earlier line of the same request has since turned it into.
+type working struct {
+	wolt.WriteLine
+	was string
+}
+
+func (w working) id() string { return LineID(w.ID, w.Options) }
+
 // Merge applies the requested lines to the basket's current lines and returns the lines to write
-// and one outcome per request. A set leaves one line of the item, but an item with a line with chosen
-// options is only ever removed, never set. Lines not named are returned exactly as they are. Prices come only
-// from items, Wolt's own data for the store. One bad request never stops the others.
+// and one outcome per request. A line nobody named keeps its dish, count, choices and price; its options are
+// written with today's option prices, as Wolt's site does. Prices come only from items, Wolt's own data for the
+// store. One bad request never stops the others, and leaves the lines it names as they were.
 func Merge(current []wolt.BasketItem, items map[string]wolt.Item, req []Line) ([]wolt.WriteLine, []Outcome) {
-	lines := make([]wolt.WriteLine, len(current))
+	lines := make([]working, len(current))
 	for i, c := range current {
-		lines[i] = c.WriteLine()
+		lines[i] = working{c.WriteLine(), LineID(c.ID, c.Options)}
 	}
 	outcomes := make([]Outcome, 0, len(req))
-	for _, r := range req {
-		res, step := Invalid, 0
-		it, known := items[r.ItemID]
-		switch {
-		case r.Quantity < 0 || r.Grams < 0:
-		case r.Quantity == 0 && r.Grams == 0:
-			// Removing needs no catalogue entry: a line Wolt no longer sells can still go.
-			before := len(lines)
-			lines = slices.DeleteFunc(lines, func(l wolt.WriteLine) bool { return l.ID == r.ItemID })
-			res = NotFound
-			if len(lines) < before {
-				res = Removed
-			}
-		case !known:
-			res = NotFound
-		case !it.InStock:
-			res = Unavailable
-		case it.NeedsOptions:
-			res = NeedsOptions
-		default:
-			var line wolt.WriteLine
-			line, res = build(it, r)
-			if res == BetweenSteps {
-				step = it.GramsPerStep
-			}
-			if res == Invalid || res == NeedsGrams || res == BetweenSteps {
-				break
-			}
-			same := func(l wolt.WriteLine) bool { return l.ID == r.ItemID }
-			// A plain line beside one with options would add to the count, and replacing it would lose them.
-			if slices.ContainsFunc(lines, func(l wolt.WriteLine) bool { return same(l) && hasOptions(l) }) {
-				res = HasOptions
-				break
-			}
-			if at := slices.IndexFunc(lines, same); at >= 0 {
-				line.Substitution = lines[at].Substitution
-				lines[at] = line
-				lines = append(lines[:at+1], slices.DeleteFunc(lines[at+1:], same)...)
-				if res != Capped {
-					res = Updated
-				}
-			} else {
-				lines = append(lines, line)
-				if res != Capped {
-					res = Added
-				}
+	for i, r := range req {
+		var o Outcome
+		if r.LineID != "" {
+			lines, o = changeLine(lines, items, r, req[i+1:])
+		} else {
+			lines, o = setItem(lines, items, r, req[i+1:])
+		}
+		outcomes = append(outcomes, o)
+	}
+	out := make([]wolt.WriteLine, len(lines))
+	for i, l := range lines {
+		out[i] = l.WriteLine
+		if c, err := wolt.ParseChoices(l.Options); err == nil && len(c) > 0 {
+			// A line whose item was not read, or has lost an option, is resent as it was read.
+			if priced, err := c.Priced(items[l.ID].Groups); err == nil {
+				out[i].Options = priced
 			}
 		}
-		outcomes = append(outcomes, Outcome{ItemID: r.ItemID, Result: res, GramsPerStep: step})
 	}
-	return lines, outcomes
+	return out, outcomes
+}
+
+// awaits reports whether a later request names the line; with choicesOnly, one that gives it new choices.
+func awaits(rest []Line, l working, choicesOnly bool) bool {
+	return slices.ContainsFunc(rest, func(r Line) bool {
+		return r.LineID != "" && r.LineID == l.was && (!choicesOnly || r.Options != nil)
+	})
+}
+
+// distinctIDs are the ids of the lines that match, each once.
+func distinctIDs(lines []working, match func(working) bool) []string {
+	var ids []string
+	for _, l := range lines {
+		if match(l) && !slices.Contains(ids, l.id()) {
+			ids = append(ids, l.id())
+		}
+	}
+	return ids
+}
+
+// replace puts line where the first of the matched lines is, or at the end, and drops the other matched ones.
+func replace(lines []working, match func(working) bool, line wolt.WriteLine) []working {
+	at := slices.IndexFunc(lines, match)
+	if at < 0 {
+		return append(lines, working{WriteLine: line})
+	}
+	line.Substitution = lines[at].Substitution
+	was := lines[at].was
+	rest := slices.DeleteFunc(lines[at+1:], match)
+	lines[at] = working{line, was}
+	return append(lines[:at+1], rest...)
+}
+
+// setItem applies a request that names an item.
+func setItem(lines []working, items map[string]wolt.Item, r Line, rest []Line) ([]working, Outcome) {
+	o := Outcome{ItemID: r.ItemID, Result: Invalid}
+	if r.Quantity < 0 || r.Grams < 0 || r.KeepQuantity {
+		return lines, o
+	}
+	var chosen wolt.Choices
+	if r.Options != nil {
+		var err error
+		if chosen, err = r.Options.Normal(); err != nil {
+			o.Result, o.Problem = BadOptions, &Problem{Kind: BadChoices}
+			return lines, o
+		}
+	}
+	ofItem := func(l working) bool { return l.ID == r.ItemID }
+	named := choicesID(r.ItemID, chosen)
+	if r.Quantity == 0 && r.Grams == 0 {
+		// Removing needs no catalogue entry: a line Wolt no longer sells can still go.
+		match := ofItem
+		if r.Options != nil {
+			match = func(l working) bool { return ofItem(l) && l.id() == named }
+		}
+		switch ids := distinctIDs(lines, match); len(ids) {
+		case 0:
+			o.Result = NotFound
+		case 1:
+			o.Result, o.LineID = Removed, ids[0]
+			lines = slices.DeleteFunc(lines, match)
+		default:
+			o.Result, o.LineIDs = SeveralLines, ids
+		}
+		return lines, o
+	}
+	it, known := items[r.ItemID]
+	switch {
+	case !known:
+		o.Result = NotFound
+		return lines, o
+	case !it.InStock:
+		o.Result = Unavailable
+		return lines, o
+	case it.NeedsOptions && r.Options == nil:
+		o.Result = NeedsOptions
+		return lines, o
+	}
+	line, res, problem := build(it, r, chosen)
+	if !res.Changed() {
+		o.Result, o.Problem = res, problem
+		if res == BetweenSteps {
+			o.GramsPerStep = it.GramsPerStep
+		}
+		return lines, o
+	}
+	// A plain line beside one with options would add to the count, and nobody said which was meant.
+	if r.Options == nil && slices.ContainsFunc(lines, func(l working) bool { return ofItem(l) && hasOptions(l.WriteLine) }) {
+		o.Result = HasOptions
+		return lines, o
+	}
+	same := func(l working) bool { return ofItem(l) && l.id() == named && !awaits(rest, l, true) }
+	o.Result, o.LineID = res, named
+	switch {
+	case !slices.ContainsFunc(lines, same):
+		o.LineIDs = distinctIDs(lines, ofItem)
+	case res != Capped:
+		o.Result = Updated
+	}
+	return replace(lines, same, line), o
+}
+
+// changeLine applies a request that names a basket line.
+func changeLine(lines []working, items map[string]wolt.Item, r Line, rest []Line) ([]working, Outcome) {
+	o := Outcome{ItemID: r.ItemID, LineID: r.LineID, Result: Invalid}
+	named := func(l working) bool { return l.was == r.LineID }
+	at := slices.IndexFunc(lines, named)
+	if at < 0 {
+		o.Result = NoSuchLine
+		return lines, o
+	}
+	old := lines[at].WriteLine
+	for _, l := range lines {
+		if named(l) && l.ID != old.ID {
+			o.Result = SeveralLines
+			return lines, o
+		}
+	}
+	o.ItemID = old.ID
+	if r.ItemID != "" && r.ItemID != old.ID || r.Quantity < 0 || r.Grams < 0 || r.Quantity > MaxQuantity {
+		return lines, o
+	}
+	if r.Quantity == 0 && r.Grams == 0 && !r.KeepQuantity {
+		o.Result = Removed
+		return slices.DeleteFunc(lines, named), o
+	}
+	chosen, err := wolt.ParseChoices(old.Options)
+	if err != nil {
+		o.Result = UnreadableLine
+		return lines, o
+	}
+	if r.Options != nil {
+		if chosen, err = r.Options.Normal(); err != nil {
+			o.Result, o.Problem = BadOptions, &Problem{Kind: BadChoices}
+			return lines, o
+		}
+	}
+	it, known := items[old.ID]
+	switch {
+	case !known:
+		o.Result = NotFound
+		return lines, o
+	case !it.InStock:
+		o.Result = Unavailable
+		return lines, o
+	}
+
+	id := choicesID(old.ID, chosen)
+	// A line a later request names is left for that request: it may be about to change or go.
+	partner := func(l working) bool { return !named(l) && l.id() == id && !awaits(rest, l, false) }
+	var count, grams, others int
+	var oldPrice int64
+	for _, l := range lines {
+		switch {
+		case named(l):
+			count += l.Count
+			oldPrice += l.Price
+			if l.Weighted != nil {
+				grams += l.Weighted.PurchasedGrams
+			}
+		case partner(l):
+			others += l.Count
+		}
+	}
+	amount := Line{Quantity: r.Quantity, Grams: r.Grams}
+	if r.KeepQuantity && r.Grams == 0 {
+		amount.Quantity = count
+		if it.ByWeight {
+			amount = Line{Grams: grams}
+		}
+	}
+	if others > 0 {
+		// Weights are not added up: two lines of a weighed item with options cannot be priced anyway.
+		if it.ByWeight {
+			return lines, o
+		}
+		amount.Quantity += others
+	}
+	line, res, problem := build(it, amount, chosen)
+	if !res.Changed() {
+		o.Result, o.Problem = res, problem
+		if res == BetweenSteps {
+			o.GramsPerStep = it.GramsPerStep
+		}
+		return lines, o
+	}
+	if res != Capped {
+		res = Updated
+	}
+	o.Result, o.LineID, o.OldPrice, o.NewPrice = res, id, oldPrice, line.Price
+	return replace(slices.DeleteFunc(lines, partner), named, line), o
 }
 
 // hasOptions reports whether a line carries chosen options; a value that cannot be read counts as one.
@@ -124,20 +320,35 @@ func hasOptions(l wolt.WriteLine) bool {
 	return len(l.Options) > 0 && (json.Unmarshal(l.Options, &chosen) != nil || len(chosen) > 0)
 }
 
-// build makes the line for an item at the requested amount. The result is Capped when the amount
+// build makes the line for an item with these choices at the requested amount. The result is Capped when the amount
 // was cut to the item's maximum (for a weighed item, that many weight steps), Invalid when the request
 // does not fit the item, NeedsGrams for an item bought in grams asked for by count, BetweenSteps for a weight that
-// is not a whole number of steps, else Added.
-func build(it wolt.Item, r Line) (wolt.WriteLine, Result) {
+// is not a whole number of steps, BadOptions or PriceUnknown with the problem, else Added.
+func build(it wolt.Item, r Line, chosen wolt.Choices) (wolt.WriteLine, Result, *Problem) {
 	w := wolt.WriteLine{ID: it.ID, Name: it.Name, Options: json.RawMessage("[]")}
 	if r.Quantity > MaxQuantity || r.Grams > MaxGrams {
-		return w, Invalid
+		return w, Invalid, nil
+	}
+	unit := it.Price.Amount
+	if it.NeedsOptions || len(chosen) > 0 {
+		price, problem := Price(it, chosen)
+		if problem != nil {
+			if problem.PriceUnknown() {
+				return w, PriceUnknown, problem
+			}
+			return w, BadOptions, problem
+		}
+		priced, err := chosen.Priced(it.Groups)
+		if err != nil {
+			return w, BadOptions, &Problem{Kind: BadChoices}
+		}
+		unit, w.Options = price, priced
 	}
 	if it.ByWeight {
 		grams, res := r.Grams, Added
 		if grams == 0 {
 			if it.WeightInput != wolt.ByPiece {
-				return w, NeedsGrams
+				return w, NeedsGrams, nil
 			}
 			grams = r.Quantity * it.GramsPerStep
 		}
@@ -145,18 +356,18 @@ func build(it wolt.Item, r Line) (wolt.WriteLine, Result) {
 			grams, res = it.MaxQuantity*it.GramsPerStep, Capped
 		}
 		if grams <= 0 || grams > MaxGrams || it.PricePerKg == nil {
-			return w, Invalid
+			return w, Invalid, nil
 		}
 		if it.GramsPerStep > 0 && grams%it.GramsPerStep != 0 {
-			return w, BetweenSteps
+			return w, BetweenSteps, nil
 		}
 		w.Count = 1
 		w.Price = wolt.WeightedPrice(it.PricePerKg.Amount, grams)
 		w.Weighted = &wolt.WeightedInfo{Count: it.WeightCount(grams), PurchasedGrams: grams}
-		return w, res
+		return w, res, nil
 	}
 	if r.Grams != 0 {
-		return w, Invalid
+		return w, Invalid, nil
 	}
 	res := Added
 	count := r.Quantity
@@ -164,6 +375,6 @@ func build(it wolt.Item, r Line) (wolt.WriteLine, Result) {
 		count, res = it.MaxQuantity, Capped
 	}
 	w.Count = count
-	w.Price = it.Price.Amount * int64(count)
-	return w, res
+	w.Price = unit * int64(count)
+	return w, res, nil
 }
