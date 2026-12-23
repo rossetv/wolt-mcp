@@ -360,3 +360,25 @@ func TestAnAnswerThatNamesNoDeviceIdIsNotChanged(t *testing.T) {
 		t.Errorf("got %s", out)
 	}
 }
+
+func TestAUserAgentIsCutAsJSONWritesIt(t *testing.T) {
+	for name, agent := range map[string]string{
+		"holds a quote":       `Example/1.0 (the "quoted" one)`,
+		"ends in a backslash": `Example/1.0 \`,
+	} {
+		ctx := WithIdentity(context.Background(), Identity{Browser: BrowserInfo{UserAgent: agent}})
+		b, err := json.Marshal(agent)
+		if err != nil {
+			t.Fatal(err)
+		}
+		written := string(b[1 : len(b)-1])
+		for how, echo := range map[string]string{"as is": written, "slashes escaped": strings.ReplaceAll(written, "/", `\/`)} {
+			for _, status := range []int{200, 422} {
+				// An answer left invalid fails the call or loses the words.
+				if got := readBack(t, ctx, status, "no "+echo+"thanks "+echo); strings.TrimSpace(got) != "no thanks" {
+					t.Errorf("%s, %s, status %d: %q", name, how, status, got)
+				}
+			}
+		}
+	}
+}

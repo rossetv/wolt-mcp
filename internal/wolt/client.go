@@ -230,9 +230,14 @@ func (e *StatusError) Words() string { return e.answer.words }
 // apart, the one more device id a call may have sent, and any other text shaped like a device id.
 func (id Identity) cutFrom(raw []byte, device string) []byte {
 	agent := id.Browser.UserAgent
-	raw = without(raw, "", agent, false)
-	// Some JSON writers escape a slash.
-	raw = without(raw, "", strings.ReplaceAll(agent, "/", `\/`), false)
+	quoted, _ := json.Marshal(agent) // a string always marshals
+	// The form inside a JSON string goes first: the plain one can be part of it, and cutting that
+	// would leave a backslash behind to escape what follows.
+	for _, form := range []string{string(quoted[1 : len(quoted)-1]), agent} {
+		raw = without(raw, "", form, false)
+		// Some JSON writers escape a slash.
+		raw = without(raw, "", strings.ReplaceAll(form, "/", `\/`), false)
+	}
 	raw = without(raw, "", id.ClientID, true)
 	raw = without(raw, "", id.SessionID, true)
 	for _, d := range append(slices.Clip(id.DeviceIDs), device) {
