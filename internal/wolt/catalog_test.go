@@ -74,7 +74,7 @@ func TestSearchStoresParsesVenues(t *testing.T) {
 	}
 }
 
-func TestVenueDynamicParsesOpeningMinimumAndFee(t *testing.T) {
+func TestVenueDynamicParsesOpeningSmallOrderAmountAndFee(t *testing.T) {
 	c, s := serve(t, "venue_dynamic.json")
 	got, err := c.VenueDynamic(t.Context(), "tok", "northside-market", 60.17, 24.94)
 	if err != nil {
@@ -82,7 +82,7 @@ func TestVenueDynamicParsesOpeningMinimumAndFee(t *testing.T) {
 	}
 	want := VenueInfo{
 		ID: "8103c4446a50ecfeeda48265", Currency: "EUR", Country: "FIN",
-		OrderMinimum: Money{1000, "EUR"}, Open: true, ClosesAt: "2026-12-21T21:45:00+02:00",
+		SmallOrderBelow: Money{1000, "EUR"}, Open: true, ClosesAt: "2026-12-21T21:45:00+02:00",
 		EstimateMinutes: 35, EstimateLabel: "30-40 min", DeliveryFee: Money{249, "EUR"},
 	}
 	if got != want {

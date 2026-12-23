@@ -147,7 +147,7 @@ func TestLockTableForgetsIdleLocks(t *testing.T) {
 
 var home = wolt.Address{ID: "927c76a4ada7c8ed0fa75d89", Lat: 60.1699, Lon: 24.9384}
 
-func TestQuoteGivesWoltsRowsAndTheGapToTheMinimumOrder(t *testing.T) {
+func TestQuoteGivesWoltsRowsAndTheGapToTheSmallOrderAmount(t *testing.T) {
 	e := newEnv(t)
 	ctx := context.Background()
 	if _, _, err := Update(ctx, e.c, e.tok, "a", venue, []Line{{ItemID: milkID, Quantity: 2}}); err != nil {
@@ -164,8 +164,8 @@ func TestQuoteGivesWoltsRowsAndTheGapToTheMinimumOrder(t *testing.T) {
 	if !labels["Small order fee"] || !labels["Total"] || len(bill.Checkout.Toasts) == 0 {
 		t.Fatalf("rows = %+v", bill.Checkout)
 	}
-	if !bill.MinKnown || bill.Subtotal.Amount != 298 || bill.Short.Amount != 1000-298 || bill.Short.Currency != "EUR" {
-		t.Fatalf("minimum: %+v", bill)
+	if !bill.SmallOrderKnown || bill.Subtotal.Amount != 298 || bill.Short.Amount != 1000-298 || bill.Short.Currency != "EUR" {
+		t.Fatalf("small order: %+v", bill)
 	}
 }
 
@@ -226,14 +226,14 @@ func TestQuoteShowsAWeighedLineAtTheStoresPriceAndLeavesTheCallersBasketAlone(t 
 	}
 }
 
-func TestQuoteMetMinimumHasNoGap(t *testing.T) {
+func TestQuoteOfABasketWithoutASmallOrderFeeHasNoGap(t *testing.T) {
 	e := newEnv(t)
 	ctx := context.Background()
 	if _, _, err := Update(ctx, e.c, e.tok, "a", venue, []Line{{ItemID: milkID, Quantity: 8}}); err != nil {
 		t.Fatal(err)
 	}
 	bill, err := Quote(ctx, e.c, e.tok, e.basket(t), home)
-	if err != nil || bill.Short.Amount != 0 || !bill.MinKnown {
+	if err != nil || bill.Short.Amount != 0 || !bill.SmallOrderKnown {
 		t.Fatalf("%v %+v", err, bill)
 	}
 }
@@ -249,7 +249,7 @@ func TestQuoteWithoutABillKeepsTheBasket(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if bill.Priced || len(bill.Basket.Items) != 1 || bill.Subtotal.Amount != 149 || !bill.MinKnown {
+	if bill.Priced || len(bill.Basket.Items) != 1 || bill.Subtotal.Amount != 149 || !bill.SmallOrderKnown {
 		t.Fatalf("%+v", bill)
 	}
 }
@@ -260,9 +260,9 @@ func TestQuoteIgnoresAHandedOnStorePageOfAnotherStore(t *testing.T) {
 	if _, _, err := Update(ctx, e.c, e.tok, "a", venue, []Line{{ItemID: milkID, Quantity: 2}}); err != nil {
 		t.Fatal(err)
 	}
-	other := wolt.VenueInfo{ID: "415423f56be2c870389b5259", Currency: "EUR", OrderMinimum: wolt.Money{Amount: 99999, Currency: "EUR"}}
+	other := wolt.VenueInfo{ID: "415423f56be2c870389b5259", Currency: "EUR", SmallOrderBelow: wolt.Money{Amount: 99999, Currency: "EUR"}}
 	bill, err := Quote(WithStorePage(ctx, other), e.c, e.tok, e.basket(t), home)
-	if err != nil || bill.Minimum.Amount != 1000 {
+	if err != nil || bill.SmallOrderBelow.Amount != 1000 {
 		t.Fatalf("%v %+v", err, bill)
 	}
 }
@@ -298,10 +298,10 @@ func TestQuoteTakesTheCurrencyFromTheStoreWhenTheBasketHasNone(t *testing.T) {
 	}
 	b.Country = ""
 	bill, err := Quote(ctx, e.c, e.tok, b, home)
-	if err != nil || !bill.Priced || !bill.MinKnown {
+	if err != nil || !bill.Priced || !bill.SmallOrderKnown {
 		t.Fatalf("%v %+v", err, bill)
 	}
-	for _, m := range []wolt.Money{bill.Subtotal, bill.Minimum, bill.Short, bill.Checkout.Total} {
+	for _, m := range []wolt.Money{bill.Subtotal, bill.SmallOrderBelow, bill.Short, bill.Checkout.Total} {
 		if m.Currency != "KZT" {
 			t.Errorf("currency of %+v", m)
 		}
