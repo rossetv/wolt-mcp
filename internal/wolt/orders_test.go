@@ -270,7 +270,7 @@ func TestOrderedDishesNamesAndPricesWhatWasChosen(t *testing.T) {
 		t.Fatal(err)
 	}
 	c := testClient(t, func(w http.ResponseWriter, r *http.Request) {
-		if r.URL.RequestURI() != "/order-tracking-api/v1/order_history/purchase/"+bowlOrderID || r.Header.Get("Authorization") != "Bearer tok" {
+		if r.URL.RequestURI() != "/order-tracking-api/v1/order_history/purchase/"+bowlOrderID+"?tips_use_percentage=true" || r.Header.Get("Authorization") != "Bearer tok" {
 			t.Errorf("asked %s", r.URL)
 		}
 		_, _ = w.Write(answer)

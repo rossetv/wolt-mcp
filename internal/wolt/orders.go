@@ -206,7 +206,8 @@ func (c *Client) OrderedDishes(ctx context.Context, tok string, o Order) ([]Orde
 			Options json.RawMessage `json:"options"`
 		} `json:"items"`
 	}
-	err := c.Do(ctx, Request{Method: http.MethodGet, Host: HostConsumer, Path: "/order-tracking-api/v1/order_history/purchase/" + o.ID, Token: tok}, &out)
+	err := c.Do(ctx, Request{Method: http.MethodGet, Host: HostConsumer, Path: "/order-tracking-api/v1/order_history/purchase/" + o.ID,
+		Query: url.Values{"tips_use_percentage": {"true"}}, Token: tok}, &out) // the query the web app sends
 	if err != nil {
 		return nil, err
 	}
