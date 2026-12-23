@@ -1,0 +1,86 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 830 594" width="830" height="594" role="img" aria-label="A chat with Claude: it lists the options of a past salad bowl by name and price, puts the same bowl in the basket again, and says so when an option is gone, has no name or cannot be read."><style>
+svg{--bg:#fff;--soft:#f6f8fa;--bd:#d1d9e0;--tx:#1f2328;--qt:#59636e;--ln:#6e7781;--bl:#0969da;--ti:#ddf4ff;--rd:#cf222e}@media (prefers-color-scheme:dark){svg{--bg:#0d1117;--soft:#151b23;--bd:#3d444d;--tx:#f0f6fc;--qt:#9198a1;--ln:#7d8590;--bl:#4493f8;--ti:#121d2f;--rd:#f85149}}
+text{font-family:-apple-system,BlinkMacSystemFont,"Segoe UI","Noto Sans",Helvetica,Arial,sans-serif}.mono{font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace}
+.page{fill:var(--bg)}.box{fill:var(--bg);stroke:var(--bd)}.soft{fill:var(--soft);stroke:var(--bd)}.say{fill:var(--soft);stroke:none}
+.new{fill:var(--ti);stroke:var(--bl)}.chg{fill:var(--bg);stroke:var(--bl)}.fail{fill:var(--bg);stroke:var(--rd)}.tag{fill:var(--bg);stroke:var(--bl)}
+.tx{fill:var(--tx)}.qt{fill:var(--qt)}.blue{fill:var(--bl)}.red{fill:var(--rd)}
+.ln,.lb,.lr{fill:none;stroke:var(--ln);stroke-width:1.4;stroke-linecap:round;stroke-linejoin:round}.lb{stroke:var(--bl)}.lr{stroke:var(--rd)}
+.dot,.dotr{fill:var(--bl);opacity:0}.dotr{fill:var(--rd)}.glow,.glowr{fill:none;stroke:var(--bl);stroke-width:2.5;opacity:0}.glowr{stroke:var(--rd)}
+.cap{opacity:0}.cap0{animation:hide 16s linear infinite}@keyframes hide{0%,100%{opacity:0}}
+.dot,.dotr,.glow,.glowr,.cap{animation-duration:16s;animation-timing-function:linear;animation-iteration-count:infinite}
+@keyframes c1{0%,0.00%{opacity:1}1.25%{opacity:1}33.13%{opacity:1}34.38%,100%{opacity:0}}
+@keyframes c2{0%,34.38%{opacity:0}35.63%{opacity:1}58.13%{opacity:1}59.38%,100%{opacity:0}}
+@keyframes c3{0%,59.38%{opacity:0}60.62%{opacity:1}98.75%{opacity:1}100.00%,100%{opacity:0}}
+@keyframes g4{0%{opacity:0}2.50%{opacity:0}4.06%{opacity:1}9.69%{opacity:1}11.25%{opacity:0}100%{opacity:0}}
+@keyframes g5{0%{opacity:0}11.25%{opacity:0}12.81%{opacity:1}31.56%{opacity:1}33.13%{opacity:0}100%{opacity:0}}
+@keyframes g6{0%{opacity:0}35.63%{opacity:0}37.19%{opacity:1}42.19%{opacity:1}43.75%{opacity:0}100%{opacity:0}}
+@keyframes g7{0%{opacity:0}43.75%{opacity:0}45.31%{opacity:1}56.56%{opacity:1}58.13%{opacity:0}100%{opacity:0}}
+@keyframes g8{0%{opacity:0}61.25%{opacity:0}62.81%{opacity:1}72.19%{opacity:1}73.75%{opacity:0}100%{opacity:0}}
+@keyframes g9{0%{opacity:0}73.75%{opacity:0}75.31%{opacity:1}84.69%{opacity:1}86.25%{opacity:0}100%{opacity:0}}
+@keyframes g10{0%{opacity:0}86.25%{opacity:0}87.81%{opacity:1}97.19%{opacity:1}98.75%{opacity:0}100%{opacity:0}}
+@media (prefers-reduced-motion:reduce){*{animation:none!important}}
+</style>
+<rect width="830" height="594" class="page"/>
+<text x="20.0" y="34" class="tx" font-size="18" font-weight="600" textLength="529.6" lengthAdjust="spacingAndGlyphs">Claude knows the options you chose, and can order them again</text>
+<text x="20.0" y="58" class="qt cap0" font-size="14" font-weight="400" textLength="471.4" lengthAdjust="spacingAndGlyphs">A past dish comes with its options. What is missing is said, never left out.</text>
+<text x="20.0" y="58" class="blue cap" font-size="14" font-weight="600" textLength="145.7" lengthAdjust="spacingAndGlyphs" style="animation-name:c1">You ask what you had</text>
+<text x="20.0" y="58" class="blue cap" font-size="14" font-weight="600" textLength="170.8" lengthAdjust="spacingAndGlyphs" style="animation-name:c2">You order the same again</text>
+<text x="20.0" y="58" class="blue cap" font-size="14" font-weight="600" textLength="184.4" lengthAdjust="spacingAndGlyphs" style="animation-name:c3">When something is missing</text>
+<rect x="20" y="84" width="456" height="490" rx="12" class="box"/>
+<path d="M20 122H476" class="ln" style="stroke:var(--bd);stroke-width:1"/>
+<text x="225.9" y="108" class="qt" font-size="13" font-weight="600" textLength="44.2" lengthAdjust="spacingAndGlyphs">Claude</text>
+<rect x="143" y="142" width="313" height="38" rx="18" class="say"/>
+<text x="171.0" y="166" class="tx" font-size="14" font-weight="400" textLength="256.2" lengthAdjust="spacingAndGlyphs">What did I have from Northside Market?</text>
+<text x="40.0" y="210" class="tx" font-size="14" font-weight="400" textLength="212.5" lengthAdjust="spacingAndGlyphs">One dish, EUR 10.30 before fees:</text>
+<rect x="40" y="228" width="372" height="146" rx="10" class="soft"/>
+<text x="54.0" y="254" class="tx" font-size="14" font-weight="600" textLength="179.8" lengthAdjust="spacingAndGlyphs">Build-your-own salad bowl</text>
+<text x="379.2" y="254" class="qt" font-size="14" font-weight="400" textLength="18.8" lengthAdjust="spacingAndGlyphs">× 1</text>
+<rect x="50" y="272" width="352" height="90" rx="8" class="new"/>
+<text x="62.0" y="299" class="qt" font-size="13" font-weight="400" textLength="29.6" lengthAdjust="spacingAndGlyphs">Base</text>
+<text x="146.0" y="299" class="tx" font-size="13" font-weight="400" textLength="42.8" lengthAdjust="spacingAndGlyphs">Quinoa</text>
+<text x="322.0" y="299" class="qt" font-size="13" font-weight="400" textLength="66.0" lengthAdjust="spacingAndGlyphs">+ EUR 1.00</text>
+<text x="62.0" y="322" class="qt" font-size="13" font-weight="400" textLength="55.4" lengthAdjust="spacingAndGlyphs">Toppings</text>
+<text x="146.0" y="322" class="tx" font-size="13" font-weight="400" textLength="26.5" lengthAdjust="spacingAndGlyphs">Feta</text>
+<text x="319.9" y="322" class="qt" font-size="13" font-weight="400" textLength="68.1" lengthAdjust="spacingAndGlyphs">+ EUR 0.80</text>
+<text x="146.0" y="345" class="tx" font-size="13" font-weight="400" textLength="37.1" lengthAdjust="spacingAndGlyphs">Olives</text>
+<text x="319.9" y="345" class="qt" font-size="13" font-weight="400" textLength="68.1" lengthAdjust="spacingAndGlyphs">+ EUR 0.60</text>
+<rect x="244" y="396" width="212" height="38" rx="18" class="say"/>
+<text x="272.0" y="420" class="tx" font-size="14" font-weight="400" textLength="155.8" lengthAdjust="spacingAndGlyphs">The same again, please.</text>
+<rect x="40" y="456" width="372" height="98" rx="10" class="new"/>
+<text x="54.0" y="484" class="tx" font-size="14" font-weight="400" textLength="278.2" lengthAdjust="spacingAndGlyphs">The bowl is in your basket with quinoa, feta</text>
+<text x="54.0" y="504" class="tx" font-size="14" font-weight="400" textLength="262.2" lengthAdjust="spacingAndGlyphs">and olives, at today’s price of EUR 10.30.</text>
+<text x="54.0" y="534" class="blue" font-size="14" font-weight="600" textLength="149.9" lengthAdjust="spacingAndGlyphs">Open the store in Wolt</text>
+<text x="500.0" y="98" class="tx" font-size="14" font-weight="600" textLength="184.4" lengthAdjust="spacingAndGlyphs">When something is missing</text>
+<rect x="500" y="116" width="310" height="142" rx="10" class="new"/>
+<text x="516.0" y="155" class="tx" font-size="14" font-weight="600" textLength="169.1" lengthAdjust="spacingAndGlyphs">An option is off the menu</text>
+<text x="516.0" y="182" class="tx" font-size="14" font-weight="400" textLength="207.8" lengthAdjust="spacingAndGlyphs">“Olives are no longer offered, so</text>
+<text x="516.0" y="203" class="tx" font-size="14" font-weight="400" textLength="188.5" lengthAdjust="spacingAndGlyphs">the bowl is not in your basket</text>
+<text x="516.0" y="224" class="tx" font-size="14" font-weight="400" textLength="202.7" lengthAdjust="spacingAndGlyphs">yet. Another topping, or none?”</text>
+<rect x="500" y="274" width="310" height="142" rx="10" class="new"/>
+<text x="516.0" y="313" class="tx" font-size="14" font-weight="600" textLength="198.2" lengthAdjust="spacingAndGlyphs">Wolt does not give the names</text>
+<text x="516.0" y="340" class="tx" font-size="14" font-weight="400" textLength="191.0" lengthAdjust="spacingAndGlyphs">“That bowl had three options.</text>
+<text x="516.0" y="361" class="tx" font-size="14" font-weight="400" textLength="184.4" lengthAdjust="spacingAndGlyphs">Wolt did not name them, so I</text>
+<text x="516.0" y="382" class="tx" font-size="14" font-weight="400" textLength="218.2" lengthAdjust="spacingAndGlyphs">looked them up on today’s menu.”</text>
+<rect x="500" y="432" width="310" height="142" rx="10" class="new"/>
+<text x="516.0" y="471" class="tx" font-size="14" font-weight="600" textLength="184.2" lengthAdjust="spacingAndGlyphs">The options cannot be read</text>
+<text x="516.0" y="498" class="tx" font-size="14" font-weight="400" textLength="162.6" lengthAdjust="spacingAndGlyphs">“I can’t tell which options</text>
+<text x="516.0" y="519" class="tx" font-size="14" font-weight="400" textLength="148.1" lengthAdjust="spacingAndGlyphs">you chose on this dish.</text>
+<text x="516.0" y="540" class="tx" font-size="14" font-weight="400" textLength="175.4" lengthAdjust="spacingAndGlyphs">The Wolt app shows them.”</text>
+<rect x="140" y="139" width="319" height="44" rx="20" class="glow" style="animation-name:g4"/>
+<rect x="37" y="225" width="378" height="152" rx="13" class="glow" style="animation-name:g5"/>
+<rect x="241" y="393" width="218" height="44" rx="20" class="glow" style="animation-name:g6"/>
+<rect x="37" y="453" width="378" height="104" rx="13" class="glow" style="animation-name:g7"/>
+<rect x="497" y="113" width="316" height="148" rx="13" class="glow" style="animation-name:g8"/>
+<rect x="497" y="271" width="316" height="148" rx="13" class="glow" style="animation-name:g9"/>
+<rect x="497" y="429" width="316" height="148" rx="13" class="glow" style="animation-name:g10"/>
+<rect x="350" y="263" width="39" height="18" rx="9" class="tag"/>
+<text x="357.0" y="276.2" class="blue" font-size="12" font-weight="600" textLength="24.2" lengthAdjust="spacingAndGlyphs">new</text>
+<rect x="350" y="447" width="39" height="18" rx="9" class="tag"/>
+<text x="357.0" y="460.2" class="blue" font-size="12" font-weight="600" textLength="24.2" lengthAdjust="spacingAndGlyphs">new</text>
+<rect x="754" y="107" width="39" height="18" rx="9" class="tag"/>
+<text x="761.0" y="120.2" class="blue" font-size="12" font-weight="600" textLength="24.2" lengthAdjust="spacingAndGlyphs">new</text>
+<rect x="754" y="265" width="39" height="18" rx="9" class="tag"/>
+<text x="761.0" y="278.2" class="blue" font-size="12" font-weight="600" textLength="24.2" lengthAdjust="spacingAndGlyphs">new</text>
+<rect x="754" y="423" width="39" height="18" rx="9" class="tag"/>
+<text x="761.0" y="436.2" class="blue" font-size="12" font-weight="600" textLength="24.2" lengthAdjust="spacingAndGlyphs">new</text>
+</svg>

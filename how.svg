@@ -1,0 +1,155 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 830 664" width="830" height="664" role="img" aria-label="Claude asks order_history, which reads the order list for ids and counts and each order for names and prices, and returns every option. update_basket checks the same options against today’s menu. Without the names, the ids and counts are still returned."><style>
+svg{--bg:#fff;--soft:#f6f8fa;--bd:#d1d9e0;--tx:#1f2328;--qt:#59636e;--ln:#6e7781;--bl:#0969da;--ti:#ddf4ff;--rd:#cf222e}@media (prefers-color-scheme:dark){svg{--bg:#0d1117;--soft:#151b23;--bd:#3d444d;--tx:#f0f6fc;--qt:#9198a1;--ln:#7d8590;--bl:#4493f8;--ti:#121d2f;--rd:#f85149}}
+text{font-family:-apple-system,BlinkMacSystemFont,"Segoe UI","Noto Sans",Helvetica,Arial,sans-serif}.mono{font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace}
+.page{fill:var(--bg)}.box{fill:var(--bg);stroke:var(--bd)}.soft{fill:var(--soft);stroke:var(--bd)}.say{fill:var(--soft);stroke:none}
+.new{fill:var(--ti);stroke:var(--bl)}.chg{fill:var(--bg);stroke:var(--bl)}.fail{fill:var(--bg);stroke:var(--rd)}.tag{fill:var(--bg);stroke:var(--bl)}
+.tx{fill:var(--tx)}.qt{fill:var(--qt)}.blue{fill:var(--bl)}.red{fill:var(--rd)}
+.ln,.lb,.lr{fill:none;stroke:var(--ln);stroke-width:1.4;stroke-linecap:round;stroke-linejoin:round}.lb{stroke:var(--bl)}.lr{stroke:var(--rd)}
+.dot,.dotr{fill:var(--bl);opacity:0}.dotr{fill:var(--rd)}.glow,.glowr{fill:none;stroke:var(--bl);stroke-width:2.5;opacity:0}.glowr{stroke:var(--rd)}
+.cap{opacity:0}.cap0{animation:hide 19s linear infinite}@keyframes hide{0%,100%{opacity:0}}
+.dot,.dotr,.glow,.glowr,.cap{animation-duration:19s;animation-timing-function:linear;animation-iteration-count:infinite}
+@keyframes c1{0%,0.00%{opacity:1}1.05%{opacity:1}46.32%{opacity:1}47.37%,100%{opacity:0}}
+@keyframes c2{0%,47.37%{opacity:0}48.42%{opacity:1}72.63%{opacity:1}73.68%,100%{opacity:0}}
+@keyframes c3{0%,73.68%{opacity:0}74.74%{opacity:1}98.95%{opacity:1}100.00%,100%{opacity:0}}
+@keyframes d4{0%,2.11%{opacity:0;transform:translate(0,0)}2.37%{opacity:1;transform:translate(0,0)}7.11%{opacity:1;transform:translate(128px,0px)}7.37%,100%{opacity:0;transform:translate(128px,0px)}}
+@keyframes g5{0%{opacity:0}6.84%{opacity:0}8.16%{opacity:1}21.32%{opacity:1}22.63%{opacity:0}100%{opacity:0}}
+@keyframes d6{0%,8.95%{opacity:0;transform:translate(0,0)}9.21%{opacity:1;transform:translate(0,0)}13.42%{opacity:1;transform:translate(128px,0px)}13.68%,100%{opacity:0;transform:translate(128px,0px)}}
+@keyframes g7{0%{opacity:0}13.16%{opacity:0}14.47%{opacity:1}17.11%{opacity:1}18.42%{opacity:0}100%{opacity:0}}
+@keyframes d8{0%,16.84%{opacity:0;transform:translate(0,0)}17.11%{opacity:1;transform:translate(0,0)}21.32%{opacity:1;transform:translate(-128px,0px)}21.58%,100%{opacity:0;transform:translate(-128px,0px)}}
+@keyframes d9{0%,22.11%{opacity:0;transform:translate(0,0)}22.37%{opacity:1;transform:translate(0,0)}25.00%{opacity:1;transform:translate(0px,36px)}25.26%,100%{opacity:0;transform:translate(0px,36px)}}
+@keyframes g10{0%{opacity:0}24.74%{opacity:0}26.05%{opacity:1}41.84%{opacity:1}43.16%{opacity:0}75.79%{opacity:0}77.11%{opacity:1}88.16%{opacity:1}89.47%{opacity:0}100%{opacity:0}}
+@keyframes d11{0%,26.32%{opacity:0;transform:translate(0,0)}26.58%{opacity:1;transform:translate(0,0)}30.79%{opacity:1;transform:translate(128px,0px)}31.05%,100%{opacity:0;transform:translate(128px,0px)}}
+@keyframes g12{0%{opacity:0}30.53%{opacity:0}31.84%{opacity:1}33.95%{opacity:1}35.26%{opacity:0}100%{opacity:0}}
+@keyframes d13{0%,33.68%{opacity:0;transform:translate(0,0)}33.95%{opacity:1;transform:translate(0,0)}38.16%{opacity:1;transform:translate(-128px,0px)}38.42%,100%{opacity:0;transform:translate(-128px,0px)}}
+@keyframes d14{0%,40.53%{opacity:0;transform:translate(0,0)}40.79%{opacity:1;transform:translate(0,0)}46.05%{opacity:1;transform:translate(-128px,0px)}46.32%,100%{opacity:0;transform:translate(-128px,0px)}}
+@keyframes d15{0%,48.95%{opacity:0;transform:translate(0,0)}49.21%{opacity:1;transform:translate(0,0)}53.95%{opacity:1;transform:translate(128px,0px)}54.21%,100%{opacity:0;transform:translate(128px,0px)}}
+@keyframes g16{0%{opacity:0}53.68%{opacity:0}55.00%{opacity:1}68.16%{opacity:1}69.47%{opacity:0}100%{opacity:0}}
+@keyframes d17{0%,55.79%{opacity:0;transform:translate(0,0)}56.05%{opacity:1;transform:translate(0,0)}59.74%{opacity:1;transform:translate(128px,0px)}60.00%,100%{opacity:0;transform:translate(128px,0px)}}
+@keyframes g18{0%{opacity:0}59.47%{opacity:0}60.79%{opacity:1}62.37%{opacity:1}63.68%{opacity:0}100%{opacity:0}}
+@keyframes d19{0%,62.11%{opacity:0;transform:translate(0,0)}62.37%{opacity:1;transform:translate(0,0)}66.05%{opacity:1;transform:translate(-128px,0px)}66.32%,100%{opacity:0;transform:translate(-128px,0px)}}
+@keyframes d20{0%,67.37%{opacity:0;transform:translate(0,0)}67.63%{opacity:1;transform:translate(0,0)}72.37%{opacity:1;transform:translate(-128px,0px)}72.63%,100%{opacity:0;transform:translate(-128px,0px)}}
+@keyframes d21{0%,77.37%{opacity:0;transform:translate(0,0)}77.63%{opacity:1;transform:translate(0,0)}81.32%{opacity:1;transform:translate(128px,0px)}81.58%,100%{opacity:0;transform:translate(128px,0px)}}
+@keyframes g22{0%{opacity:0}81.05%{opacity:0}82.37%{opacity:1}86.05%{opacity:1}87.37%{opacity:0}100%{opacity:0}}
+@keyframes d23{0%,86.84%{opacity:0;transform:translate(0,0)}87.11%{opacity:1;transform:translate(0,0)}89.74%{opacity:1;transform:translate(0px,36px)}90.00%,100%{opacity:0;transform:translate(0px,36px)}}
+@keyframes g24{0%{opacity:0}89.47%{opacity:0}90.79%{opacity:1}96.58%{opacity:1}97.89%{opacity:0}100%{opacity:0}}
+@keyframes d25{0%,92.63%{opacity:0;transform:translate(0,0)}92.89%{opacity:1;transform:translate(0,0)}97.63%{opacity:1;transform:translate(-128px,0px)}97.89%,100%{opacity:0;transform:translate(-128px,0px)}}
+@media (prefers-reduced-motion:reduce){*{animation:none!important}}
+</style>
+<rect width="830" height="664" class="page"/>
+<text x="20.0" y="34" class="tx" font-size="18" font-weight="600" textLength="505.8" lengthAdjust="spacingAndGlyphs">How past options get their names, and go back in the basket</text>
+<text x="20.0" y="58" class="qt cap0" font-size="14" font-weight="400" textLength="492.2" lengthAdjust="spacingAndGlyphs">The order list has only ids, so each order with options is asked for its names.</text>
+<text x="20.0" y="58" class="blue cap" font-size="14" font-weight="600" textLength="160.2" lengthAdjust="spacingAndGlyphs" style="animation-name:c1">1. You ask what you had</text>
+<text x="20.0" y="58" class="blue cap" font-size="14" font-weight="600" textLength="187.4" lengthAdjust="spacingAndGlyphs" style="animation-name:c2">2. You order the same again</text>
+<text x="20.0" y="58" class="blue cap" font-size="14" font-weight="600" textLength="214.8" lengthAdjust="spacingAndGlyphs" style="animation-name:c3">3. Wolt does not give the names</text>
+<rect x="20" y="84" width="146" height="560" rx="8" class="soft"/>
+<text x="34.0" y="110" class="tx" font-size="14" font-weight="600" textLength="47.2" lengthAdjust="spacingAndGlyphs">Claude</text>
+<text x="34.0" y="131" class="qt" font-size="13" font-weight="400" textLength="79.4" lengthAdjust="spacingAndGlyphs">Asks for your</text>
+<text x="34.0" y="149" class="qt" font-size="13" font-weight="400" textLength="72.7" lengthAdjust="spacingAndGlyphs">past orders.</text>
+<text x="34.0" y="303" class="qt" font-size="13" font-weight="400" textLength="85.7" lengthAdjust="spacingAndGlyphs">Tells you what</text>
+<text x="34.0" y="321" class="qt" font-size="13" font-weight="400" textLength="93.7" lengthAdjust="spacingAndGlyphs">you had, option</text>
+<text x="34.0" y="339" class="qt" font-size="13" font-weight="400" textLength="60.4" lengthAdjust="spacingAndGlyphs">by option.</text>
+<text x="34.0" y="448" class="qt" font-size="13" font-weight="400" textLength="58.8" lengthAdjust="spacingAndGlyphs">Looks the</text>
+<text x="34.0" y="466" class="qt" font-size="13" font-weight="400" textLength="77.6" lengthAdjust="spacingAndGlyphs">names up on</text>
+<text x="34.0" y="484" class="qt" font-size="13" font-weight="400" textLength="84.5" lengthAdjust="spacingAndGlyphs">today’s menu.</text>
+<text x="34.0" y="570" class="qt" font-size="13" font-weight="400" textLength="96.8" lengthAdjust="spacingAndGlyphs">Sends the same</text>
+<text x="34.0" y="588" class="qt" font-size="13" font-weight="400" textLength="97.7" lengthAdjust="spacingAndGlyphs">options back, or</text>
+<text x="34.0" y="606" class="qt" font-size="13" font-weight="400" textLength="91.1" lengthAdjust="spacingAndGlyphs">asks you about</text>
+<text x="34.0" y="624" class="qt" font-size="13" font-weight="400" textLength="101.1" lengthAdjust="spacingAndGlyphs">one that is gone.</text>
+<rect x="294" y="84" width="242" height="136" rx="8" class="chg"/>
+<text x="308.0" y="110" class="tx mono" font-size="14" font-weight="600" textLength="109.6" lengthAdjust="spacingAndGlyphs">order_history</text>
+<text x="308.0" y="131" class="qt" font-size="13" font-weight="400" textLength="173.0" lengthAdjust="spacingAndGlyphs">Reads the list, then the page</text>
+<text x="308.0" y="149" class="qt" font-size="13" font-weight="400" textLength="162.4" lengthAdjust="spacingAndGlyphs">of each order with options,</text>
+<text x="308.0" y="167" class="qt" font-size="13" font-weight="400" textLength="134.6" lengthAdjust="spacingAndGlyphs">ten at most. Options it</text>
+<text x="308.0" y="185" class="qt" font-size="13" font-weight="400" textLength="154.6" lengthAdjust="spacingAndGlyphs">cannot read are reported,</text>
+<text x="308.0" y="203" class="qt" font-size="13" font-weight="400" textLength="131.1" lengthAdjust="spacingAndGlyphs">never shown as none.</text>
+<rect x="664" y="84" width="146" height="136" rx="8" class="soft"/>
+<text x="678.0" y="110" class="tx" font-size="14" font-weight="600" textLength="84.6" lengthAdjust="spacingAndGlyphs">Wolt: the list</text>
+<text x="678.0" y="131" class="qt" font-size="13" font-weight="400" textLength="95.3" lengthAdjust="spacingAndGlyphs">Every dish, with</text>
+<text x="678.0" y="149" class="qt" font-size="13" font-weight="400" textLength="80.5" lengthAdjust="spacingAndGlyphs">its options as</text>
+<text x="678.0" y="167" class="qt" font-size="13" font-weight="400" textLength="92.3" lengthAdjust="spacingAndGlyphs">ids and counts.</text>
+<rect x="294" y="256" width="242" height="118" rx="8" class="new"/>
+<text x="308.0" y="282" class="tx" font-size="14" font-weight="600" textLength="51.9" lengthAdjust="spacingAndGlyphs">Naming</text>
+<text x="308.0" y="303" class="qt" font-size="13" font-weight="400" textLength="172.8" lengthAdjust="spacingAndGlyphs">Finds the same dish with the</text>
+<text x="308.0" y="321" class="qt" font-size="13" font-weight="400" textLength="170.2" lengthAdjust="spacingAndGlyphs">same options, and takes the</text>
+<text x="308.0" y="339" class="qt" font-size="13" font-weight="400" textLength="177.4" lengthAdjust="spacingAndGlyphs">names and prices from there.</text>
+<rect x="664" y="256" width="146" height="118" rx="8" class="new"/>
+<text x="678.0" y="282" class="tx" font-size="14" font-weight="600" textLength="103.6" lengthAdjust="spacingAndGlyphs">Wolt: one order</text>
+<text x="678.0" y="303" class="qt" font-size="13" font-weight="400" textLength="81.5" lengthAdjust="spacingAndGlyphs">Its options by</text>
+<text x="678.0" y="321" class="qt" font-size="13" font-weight="400" textLength="63.6" lengthAdjust="spacingAndGlyphs">name. The</text>
+<text x="678.0" y="339" class="qt" font-size="13" font-weight="400" textLength="61.7" lengthAdjust="spacingAndGlyphs">address is</text>
+<text x="678.0" y="357" class="qt" font-size="13" font-weight="400" textLength="68.1" lengthAdjust="spacingAndGlyphs">never read.</text>
+<rect x="294" y="410" width="242" height="100" rx="8" class="new"/>
+<text x="308.0" y="436" class="tx" font-size="14" font-weight="600" textLength="73.7" lengthAdjust="spacingAndGlyphs">Not named</text>
+<text x="308.0" y="457" class="qt" font-size="13" font-weight="400" textLength="168.5" lengthAdjust="spacingAndGlyphs">Keeps id and count, marked</text>
+<text x="308.0" y="475" class="qt" font-size="13" font-weight="400" textLength="156.6" lengthAdjust="spacingAndGlyphs">“name not read”, and says</text>
+<text x="308.0" y="493" class="qt" font-size="13" font-weight="400" textLength="134.5" lengthAdjust="spacingAndGlyphs">how to get the names.</text>
+<rect x="294" y="540" width="242" height="104" rx="8" class="soft"/>
+<text x="308.0" y="566" class="tx mono" font-size="14" font-weight="600" textLength="109.6" lengthAdjust="spacingAndGlyphs">update_basket</text>
+<text x="308.0" y="587" class="qt" font-size="13" font-weight="400" textLength="123.5" lengthAdjust="spacingAndGlyphs">Checks every option</text>
+<text x="308.0" y="605" class="qt" font-size="13" font-weight="400" textLength="104.3" lengthAdjust="spacingAndGlyphs">against the menu</text>
+<text x="308.0" y="623" class="qt" font-size="13" font-weight="400" textLength="139.7" lengthAdjust="spacingAndGlyphs">before it adds the dish.</text>
+<rect x="664" y="540" width="146" height="104" rx="8" class="soft"/>
+<text x="678.0" y="566" class="tx" font-size="14" font-weight="600" textLength="101.8" lengthAdjust="spacingAndGlyphs">Wolt: the menu</text>
+<text x="678.0" y="587" class="qt" font-size="13" font-weight="400" textLength="83.9" lengthAdjust="spacingAndGlyphs">What the dish</text>
+<text x="678.0" y="605" class="qt" font-size="13" font-weight="400" textLength="75.7" lengthAdjust="spacingAndGlyphs">offers today.</text>
+<path d="M166 146L294 146M287.9 142.6L294 146L287.9 149.4" class="ln"/>
+<text x="194.8" y="138" class="qt" font-size="12" font-weight="400" textLength="70.5" lengthAdjust="spacingAndGlyphs">past orders?</text>
+<path d="M536 134L664 134M657.9 130.6L664 134L657.9 137.4" class="ln"/>
+<text x="561.3" y="126" class="qt" font-size="12" font-weight="400" textLength="77.3" lengthAdjust="spacingAndGlyphs">latest orders?</text>
+<path d="M664 188L536 188M542.1 191.4L536 188L542.1 184.6" class="ln"/>
+<text x="558.7" y="180" class="qt" font-size="12" font-weight="400" textLength="82.7" lengthAdjust="spacingAndGlyphs">ids and counts</text>
+<path d="M536 296L664 296M657.9 292.6L664 296L657.9 299.4" class="lb"/>
+<text x="562.3" y="288" class="qt" font-size="12" font-weight="400" textLength="75.5" lengthAdjust="spacingAndGlyphs">the order’s id</text>
+<path d="M664 348L536 348M542.1 351.4L536 348L542.1 344.6" class="lb"/>
+<text x="560.6" y="340" class="qt" font-size="12" font-weight="400" textLength="78.8" lengthAdjust="spacingAndGlyphs">names, prices</text>
+<path d="M294 328L166 328M172.1 331.4L166 328L172.1 324.6" class="lb"/>
+<text x="186.4" y="305" class="qt" font-size="12" font-weight="400" textLength="87.3" lengthAdjust="spacingAndGlyphs">each option: id,</text>
+<text x="177.3" y="320" class="qt" font-size="12" font-weight="400" textLength="105.4" lengthAdjust="spacingAndGlyphs">name, count, price</text>
+<path d="M294 472L166 472M172.1 475.4L166 472L172.1 468.6" class="lb"/>
+<text x="209.5" y="449" class="qt" font-size="12" font-weight="400" textLength="41.0" lengthAdjust="spacingAndGlyphs">ids and</text>
+<text x="193.8" y="464" class="qt" font-size="12" font-weight="400" textLength="72.3" lengthAdjust="spacingAndGlyphs">counts alone</text>
+<path d="M166 576L294 576M287.9 572.6L294 576L287.9 579.4" class="lb"/>
+<text x="194.1" y="553" class="qt" font-size="12" font-weight="400" textLength="71.8" lengthAdjust="spacingAndGlyphs">the same ids</text>
+<text x="198.6" y="568" class="qt" font-size="12" font-weight="400" textLength="62.7" lengthAdjust="spacingAndGlyphs">and counts</text>
+<path d="M536 576L664 576M657.9 572.6L664 576L657.9 579.4" class="ln"/>
+<text x="574.3" y="568" class="qt" font-size="12" font-weight="400" textLength="51.5" lengthAdjust="spacingAndGlyphs">the dish?</text>
+<path d="M664 622L536 622M542.1 625.4L536 622L542.1 618.6" class="ln"/>
+<text x="570.5" y="614" class="qt" font-size="12" font-weight="400" textLength="59.0" lengthAdjust="spacingAndGlyphs">its options</text>
+<path d="M294 628L166 628M172.1 631.4L166 628L172.1 624.6" class="ln"/>
+<text x="187.6" y="605" class="qt" font-size="12" font-weight="400" textLength="84.9" lengthAdjust="spacingAndGlyphs">added, or what</text>
+<text x="192.7" y="620" class="qt" font-size="12" font-weight="400" textLength="74.5" lengthAdjust="spacingAndGlyphs">no longer fits</text>
+<path d="M334 220L334 256M337.4 249.9L334 256L330.6 249.9" class="lb"/>
+<text x="346.0" y="242" class="qt" font-size="12" font-weight="400" textLength="109.0" lengthAdjust="spacingAndGlyphs">orders with options</text>
+<path d="M334 374L334 410M337.4 403.9L334 410L330.6 403.9" class="lr"/>
+<text x="346.0" y="396" class="red" font-size="12" font-weight="400" textLength="131.5" lengthAdjust="spacingAndGlyphs">no answer, or no match</text>
+<circle cx="166" cy="146" r="5" class="dot" style="animation-name:d4"/>
+<rect x="291" y="81" width="248" height="142" rx="11" class="glow" style="animation-name:g5"/>
+<circle cx="536" cy="134" r="5" class="dot" style="animation-name:d6"/>
+<rect x="661" y="81" width="152" height="142" rx="11" class="glow" style="animation-name:g7"/>
+<circle cx="664" cy="188" r="5" class="dot" style="animation-name:d8"/>
+<circle cx="334" cy="220" r="5" class="dot" style="animation-name:d9"/>
+<rect x="291" y="253" width="248" height="124" rx="11" class="glow" style="animation-name:g10"/>
+<circle cx="536" cy="296" r="5" class="dot" style="animation-name:d11"/>
+<rect x="661" y="253" width="152" height="124" rx="11" class="glow" style="animation-name:g12"/>
+<circle cx="664" cy="348" r="5" class="dot" style="animation-name:d13"/>
+<circle cx="294" cy="328" r="5" class="dot" style="animation-name:d14"/>
+<circle cx="166" cy="576" r="5" class="dot" style="animation-name:d15"/>
+<rect x="291" y="537" width="248" height="110" rx="11" class="glow" style="animation-name:g16"/>
+<circle cx="536" cy="576" r="5" class="dot" style="animation-name:d17"/>
+<rect x="661" y="537" width="152" height="110" rx="11" class="glow" style="animation-name:g18"/>
+<circle cx="664" cy="622" r="5" class="dot" style="animation-name:d19"/>
+<circle cx="294" cy="628" r="5" class="dot" style="animation-name:d20"/>
+<circle cx="536" cy="296" r="5" class="dot" style="animation-name:d21"/>
+<rect x="661" y="253" width="152" height="124" rx="11" class="glowr" style="animation-name:g22"/>
+<circle cx="334" cy="374" r="5" class="dotr" style="animation-name:d23"/>
+<rect x="291" y="407" width="248" height="106" rx="11" class="glow" style="animation-name:g24"/>
+<circle cx="294" cy="472" r="5" class="dot" style="animation-name:d25"/>
+<rect x="456" y="75" width="65" height="18" rx="9" class="tag"/>
+<text x="463.0" y="88.2" class="blue" font-size="12" font-weight="600" textLength="51.0" lengthAdjust="spacingAndGlyphs">changed</text>
+<rect x="484" y="247" width="39" height="18" rx="9" class="tag"/>
+<text x="491.0" y="260.2" class="blue" font-size="12" font-weight="600" textLength="24.2" lengthAdjust="spacingAndGlyphs">new</text>
+<rect x="758" y="247" width="39" height="18" rx="9" class="tag"/>
+<text x="765.0" y="260.2" class="blue" font-size="12" font-weight="600" textLength="24.2" lengthAdjust="spacingAndGlyphs">new</text>
+<rect x="484" y="401" width="39" height="18" rx="9" class="tag"/>
+<text x="491.0" y="414.2" class="blue" font-size="12" font-weight="600" textLength="24.2" lengthAdjust="spacingAndGlyphs">new</text>
+</svg>
