@@ -130,6 +130,7 @@ const (
 	lineUnreadable = "The options chosen on this dish cannot be read, which does not mean there were none: see the Wolt app for them."
 	noNames        = "The names of some chosen options could not be read; " + namesToday
 	pastNames      = "The names of the chosen options were not read: too many orders have options for one answer. Ask for fewer orders at a time, or " + namesToday
+	noPrices       = "The prices of some chosen options are not shown: see the Wolt app for them."
 	namesToday     = "item_options with this order's store and the item id names those still on the menu."
 )
 
@@ -202,11 +203,11 @@ func nameOptions(ctx context.Context, d *Deps, tok string, orders []wolt.Order, 
 			continue
 		}
 		read++
-		dishes, err := d.Wolt.OrderedDishes(ctx, tok, o.ID)
+		dishes, err := d.Wolt.OrderedDishes(ctx, tok, o)
 		if stopsOrders(err) {
 			return err
 		}
-		unnamed := false
+		unnamed, unpriced := false, false
 		for j, l := range o.Items {
 			if len(l.Options) == 0 {
 				continue
@@ -218,9 +219,15 @@ func nameOptions(ctx context.Context, d *Deps, tok string, orders []wolt.Order, 
 				continue
 			}
 			v.Items[j].Options = chosenView(l.Options, &wolt.Item{Groups: dishes[at].Groups})
+			unpriced = unpriced || slices.ContainsFunc(v.Items[j].Options, func(g chosenGroup) bool {
+				return slices.ContainsFunc(g.Picks, func(p chosenPick) bool { return p.Price == nil })
+			})
 		}
 		if unnamed {
 			v.note(noNames)
+		}
+		if unpriced {
+			v.note(noPrices)
 		}
 	}
 	return nil

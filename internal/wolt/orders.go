@@ -1,6 +1,7 @@
 package wolt
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -190,9 +191,10 @@ type OrderedDish struct {
 }
 
 // OrderedDishes reads from an order's own page the names and prices of its options, which the order list leaves
-// out. A line whose options cannot be read whole is not among them.
-func (c *Client) OrderedDishes(ctx context.Context, tok, id string) ([]OrderedDish, error) {
-	if err := CheckID(id); err != nil {
+// out. A line whose options cannot be read whole is not among them. o is the order as the list gave it: its
+// currency stands in where the page names none.
+func (c *Client) OrderedDishes(ctx context.Context, tok string, o Order) ([]OrderedDish, error) {
+	if err := CheckID(o.ID); err != nil {
 		return nil, err
 	}
 	// The answer also has the address, a phone number and the person's comment, which are not to be read.
@@ -204,17 +206,17 @@ func (c *Client) OrderedDishes(ctx context.Context, tok, id string) ([]OrderedDi
 			Options json.RawMessage `json:"options"`
 		} `json:"items"`
 	}
-	err := c.Do(ctx, Request{Method: http.MethodGet, Host: HostConsumer, Path: "/order-tracking-api/v1/order_history/purchase/" + id, Token: tok}, &out)
+	err := c.Do(ctx, Request{Method: http.MethodGet, Host: HostConsumer, Path: "/order-tracking-api/v1/order_history/purchase/" + o.ID, Token: tok}, &out)
 	if err != nil {
 		return nil, err
 	}
-	if out.ID != id {
+	if out.ID != o.ID {
 		return nil, &shapeError{"the answer has an unexpected shape"}
 	}
 	var dishes []OrderedDish
 	for _, i := range out.Items {
 		chosen, unreadable := orderedOptions(i.Options)
-		groups, named := orderedGroups(i.Options, out.Currency)
+		groups, named := orderedGroups(i.Options, cmp.Or(out.Currency, o.Currency))
 		if !unreadable && named {
 			dishes = append(dishes, OrderedDish{ItemID: i.ID, Chosen: chosen, Groups: groups})
 		}

@@ -728,3 +728,40 @@ func TestSlowOptionNamesDoNotHoldUpTheAnswer(t *testing.T) {
 		t.Fatalf("out %+v, %v, %v", out, err, ctx.Err())
 	}
 }
+
+// swapped answers for a dishWorld as the dev Wolt would, with old replaced by now in what is under path.
+func swapped(srv **devwolt.Server, path, old, now string) func(http.ResponseWriter, *http.Request) bool {
+	return func(w http.ResponseWriter, r *http.Request) bool {
+		if !strings.HasPrefix(r.URL.Path, path) {
+			return false
+		}
+		rec := httptest.NewRecorder()
+		(*srv).ServeHTTP(rec, r)
+		_, _ = w.Write(bytes.ReplaceAll(rec.Body.Bytes(), []byte(old), []byte(now)))
+		return true
+	}
+}
+
+func TestAnOptionPriceWithoutACurrencyTakesTheListsAndAMissingPriceIsSaid(t *testing.T) {
+	t.Parallel()
+	for name, tc := range map[string]struct {
+		old, now string
+		priced   bool
+	}{
+		"no currency on the page": {`"currency":"EUR"`, `"currency":""`, true},
+		"no price on an option":   {`"price":23000`, `"price":null`, false},
+	} {
+		var e basketEnv
+		var srv *devwolt.Server
+		e, srv, _ = dishWorld(t, swapped(&srv, purchasePage, tc.old, tc.now))
+		out, _, err := orderHistory(t.Context(), e.c, historyIn{})
+		if err != nil {
+			t.Fatal(err)
+		}
+		o := out.(historyOut).Orders[0]
+		cheese := o.Items[0].Options[2].Picks[0]
+		if cheese.Untrusted == nil || cheese.Untrusted.Name != "Extra cheese" || (cheese.Price != nil) != tc.priced || strings.Contains(o.Problem, "price") == tc.priced {
+			t.Errorf("%s: cheese %+v, problem %q", name, cheese, o.Problem)
+		}
+	}
+}

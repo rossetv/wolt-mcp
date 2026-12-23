@@ -275,7 +275,7 @@ func TestOrderedDishesNamesAndPricesWhatWasChosen(t *testing.T) {
 		}
 		_, _ = w.Write(answer)
 	})
-	dishes, err := c.OrderedDishes(context.Background(), "tok", bowlOrderID)
+	dishes, err := c.OrderedDishes(context.Background(), "tok", Order{ID: bowlOrderID})
 	if err != nil || len(dishes) != 1 || dishes[0].ItemID != "8d1a791cf21e2e59e70053d3" || len(dishes[0].Groups) != 2 {
 		t.Fatalf("dishes = %+v, %v", dishes, err)
 	}
@@ -299,7 +299,7 @@ func TestOrderedDishesLeavesOutALineItCannotNameWhole(t *testing.T) {
 		c := testClient(t, func(w http.ResponseWriter, _ *http.Request) {
 			_, _ = w.Write([]byte(`{"order_id":"` + bowlOrderID + `","currency":"EUR","items":[{"id":"a","options":[` + options + `]}]}`))
 		})
-		dishes, err := c.OrderedDishes(context.Background(), "tok", bowlOrderID)
+		dishes, err := c.OrderedDishes(context.Background(), "tok", Order{ID: bowlOrderID})
 		if err != nil || len(dishes) != want {
 			t.Errorf("%s: %+v, %v", options, dishes, err)
 		}
@@ -317,10 +317,10 @@ func TestOrderedDishesOfAnotherOrderOrABadIDAreRefused(t *testing.T) {
 		_, _ = w.Write([]byte(`{"order_id":"` + bowlOrderID + `","items":[]}`))
 	})
 	var shape *shapeError
-	if _, err := c.OrderedDishes(context.Background(), "tok", doneID); !errors.As(err, &shape) {
+	if _, err := c.OrderedDishes(context.Background(), "tok", Order{ID: doneID}); !errors.As(err, &shape) {
 		t.Errorf("another order: err = %v", err)
 	}
-	if _, err := c.OrderedDishes(context.Background(), "tok", "../x"); !errors.Is(err, ErrInvalidID) {
+	if _, err := c.OrderedDishes(context.Background(), "tok", Order{ID: "../x"}); !errors.Is(err, ErrInvalidID) {
 		t.Errorf("bad id: err = %v", err)
 	}
 }
