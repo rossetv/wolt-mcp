@@ -60,6 +60,9 @@ var refusals = map[string]bool{
 	"invalid_grant": true, "invalid_token": true, "expired_token": true, "token_expired": true,
 }
 
+// invalidCredentials is the error_code of the 401 Wolt gives a token it no longer accepts.
+const invalidCredentials = 126
+
 func (c *Client) tokenCall(ctx context.Context, form url.Values) (Tokens, error) {
 	if c.err != nil {
 		return Tokens{}, c.err
@@ -94,8 +97,10 @@ func (c *Client) tokenCall(ctx context.Context, form url.Values) (Tokens, error)
 	if resp.StatusCode == http.StatusBadRequest || resp.StatusCode == http.StatusUnauthorized {
 		var e struct {
 			Error string `json:"error"`
+			Code  int    `json:"error_code"`
 		}
-		if json.Unmarshal(raw, &e) == nil && refusals[e.Error] {
+		if json.Unmarshal(raw, &e) == nil &&
+			(refusals[e.Error] || resp.StatusCode == http.StatusUnauthorized && e.Code == invalidCredentials) {
 			return Tokens{}, ErrSignedOut
 		}
 	}

@@ -77,6 +77,7 @@ func TestExchangeSignInTokenSendsEmailLoginGrant(t *testing.T) {
 
 func TestRefusalIsSignedOutAndEverythingElseIsTransient(t *testing.T) {
 	grant := fixture(t, "auth_invalid_grant.json")
+	credentials := fixture(t, "auth_invalid_credentials.json")
 	cases := []struct {
 		name      string
 		status    int
@@ -86,6 +87,9 @@ func TestRefusalIsSignedOutAndEverythingElseIsTransient(t *testing.T) {
 		{"400 invalid_grant", 400, grant, true},
 		{"401 invalid_grant", 401, grant, true},
 		{"400 invalid_token", 400, `{"error":"invalid_token"}`, true},
+		{"401 invalid credentials", 401, credentials, true},
+		{"400 invalid credentials", 400, credentials, false},
+		{"401 other error_code", 401, `{"error_code":1,"msg":"nope"}`, false},
 		{"400 other error", 400, `{"error":"invalid_request"}`, false},
 		{"401 no json", 401, `<html>nope</html>`, false},
 		{"403 firewall", 403, grant, false},
