@@ -116,12 +116,15 @@ func TestItemOptionsThatCannotBeReadAreMarkedAndNeverGuessed(t *testing.T) {
 	}
 }
 
-func TestItemStandardOptionIsDecidedByTheGroupType(t *testing.T) {
+func TestItemStandardOptionNeedsAChoiceOfExactlyOne(t *testing.T) {
 	for name, tc := range map[string]struct{ old, new, want string }{
 		"choice":                        {`"type":"choice"`, `"type":"choice"`, "v"},
 		"multi_choice with one pick":    {`"type":"choice"`, `"type":"multi_choice"`, ""},
 		"default that is not offered":   {`"default_value":"v"`, `"default_value":"gone"`, ""},
 		"default of an unexpected form": {`"default_value":"v"`, `"default_value":7`, ""},
+		"a choice that may be skipped":  {`"min":1`, `"min":0`, ""},
+		"a choice of exactly two":       {`"min":1,"max":1`, `"min":2,"max":2`, ""},
+		"a choice of one to three":      {`"max":1`, `"max":3`, ""},
 	} {
 		d := answer(t, tc.old, tc.new)[0]
 		if len(d.Groups) != 1 || d.Groups[0].Standard != tc.want {

@@ -79,7 +79,8 @@ func optionGroups(bindings []json.RawMessage, values map[string]*rawValues, cur 
 			return nil, false
 		}
 		var standard string
-		if v.Type == "choice" && json.Unmarshal(v.Default, &standard) != nil {
+		// Outside a pick of exactly one, a default could add a paid option nobody asked for.
+		if v.Type != "choice" || g.Min != 1 || g.Max != 1 || json.Unmarshal(v.Default, &standard) != nil {
 			standard = ""
 		}
 		ids := map[string]bool{}
