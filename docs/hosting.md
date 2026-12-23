@@ -45,7 +45,7 @@ Every order carries a device id, by which Wolt's payment check knows a browser. 
 
 > Paste it only from a browser where you use this same Wolt account. Orders from this server and from that browser then look like one device to Wolt's payment check, so its distrust of one reaches the other.
 
-**Forget device id** goes back to the server's own. Linking Wolt again also forgets yours, as the account may be another one, and makes a new web client id, which Wolt's web app uses to tell one browser from another.
+**Forget device id** goes back to the server's own. Linking Wolt again also forgets yours, as the account may be another one, and makes a new web client id, which Wolt's web app uses to tell one browser from another. Unlinking forgets yours too, while the recorded browser and the client id stay until the account is deleted.
 
 The recorded browser and these ids are kept in your saved account, encrypted like the rest of it. They are never logged, shown to Claude or used for another person.
 
