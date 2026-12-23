@@ -65,3 +65,25 @@ func TestQuoteGivesNoBillForAnOptionThatCannotBePricedAndSaysWhich(t *testing.T)
 		t.Errorf("%+v %+v", u, u.Check.Problem)
 	}
 }
+
+func TestQuoteBillsTwoLinesOfOneDishWithDifferentChoices(t *testing.T) {
+	t.Parallel()
+	e := newEnv(t)
+	ctx := context.Background()
+	if _, _, err := Update(ctx, e.c, e.tok, "a", venue, []Line{
+		{ItemID: comboID, Quantity: 1, Options: devMeal(sprite)}, {ItemID: comboID, Quantity: 2, Options: devMeal(cola)}}); err != nil {
+		t.Fatal(err)
+	}
+	bill, err := Quote(ctx, e.c, e.tok, e.basket(t), home)
+	if err != nil || !bill.Priced {
+		t.Fatalf("%v %+v", err, bill)
+	}
+	asked := e.fake.Checkouts()
+	got := string(asked[len(asked)-1])
+	for _, want := range []string{`"id":"` + sprite + `","count":1,"price":0`, `"id":"` + cola + `","count":1,"price":0`,
+		`"end_amount":430000`, `"end_amount":860000`} {
+		if !strings.Contains(got, want) {
+			t.Errorf("no %s in %s", want, got)
+		}
+	}
+}

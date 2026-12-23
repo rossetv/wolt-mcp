@@ -106,7 +106,9 @@ func Quote(ctx context.Context, c *wolt.Client, tok string, b wolt.Basket, addr 
 	for _, l := range b.Items {
 		ids = append(ids, l.ID)
 	}
-	items, err := c.ItemsByID(ctx, tok, b.Slug, b.Currency, ids)
+	// An item asked for twice comes back with its option lists twice, which reads as unreadable.
+	slices.Sort(ids)
+	items, err := c.ItemsByID(ctx, tok, b.Slug, b.Currency, slices.Compact(ids))
 	if err != nil {
 		if fatal(ctx, err) {
 			return bill, err
