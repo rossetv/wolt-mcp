@@ -17,7 +17,7 @@ import (
 func registerBasket(r *registry) {
 	readTool(r, "view_baskets",
 		"Show the person's open Wolt baskets, or one store's: each line with its line id and chosen options "+
-			"(price is what one adds; a group's free_picks cost nothing), Wolt's exact bill for delivery to the chosen address, "+
+			"(price is what one adds before free picks; a group's free_picks cost nothing), Wolt's exact bill for delivery to the chosen address, "+
 			"Wolt's notes, how much more would spare the small order fee, and a link that opens the store in the Wolt app. "+
 			"Tell the person when a line has price_changed or price_unknown. "+
 			"A basket under that amount can still be ordered: Wolt adds the fee to the bill. "+
