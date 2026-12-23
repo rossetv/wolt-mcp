@@ -6,7 +6,7 @@ import (
 	"sort"
 )
 
-// PurchaseDryRun builds the body Purchase would send and sends nothing.
+// PurchaseDryRun builds the body for r as given and sends nothing. Unlike Purchase, it leaves an empty Browser empty.
 func (c *Client) PurchaseDryRun(r PurchaseRequest) ([]byte, error) {
 	b, err := c.purchaseBody(r)
 	if err != nil {
