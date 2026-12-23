@@ -287,6 +287,7 @@ func (s *Server) orderTracking(w http.ResponseWriter, id string) {
 }
 
 // orderPurchase answers one order as Wolt's own order history shows it, with the names and prices of its options.
+// As at Wolt, it can have a line that the order list does not: here the bag, which comes first.
 func (s *Server) orderPurchase(w http.ResponseWriter, id string) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -294,7 +295,7 @@ func (s *Server) orderPurchase(w http.ResponseWriter, id string) {
 		if o.id != id {
 			continue
 		}
-		items := []any{}
+		items := []any{map[string]any{"id": bagID, "name": "Bag", "count": 1, "price": bagFee, "end_amount": bagFee, "options": []any{}}}
 		for _, l := range o.lines {
 			items = append(items, map[string]any{"id": l.ID, "name": l.Name, "count": l.Count, "price": o.venue.item(l.ID).price,
 				"end_amount": *l.Price, "options": o.venue.chosen(l)})

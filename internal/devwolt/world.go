@@ -10,6 +10,7 @@ const (
 	userID    = "2c1432543ea69e3d9e17e790"
 	addressID = "927c76a4ada7c8ed0fa75d89"
 	cardID    = "b540271217ffaf7e498eea3899c144bc"
+	bagID     = "4d6b8e02f1a97c35e8d0b246"
 
 	orderMinimum = 1000 // minor units; a basket below it pays the small order fee
 	deliveryFee  = 249
