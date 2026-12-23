@@ -41,7 +41,7 @@ The server still connects differently from a browser, so a careful check can tel
 
 ### Device id (optional)
 
-Every order carries a device id, by which Wolt's payment check knows a browser. The server makes one for each Wolt login. Where ordering is on, you can instead give it the one from your own browser: in the developer tools, open the cookies of `wolt.com` and copy the value of `ravelinDeviceId`, which looks like `rjs-00000000-0000-4000-8000-000000000001`. Paste it in the Browser section, under "Optional: paste the `ravelinDeviceId` cookie from a browser where you order on Wolt."
+Every order carries a device id, by which Wolt's payment check knows a browser. The server makes one for each Wolt login. Where ordering is on, you can instead give it the one from your own browser: in the developer tools, open the cookies of `wolt.com` and copy the value of `ravelinDeviceId`, which looks like `rjs-00000000-0000-4000-8000-000000000001`. Paste it in the Browser section, under "Optional: paste the `ravelinDeviceId` cookie from a browser where you order on Wolt." The id belongs to that browser, so take it from the one the Browser section records; when you visit from another, the page says "You are in a different browser, or a newer version of this one, right now."
 
 > Paste it only from a browser where you use this same Wolt account. Orders from this server and from that browser then look like one device to Wolt's payment check, so its distrust of one reaches the other.
 
