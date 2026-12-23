@@ -188,3 +188,11 @@ func TestMergeLeavesAWeighedLineWithOptionsAsItWas(t *testing.T) {
 		t.Errorf("%+v", lines)
 	}
 }
+
+func TestAnOptionOffTheMenuIsNotGivenTheNameOfThePickBeforeIt(t *testing.T) {
+	t.Parallel()
+	_, p := Price(combo, choose(in("side", "fries"), in("drink", "cola"), in("extras", "cheese", "gone")))
+	if p == nil || p.Kind != UnknownOption || p.Option != "gone" || p.OptionName != "" || p.GroupName == "" {
+		t.Errorf("problem = %+v", p)
+	}
+}

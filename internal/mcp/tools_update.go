@@ -305,8 +305,13 @@ func lineResultOf(o shop.Outcome, currency string) lineResult {
 			r.Result = fmt.Sprintf(r.Result, p.Limit)
 		}
 		r.Group, r.Option = shortened(p.Group), shortened(p.Option)
+		// Ids only: the names are the store's text, and an option that is gone has none.
 		if r.Group != "" {
-			r.Result += " (group " + r.Group + ")"
+			at := "group " + r.Group
+			if r.Option != "" {
+				at += ", option " + r.Option
+			}
+			r.Result += " (" + at + ")"
 		}
 		if p.GroupName != "" || p.OptionName != "" {
 			r.Untrusted = &problemNames{Group: shortened(p.GroupName), Option: shortened(p.OptionName)}
