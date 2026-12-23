@@ -254,6 +254,10 @@ func (p *Preparer) build(ctx context.Context, tok, account string, v shop.Venue,
 	if err != nil {
 		return Quote{}, &StepError{"the bill", err}
 	}
+	// Before the refusals for a missing bill: a line that cannot be priced is why there is none.
+	if err := changedLines(bill.Basket.Items, bill.Items); err != nil {
+		return Quote{}, err
+	}
 	if !bill.Priced {
 		if bill.Err != nil {
 			return Quote{}, &StepError{"the bill", bill.Err}
@@ -364,7 +368,13 @@ func purchaseItems(b wolt.Basket, items []wolt.Item, lang string) ([]wolt.Purcha
 			}
 		}
 		if len(l.Options) > 0 {
-			if err := json.Unmarshal(l.Options, &pi.Options); err != nil {
+			chosen, err := wolt.ParseChoices(l.Options)
+			options := l.Options
+			// A basket read gives no option prices; the order carries the ones the bill was asked with.
+			if err == nil && len(chosen) > 0 {
+				options, err = chosen.PricedWithDeposits(it.Groups)
+			}
+			if err != nil || json.Unmarshal(options, &pi.Options) != nil {
 				return nil, refuse("the options of %s could not be read", named("item", l.ID))
 			}
 		}

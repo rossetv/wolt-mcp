@@ -9,6 +9,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"errors"
+	"slices"
 	"sort"
 	"sync"
 	"time"
@@ -76,6 +77,10 @@ type Quote struct {
 // Fingerprint summarises what a person is agreeing to: the lines, every fee and total, the card
 // and the address (its id, name, position and the Wolt login it is saved in), and the notices and restrictions that are ticked on the person's behalf. Two equal fingerprints mean the order is as it was shown.
 func Fingerprint(b shop.Bill, cardID string, addr wolt.Address, acks []string) string {
+	lines := slices.Clone(b.Basket.Items)
+	for i := range lines {
+		lines[i].Options, _ = json.Marshal(comparableOptions(lines[i].Options)) // a string cannot fail
+	}
 	h := sha256.New()
 	enc := json.NewEncoder(h)
 	_ = enc.Encode(struct {
@@ -88,7 +93,7 @@ func Fingerprint(b shop.Bill, cardID string, addr wolt.Address, acks []string) s
 		User            string
 		Lat, Lon        float64
 		Acks            []string
-	}{b.Basket.VenueID, b.Basket.Currency, b.Basket.Items, b.Checkout.Rows, b.Checkout.Total,
+	}{b.Basket.VenueID, b.Basket.Currency, lines, b.Checkout.Rows, b.Checkout.Total,
 		b.Checkout.Payable, cardID, addr.ID, addr.Name, addr.UserID, addr.Lat, addr.Lon, acks})
 	return hex.EncodeToString(h.Sum(nil))
 }

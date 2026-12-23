@@ -1177,7 +1177,7 @@ func TestABasketWhoseOptionsChangedWhileItWasOrderedIsKept(t *testing.T) {
 	q := w.milkOrder(t)
 	w.beforeSend = func() {
 		l := q.Bill.Basket.Items[0].WriteLine()
-		l.Options = json.RawMessage(`[{"id":"x"}]`)
+		l.Options = json.RawMessage(`[{"id":"x","values":[{"id":"y","count":1}]}]`)
 		if err := w.c.WriteBasket(context.Background(), w.acc.tok, northside, "EUR", []wolt.WriteLine{l}); err != nil {
 			t.Error(err)
 		}
@@ -1280,7 +1280,7 @@ func TestALineTheDetailsDoNotFullyTellIsNotTakenForTheOneOrdered(t *testing.T) {
 		"another":      {wolt.BasketItem{ID: rye, Count: 1}, false},
 		"more of it":   {wolt.BasketItem{ID: milk, Count: 2}, false},
 		"by weight":    {wolt.BasketItem{ID: milk, Count: 1, Weighted: &wolt.WeightedInfo{}}, false},
-		"with options": {wolt.BasketItem{ID: milk, Count: 1, Options: json.RawMessage(`[{"id":"x"}]`)}, false},
+		"with options": {wolt.BasketItem{ID: milk, Count: 1, Options: json.RawMessage(`[{"id":"x","values":[{"id":"y","count":1}]}]`)}, false},
 	} {
 		if got := holdsDetails(wolt.Basket{Items: []wolt.BasketItem{tc.line}}, details); got != tc.want {
 			t.Errorf("%s: %v", name, got)
