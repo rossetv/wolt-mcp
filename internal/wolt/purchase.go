@@ -58,9 +58,6 @@ type BrowserInfo struct {
 	UserAgent      string `json:"user_agent"`
 }
 
-var defaultBrowser = BrowserInfo{ColorDepth: 24, Language: "en-GB", ScreenHeight: 1080, ScreenWidth: 1920,
-	UserAgent: "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36"}
-
 // PurchaseRequest is what the person was shown and agreed to. Total, DeliveryPrice and BagFee come from the
 // checkout preview, so what is charged is what was shown.
 type PurchaseRequest struct {
@@ -76,8 +73,8 @@ type PurchaseRequest struct {
 	DeliveryPrice  int64
 	BagFee         *int64 // nil when the bill has none
 	CheckoutID     string
-	PreEstimate    string // the delivery estimate the checkout showed, such as "30-40"
-	Browser        BrowserInfo
+	PreEstimate    string      // the delivery estimate the checkout showed, such as "30-40"
+	Browser        BrowserInfo // empty: that of the context's identity
 
 	// Stop, once closed, keeps an order that has not left yet from being sent. One that has left goes on.
 	Stop <-chan struct{}
@@ -204,9 +201,6 @@ func (c *Client) purchaseBody(r PurchaseRequest) (purchaseBody, error) {
 	if r.Language == "" {
 		r.Language = c.lang
 	}
-	if r.Browser == (BrowserInfo{}) {
-		r.Browser = defaultBrowser
-	}
 	b := purchaseBody{
 		ClientNonce: r.Nonce, RavelinDeviceID: r.DeviceID, SignatureTime: dateField{r.At.UnixMilli()},
 		Language: r.Language, Currency: r.Currency, PreEstimate: r.PreEstimate,
@@ -258,6 +252,11 @@ func (c *Client) Purchase(ctx context.Context, tok string, r PurchaseRequest) Ou
 	if c.err != nil {
 		return refused("the Wolt address is not usable")
 	}
+	// The body names the same browser as the headers.
+	if r.Browser == (BrowserInfo{}) {
+		r.Browser = c.identity(ctx).Browser
+		r.Browser.Language = c.orderLanguage(r.Browser.Language)
+	}
 	b, err := c.purchaseBody(r)
 	if err != nil {
 		return refused(err.Error())
@@ -288,7 +287,8 @@ func (c *Client) Purchase(ctx context.Context, tok string, r PurchaseRequest) Ou
 		}
 	}
 	var raw json.RawMessage
-	err = c.Do(ctx, Request{Method: http.MethodPost, Host: HostRestaurant, Path: "/v2/purchases", Body: b, Token: tok, last: stopped}, &raw)
+	err = c.Do(ctx, Request{Method: http.MethodPost, Host: HostRestaurant, Path: "/v2/purchases", Body: b, Token: tok,
+		checkoutSDK: true, cut: []string{b.RavelinDeviceID}, last: stopped}, &raw)
 	if errors.Is(err, errStopping) {
 		return refused(err.Error())
 	}

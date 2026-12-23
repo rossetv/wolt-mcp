@@ -47,11 +47,11 @@
   "browser_info": {
     "color_depth": 24,
     "java_enabled": false,
-    "language": "en-GB",
+    "language": "en",
     "screen_height": 1080,
     "screen_width": 1920,
-    "time_zone_offset": 0,
-    "user_agent": "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36"
+    "time_zone_offset": -120,
+    "user_agent": "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/159.0.0.0 Safari/537.36"
   },
   "payment_links": {"return_url": "https://wolt.com/en/fin/helsinki/venue/example-store/checkout"},
   "delivery_info": {"id": {"$oid": "123456789abcdef012345678"}, "use_last_100m_address_picker": true},
