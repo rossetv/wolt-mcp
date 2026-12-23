@@ -501,6 +501,27 @@ func TestADeviceIDThatCannotBeSavedSaysSo(t *testing.T) {
 	wantNotice(t, g.post(t, "alex@example.com", "/device", saveDevice(deviceID)), "not_saved")
 }
 
+// A tab left open can post after the account was unlinked or its sign-in ended.
+func TestADeviceIDIsNotSavedOnAnAccountThatIsNotLinkedButCanStillBeForgotten(t *testing.T) {
+	t.Parallel()
+	for name, state := range map[string]accounts.State{"unlinked": accounts.NotLinked, "expired": accounts.Expired} {
+		g := deviceRig(t, nil)
+		rec := g.accs.recs[alex]
+		rec.State = state
+		g.accs.recs[alex] = rec
+		has(t, g.after(t, "/device", saveDevice(deviceID)), true, "Nothing was saved: your Wolt account is not linked.")
+		if p := g.accs.recs[alex].Pasted; p != nil {
+			t.Errorf("%s: saved %+v", name, p)
+		}
+		rec.Pasted = &accounts.PastedDevice{ID: deviceID, SavedAt: noon}
+		g.accs.recs[alex] = rec
+		wantNotice(t, g.post(t, "alex@example.com", "/device", url.Values{"do": {"forget"}}), "device_forgotten")
+		if p := g.accs.recs[alex].Pasted; p != nil {
+			t.Errorf("%s: still saved: %+v", name, p)
+		}
+	}
+}
+
 func TestWithOrderingOffNoDeviceIDIsAskedForOrSaved(t *testing.T) {
 	t.Parallel()
 	g := linkedRig(t, false, fakeChoices{}, accounts.Settings{})

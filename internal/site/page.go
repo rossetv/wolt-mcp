@@ -22,6 +22,7 @@ var notices = map[string]string{
 	"device_saved":       "Orders now carry the device id of your browser.",
 	"device_bad":         "That is not a ravelinDeviceId cookie value, so nothing was saved.",
 	"device_forgotten":   "Orders carry an id made on this server again.",
+	"device_unlinked":    "Nothing was saved: your Wolt account is not linked.",
 	"bad_link":           "That is not a Wolt sign-in link. Copy the link from the email exactly as it is, without opening it.",
 	"bad_cookie":         "That is not a Wolt cookie value. Copy the value of the __wrtoken cookie exactly as it is.",
 	"link_refused":       "Wolt refused that sign-in. Get a new sign-in link, or copy the cookie again, and try again.",
@@ -54,6 +55,8 @@ func (s *Site) noticeFor(code string, rec accounts.Record) string {
 		fits = linked && s.cfg.Ordering && rec.Pasted != nil
 	case "device_forgotten":
 		fits = linked && rec.Pasted == nil
+	case "device_unlinked":
+		fits = !linked
 	case "needs_limit":
 		fits = linked && s.cfg.Ordering && rec.Settings.Ordering && rec.Settings.Limit == nil
 	case "order_held":

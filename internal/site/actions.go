@@ -77,10 +77,18 @@ func (s *Site) HandleActions(l Linker, st Settings) {
 		default:
 			return "needs_choice", nil
 		}
-		if err := st.Update(id, func(rec *accounts.Record) error {
+		err := st.Update(id, func(rec *accounts.Record) error {
+			// A tab left open can post after the link is gone; forgetting always works.
+			if pasted != nil && rec.State != accounts.Linked {
+				return accounts.ErrNotLinked
+			}
 			rec.Pasted = pasted
 			return nil
-		}); err != nil {
+		})
+		switch {
+		case errors.Is(err, accounts.ErrNotLinked):
+			return "device_unlinked", err
+		case err != nil:
 			return "not_saved", err
 		}
 		return notice, nil
