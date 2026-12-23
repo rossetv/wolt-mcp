@@ -433,7 +433,7 @@ func TestPurchaseKeepsTheOrderIdOfAnUnclearStatus(t *testing.T) {
 }
 
 // sent buys once as the context's browser and returns each call's headers and the purchase's body.
-func sent(t *testing.T, ctx context.Context, r PurchaseRequest, status int, answer string) (map[string]http.Header, BrowserInfo, Outcome) {
+func sent(t *testing.T, ctx context.Context, r PurchaseRequest, status int, answer string, opts ...Option) (map[string]http.Header, BrowserInfo, Outcome) {
 	t.Helper()
 	headers := map[string]http.Header{}
 	var body struct {
@@ -448,7 +448,7 @@ func sent(t *testing.T, ctx context.Context, r PurchaseRequest, status int, answ
 		_ = json.NewDecoder(req.Body).Decode(&body)
 		w.WriteHeader(status)
 		_, _ = w.Write([]byte(answer))
-	}, WithOrdering())
+	}, append(opts, WithOrdering())...)
 	o := c.Purchase(ctx, "tok", r)
 	return headers, body.Browser, o
 }

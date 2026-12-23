@@ -21,7 +21,8 @@ type Identity struct {
 
 type identityKey struct{}
 
-// WithIdentity makes every request made with the context go out as id.
+// WithIdentity makes every request made with the context go out as id. One with no user agent goes
+// out as the standard browser, under id's own ids.
 func WithIdentity(ctx context.Context, id Identity) context.Context {
 	return context.WithValue(ctx, identityKey{}, id)
 }
@@ -41,11 +42,16 @@ func Standard(at time.Time) Identity {
 }
 
 func (c *Client) identity(ctx context.Context) Identity {
-	if id, ok := ctx.Value(identityKey{}).(Identity); ok {
-		return id
+	id, ok := ctx.Value(identityKey{}).(Identity)
+	if !ok {
+		id.ClientID, id.SessionID = c.clientID, c.sessionID
 	}
-	id := Standard(c.now())
-	id.ClientID, id.SessionID = c.clientID, c.sessionID
+	// Without one, Go would send its own user agent.
+	if id.Browser.UserAgent == "" {
+		std := Standard(c.now())
+		std.ClientID, std.SessionID = id.ClientID, id.SessionID
+		return std
+	}
 	return id
 }
 
@@ -72,7 +78,7 @@ func (c *Client) setBrowser(h http.Header, id Identity, dest, mode string) {
 	if mode == "cors" {
 		h.Set("Origin", "https://wolt.com")
 	}
-	setIfAny(h, "User-Agent", id.Browser.UserAgent)
+	h.Set("User-Agent", id.Browser.UserAgent)
 	setIfAny(h, "Sec-Ch-Ua", id.Brands)
 	setIfAny(h, "Sec-Ch-Ua-Mobile", id.Mobile)
 	setIfAny(h, "Sec-Ch-Ua-Platform", id.Platform)

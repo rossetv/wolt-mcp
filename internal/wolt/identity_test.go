@@ -112,6 +112,41 @@ func TestABrowserThatSendsNoClientHintsGetsNone(t *testing.T) {
 	}
 }
 
+func TestAnIdentityWithNoUserAgentIsSentAsTheStandardBrowserWithItsOwnIds(t *testing.T) {
+	at := time.Date(2026, 1, 5, 12, 0, 0, 0, time.FixedZone("", 2*60*60))
+	clock := WithClock(func() time.Time { return at })
+	ctx := WithIdentity(context.Background(), Identity{
+		Browser: BrowserInfo{Language: "fi-FI", ScreenWidth: 800},
+		Brands:  `"Example";v="1"`, Mobile: "?1", Platform: `"Example OS"`,
+		ClientID: madeUpClientID, SessionID: madeUpSessionID,
+	})
+	std := Standard(at)
+	for name, call := range map[string]func(*Client, context.Context){
+		"a call":       func(c *Client, ctx context.Context) { _, _ = c.DeliveryInfo(ctx, "tok") },
+		"a token call": func(c *Client, ctx context.Context) { _, _ = c.Refresh(ctx, "refresh") },
+	} {
+		got := sentHeaders(t, ctx, call, clock)
+		if got.Get("User-Agent") != standardAgent || got.Get("Sec-Ch-Ua") != std.Brands ||
+			got.Get("Sec-Ch-Ua-Mobile") != std.Mobile || got.Get("Sec-Ch-Ua-Platform") != std.Platform {
+			t.Errorf("%s is not sent as the standard browser: %v", name, got)
+		}
+		if name == "a call" && (got.Get("X-Wolt-Web-Clientid") != madeUpClientID || got.Get("W-Wolt-Session-Id") != madeUpSessionID) {
+			t.Errorf("%s lost the identity's ids: %v", name, got)
+		}
+	}
+	image := http.Header{}
+	New(clock).SetBrowserHeaders(ctx, image)
+	if image.Get("User-Agent") != standardAgent {
+		t.Errorf("an image is asked for as %q", image.Get("User-Agent"))
+	}
+	_, browser, _ := sent(t, ctx, goldenRequest(t), 200, `{}`, clock)
+	want := std.Browser
+	want.Language = "en"
+	if browser != want {
+		t.Errorf("order body names %+v", browser)
+	}
+}
+
 func TestTheClientVersionCanBeReplacedButNotEmptied(t *testing.T) {
 	for set, want := range map[string]string{"2.3.4": "2.3.4", "": "1.16.169"} {
 		got := sentHeaders(t, context.Background(), func(c *Client, ctx context.Context) { _, _ = c.DeliveryInfo(ctx, "tok") },
