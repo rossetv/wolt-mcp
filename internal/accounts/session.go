@@ -115,16 +115,6 @@ func (s *Sessions) WithSession(ctx context.Context, id string, fn func(ctx conte
 	return fn(s.as(ctx, rec), tok)
 }
 
-// FreshToken returns an access token that is not near its end, refreshing first if it is. Nothing
-// is retried afterwards: it is for a call that must be sent only once.
-func (s *Sessions) FreshToken(ctx context.Context, id string) (string, error) {
-	tok, _, err := s.token(ctx, id, "")
-	if err == nil {
-		_ = s.store.TouchUsed(id, s.cfg.Now())
-	}
-	return tok, err
-}
-
 // refreshResult is an access token and the record it belongs to, so that it is sent as that person.
 type refreshResult struct {
 	access string

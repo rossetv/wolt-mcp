@@ -17,7 +17,7 @@ const (
 
 func (e *env) withBasket(t *testing.T) {
 	t.Helper()
-	tok, err := e.sess.FreshToken(context.Background(), e.id)
+	tok, err := e.token(e.id)
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -124,6 +124,15 @@ func (e *env) state(t *testing.T) Record {
 	return r
 }
 
+// token is the access token WithSession gives a call.
+func (e *env) token(id string) (tok string, err error) {
+	err = e.sess.WithSession(context.Background(), id, func(_ context.Context, got string) error {
+		tok = got
+		return nil
+	})
+	return tok, err
+}
+
 func probe(e *env) func(context.Context, string) error {
 	return func(ctx context.Context, tok string) error {
 		_, err := e.sess.wolt.DeliveryInfo(ctx, tok)
@@ -260,20 +269,20 @@ func TestNotLinkedAndUnknownAccounts(t *testing.T) {
 	if err := e.sess.WithSession(context.Background(), e.id, probe(e)); !errors.Is(err, ErrNotLinked) {
 		t.Fatalf("not linked: %v", err)
 	}
-	if _, err := e.sess.FreshToken(context.Background(), "ffff0000ffff0000"); !errors.Is(err, ErrNotLinked) {
+	if _, err := e.token("ffff0000ffff0000"); !errors.Is(err, ErrNotLinked) {
 		t.Fatalf("no record: %v", err)
 	}
 }
 
-func TestFreshTokenRefreshesNearExpiry(t *testing.T) {
+func TestATokenNearExpiryIsRefreshed(t *testing.T) {
 	e := newEnv(t).linked(t)
 	old := e.state(t).Session.Access
-	tok, err := e.sess.FreshToken(context.Background(), e.id)
+	tok, err := e.token(e.id)
 	if err != nil || tok != old {
 		t.Fatalf("a fresh token should be reused: %v", err)
 	}
 	e.clk.Advance(29 * time.Minute) // under two minutes left
-	tok, err = e.sess.FreshToken(context.Background(), e.id)
+	tok, err = e.token(e.id)
 	if err != nil || tok == old {
 		t.Fatalf("near expiry the token should be renewed: %v", err)
 	}
@@ -395,7 +404,7 @@ func TestShortLivedFreshTokenIsNotRefreshedEveryCall(t *testing.T) {
 	}
 	before := e.tokenCalls()
 	for range 2 {
-		if _, err := e.sess.FreshToken(context.Background(), e.id); err != nil {
+		if _, err := e.token(e.id); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -403,7 +412,7 @@ func TestShortLivedFreshTokenIsNotRefreshedEveryCall(t *testing.T) {
 		t.Fatalf("%d refreshes of a token that had just been issued", n)
 	}
 	e.clk.Advance(50 * time.Second) // 10 s left, under a quarter of its life
-	if _, err := e.sess.FreshToken(context.Background(), e.id); err != nil {
+	if _, err := e.token(e.id); err != nil {
 		t.Fatal(err)
 	}
 	if n := e.tokenCalls() - before; n != 1 {
@@ -417,7 +426,7 @@ func TestRefusalAfterUnlinkDuringRefreshLeavesRecordNotLinked(t *testing.T) {
 	e.dev.SignOut()
 	unlink := func() { _ = e.store.Unlink(e.id) }
 	e.beforeToken.Store(&unlink)
-	_, err := e.sess.FreshToken(context.Background(), e.id)
+	_, err := e.token(e.id)
 	if !errors.Is(err, ErrNotLinked) {
 		t.Fatalf("err = %v, want ErrNotLinked", err)
 	}
@@ -678,18 +687,18 @@ func TestRenewedTokensThatCouldNotBeSavedAreSavedBeforeWoltIsCalledAgain(t *test
 	e := newEnv(t).linked(t)
 	e.clk.Advance(time.Hour)
 	// An ordinary refresh first: the token it stores works only once.
-	if _, err := e.sess.FreshToken(context.Background(), e.id); err != nil {
+	if _, err := e.token(e.id); err != nil {
 		t.Fatal(err)
 	}
 	e.clk.Advance(time.Hour)
 	var restore func()
 	fail := func() { restore = e.breakWrites(t) }
 	e.beforeToken.Store(&fail)
-	if _, err := e.sess.FreshToken(context.Background(), e.id); err == nil {
+	if _, err := e.token(e.id); err == nil {
 		t.Fatal("a failed save should be an error")
 	}
 	before := e.tokenCalls()
-	if _, err := e.sess.FreshToken(context.Background(), e.id); err == nil || e.tokenCalls() != before {
+	if _, err := e.token(e.id); err == nil || e.tokenCalls() != before {
 		t.Fatalf("err=%v: Wolt must not be called while the new tokens are unsaved", err)
 	}
 	restore()
@@ -709,7 +718,7 @@ func (e *env) keepRenewal(t *testing.T) Session {
 	var restore func()
 	fail := func() { restore = e.breakWrites(t) }
 	e.beforeToken.Store(&fail)
-	if _, err := e.sess.FreshToken(context.Background(), e.id); err == nil {
+	if _, err := e.token(e.id); err == nil {
 		t.Fatal("a failed save should be an error")
 	}
 	restore()
@@ -768,7 +777,7 @@ func TestShutdownSavesAKeptRenewalWhileAnotherRefreshHangs(t *testing.T) {
 	refreshed := make(chan struct{})
 	go func() {
 		defer close(refreshed)
-		_, _ = e.sess.FreshToken(context.Background(), other)
+		_, _ = e.token(other)
 	}()
 	defer func() { close(release); <-refreshed }()
 	<-atWolt
@@ -832,7 +841,7 @@ func TestAKeptRenewalOfADeletedAccountIsDropped(t *testing.T) {
 	if err := e.store.Delete(e.id); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := e.sess.FreshToken(context.Background(), e.id); !errors.Is(err, ErrNotLinked) {
+	if _, err := e.token(e.id); !errors.Is(err, ErrNotLinked) {
 		t.Fatalf("err = %v, want ErrNotLinked", err)
 	}
 	if e.kept() != 0 {
@@ -920,7 +929,7 @@ func TestTwoAccountsRefreshingAtOnceEachGetTheirOwnToken(t *testing.T) {
 		go func() {
 			defer wg.Done()
 			var err error
-			if got[i], err = e.sess.FreshToken(context.Background(), id); err != nil {
+			if got[i], err = e.token(id); err != nil {
 				t.Error(err)
 			}
 		}()
@@ -939,7 +948,7 @@ func TestAnUnlinkDuringARefreshStoresNoSession(t *testing.T) {
 	e.clk.Advance(time.Hour)
 	unlink := func() { _ = e.store.Unlink(e.id) }
 	e.beforeToken.Store(&unlink)
-	if _, err := e.sess.FreshToken(context.Background(), e.id); !errors.Is(err, ErrNotLinked) {
+	if _, err := e.token(e.id); !errors.Is(err, ErrNotLinked) {
 		t.Fatalf("err = %v, want ErrNotLinked", err)
 	}
 	if r := e.state(t); r.State != NotLinked || r.Session != nil {
@@ -990,7 +999,6 @@ func TestEveryRequestForAPersonCarriesTheirBrowserAndTheirIDs(t *testing.T) {
 	}{
 		"a call":                  {0, func() error { return e.sess.WithSession(ctx, e.id, probe(e)) }},
 		"a refresh before a call": {time.Hour, func() error { return e.sess.WithSession(ctx, e.id, probe(e)) }},
-		"a fresh token":           {time.Hour, func() error { _, err := e.sess.FreshToken(ctx, e.id); return err }},
 		"a keep-alive refresh":    {25 * time.Hour, func() error { e.sess.Sweep(ctx); return nil }},
 		"a refresh after a refusal": {0, func() error {
 			e.dev.FailNext("/v2/delivery/info", http.StatusUnauthorized)

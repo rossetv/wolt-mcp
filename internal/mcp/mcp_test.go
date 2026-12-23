@@ -60,7 +60,6 @@ func (a *accountsFake) WithSession(ctx context.Context, id string, fn func(conte
 	}
 	return fn(ctx, "token")
 }
-func (a *accountsFake) FreshToken(context.Context, string) (string, error) { return "token", a.err }
 func (a *accountsFake) Settings(context.Context, string) (accounts.Settings, error) {
 	return accounts.Settings{}, a.err
 }
