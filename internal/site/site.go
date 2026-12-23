@@ -73,6 +73,7 @@ type Choices interface {
 type Config struct {
 	URL      string // such as https://wolt.example.test, no slash at the end
 	Ordering bool   // whether ordering can be turned on at all
+	Language string // the language Wolt is asked in, such as en
 }
 
 // Site is safe for concurrent use.

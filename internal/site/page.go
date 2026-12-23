@@ -225,7 +225,7 @@ func (s *Site) view(ctx context.Context, id string, rec accounts.Record) view {
 func (s *Site) linked(ctx context.Context, v *view, id string, rec accounts.Record) {
 	v.LastUsed = ago(s.now().Sub(rec.LastUsed))
 	if b := rec.Browser; b != nil {
-		v.UserAgent, v.BrowserLine = b.UserAgent, browserLine(*b)
+		v.UserAgent, v.BrowserLine = b.UserAgent, browserLine(*b, s.cfg.Language)
 	}
 	if p := rec.Pasted; p != nil {
 		v.DeviceSaved = p.SavedAt.Format("2 Jan 2006")
@@ -288,10 +288,10 @@ func (s *Site) linked(ctx context.Context, v *view, id string, rec accounts.Reco
 }
 
 // browserLine is the rest of what Wolt is told of a browser, under its user agent.
-func browserLine(b accounts.Browser) string {
+func browserLine(b accounts.Browser, configured string) string {
 	line := fmt.Sprintf("Screen %d × %d", b.ScreenWidth, b.ScreenHeight)
-	if b.Language != "" {
-		line += " · language " + b.Language
+	if lang := wolt.OrderLanguage(b.Language, configured); lang != "" {
+		line += " · language " + lang
 	}
 	return line + " · time zone " + timeZone(b.TimeZoneOffset) + " · recorded " + b.RecordedAt.Format("2 Jan 2006")
 }

@@ -89,13 +89,14 @@ type rig struct {
 	accs *fakeAccounts
 	log  *strings.Builder
 	lk   *fakeLinker
+	site *Site
 }
 
 func newRig(t *testing.T, ordering bool, ch Choices, max int) rig {
 	t.Helper()
 	accs := &fakeAccounts{recs: map[string]accounts.Record{}, max: max}
 	var logs strings.Builder
-	s, err := New(Config{URL: "https://wolt.example.test", Ordering: ordering}, access.New(team, audiences), fakeIDs{}, accs, ch,
+	s, err := New(Config{URL: "https://wolt.example.test", Ordering: ordering, Language: "en"}, access.New(team, audiences), fakeIDs{}, accs, ch,
 		slog.New(slog.NewTextHandler(&logs, nil)))
 	if err != nil {
 		t.Fatal(err)
@@ -107,7 +108,7 @@ func newRig(t *testing.T, ordering bool, ch Choices, max int) rig {
 	if err != nil {
 		t.Fatal(err)
 	}
-	return rig{h, accs, &logs, lk}
+	return rig{h, accs, &logs, lk, s}
 }
 
 func (g rig) get(t *testing.T, email string, part access.Part) *httptest.ResponseRecorder {

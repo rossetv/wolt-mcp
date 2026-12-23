@@ -309,13 +309,26 @@ func TestWithNoBrowserRecordedThePageSaysWoltSeesAStandardOne(t *testing.T) {
 	has(t, body, false, "Wolt sees Claude as this browser")
 }
 
+func TestTheBrowserLineNamesTheConfiguredLanguageWhenTheBrowsersIsNotSent(t *testing.T) {
+	t.Parallel()
+	for _, theirs := range []string{"fr-FR", ""} {
+		b := sentBrowser()
+		b.Language, b.RecordedAt = theirs, noon
+		body := recordedRig(t, &b).visit(t, "/")
+		has(t, body, true, "1080 · language en · time zone")
+		has(t, body, false, "fr-FR")
+	}
+}
+
 // The stored offset is JavaScript's, which counts westwards.
 func TestTheTimeZoneIsShownEastOfUTCAndAnUnknownLanguageIsLeftOut(t *testing.T) {
 	t.Parallel()
 	for offset, want := range map[int]string{0: "UTC", -330: "UTC+5:30", 300: "UTC-5", 210: "UTC-3:30"} {
 		b := sentBrowser()
 		b.Language, b.TimeZoneOffset, b.RecordedAt = "", offset, noon
-		body := recordedRig(t, &b).visit(t, "/")
+		g := recordedRig(t, &b)
+		g.site.cfg.Language = ""
+		body := g.visit(t, "/")
 		// The + may reach the page as a character reference.
 		has(t, html.UnescapeString(body), true, "1080 · time zone "+want+" · recorded")
 	}

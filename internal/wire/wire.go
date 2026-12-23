@@ -113,7 +113,7 @@ func New(cfg config.Config, o Options) (*App, error) {
 	if cfg.Mode == config.Web {
 		check := access.New(cfg.Team, map[access.Part]string{access.Site: cfg.AudienceSite, access.MCP: cfg.AudienceMCP})
 		a.Deps.Check = check
-		s, err := site.New(site.Config{URL: cfg.Site, Ordering: cfg.Ordering}, check, v, store, choicesOver{sessions}, log)
+		s, err := site.New(site.Config{URL: cfg.Site, Ordering: cfg.Ordering, Language: cfg.Language}, check, v, store, choicesOver{sessions}, log)
 		if err != nil {
 			return nil, err
 		}
