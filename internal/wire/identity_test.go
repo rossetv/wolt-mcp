@@ -635,3 +635,29 @@ func TestIdentityOnAServerInAnotherLanguageIsTheWholeHeaderSetOfEachKindOfReques
 	}
 	same("a picture fetch", r.pictures[0], browser("image", "no-cors", nil))
 }
+
+func TestIdentityOfABrowserThatSendsNoClientHintsGoesOutWithNone(t *testing.T) {
+	r := newIdentityRig(t, "")
+	bob := identityBob() // a Firefox
+	r.link(t, bob)
+	r.order(t, bob)
+	r.call(t, bob, "get_item_images", `{"store":"northside-market","item_ids":["8d3adf81d8bd50a1bfaf646f"]}`)
+	calls := r.wolt.Calls()
+	if !slices.ContainsFunc(calls, func(c devwolt.Call) bool { return c.Path == identityToken }) || len(r.pictures) != 1 {
+		t.Fatalf("want a token call and one picture, saw %d pictures and %v", len(r.pictures), calls)
+	}
+	sent := slices.Clone(r.pictures)
+	for _, c := range calls {
+		sent = append(sent, c.Header)
+	}
+	for _, h := range sent {
+		if got := h.Get("User-Agent"); got != bob.browser.UserAgent {
+			t.Errorf("a request went out as %q", got)
+		}
+		for name := range h {
+			if strings.HasPrefix(name, "Sec-Ch-Ua") {
+				t.Errorf("a request carries %s: %q", name, h[name])
+			}
+		}
+	}
+}
