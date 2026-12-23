@@ -252,6 +252,7 @@ func (r *identityRig) everyTool(t *testing.T, p identityPerson) {
 	call("find_stores", `{"query":"market"}`)
 	call("search_items", `{"store":"northside-market","searches":["milk"]}`)
 	call("get_item_images", `{"store":"northside-market","item_ids":["8d3adf81d8bd50a1bfaf646f"]}`)
+	call("item_options", `{"store":"northside-market","item_ids":["a4f1c92e7b0d4e6f8a315c07"]}`)
 	call("update_basket", identityBasket)
 	call("view_baskets", `{}`)
 
@@ -489,6 +490,7 @@ func TestIdentityGoesWithAPictureFetch(t *testing.T) {
 	}
 	for i, p := range people {
 		r.call(t, p, "get_item_images", `{"store":"northside-market","item_ids":["8d3adf81d8bd50a1bfaf646f"]}`)
+		r.call(t, p, "item_options", `{"store":"northside-market","item_ids":["a4f1c92e7b0d4e6f8a315c07"]}`)
 		if len(r.pictures) != i+1 {
 			t.Fatalf("%d pictures were fetched, want %d", len(r.pictures), i+1)
 		}
@@ -631,6 +633,7 @@ func TestIdentityOnAServerInAnotherLanguageIsTheWholeHeaderSetOfEachKindOfReques
 	}))
 
 	r.call(t, ann, "get_item_images", `{"store":"northside-market","item_ids":["8d3adf81d8bd50a1bfaf646f"]}`)
+	r.call(t, ann, "item_options", `{"store":"northside-market","item_ids":["a4f1c92e7b0d4e6f8a315c07"]}`)
 	if len(r.pictures) != 1 {
 		t.Fatalf("%d pictures were fetched, want 1", len(r.pictures))
 	}
@@ -643,6 +646,7 @@ func TestIdentityOfABrowserThatSendsNoClientHintsGoesOutWithNone(t *testing.T) {
 	r.link(t, bob)
 	r.order(t, bob)
 	r.call(t, bob, "get_item_images", `{"store":"northside-market","item_ids":["8d3adf81d8bd50a1bfaf646f"]}`)
+	r.call(t, bob, "item_options", `{"store":"northside-market","item_ids":["a4f1c92e7b0d4e6f8a315c07"]}`)
 	calls := r.wolt.Calls()
 	if !slices.ContainsFunc(calls, func(c devwolt.Call) bool { return c.Path == identityToken }) || len(r.pictures) != 1 {
 		t.Fatalf("want a token call and one picture, saw %d pictures and %v", len(r.pictures), calls)

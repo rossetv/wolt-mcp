@@ -151,7 +151,7 @@ func TestUpdateSaysOneWordForEachLineAndOneBadLineStopsNoOther(t *testing.T) {
 	)
 	w := words(o)
 	want := map[string]string{
-		updMilk: "added", updJuice: "unavailable", updSalad: "needs options (add it in the Wolt app)",
+		updMilk: "added", updJuice: "unavailable", updSalad: resultWords[shop.NeedsOptions],
 		"ffffffffffffffffffffffff": "not found", updRye: "invalid amount", updApple: "invalid amount",
 	}
 	for id, x := range want {
@@ -352,7 +352,7 @@ func TestUpdateEmptyingABasketSaysSoAndKeepsTheStoresNameAndLink(t *testing.T) {
 func TestUpdateLeavesAnItemWithChosenOptionsAloneAndSaysWhatToDo(t *testing.T) {
 	t.Parallel()
 	c := updEnv(t, &updAccounts{})
-	line := wolt.WriteLine{ID: updMilk, Count: 1, Name: "Milk", Price: 149, Options: json.RawMessage(`[{"id":"x"}]`)}
+	line := wolt.WriteLine{ID: updMilk, Count: 1, Name: "Milk", Price: 149, Options: json.RawMessage(`[{"id":"x","values":[{"id":"y","count":1}]}]`)}
 	if err := c.d.Wolt.WriteBasket(t.Context(), c.d.Accounts.(*updAccounts).tok, northsideID, "EUR", []wolt.WriteLine{line}); err != nil {
 		t.Fatal(err)
 	}
@@ -364,7 +364,7 @@ func TestUpdateLeavesAnItemWithChosenOptionsAloneAndSaysWhatToDo(t *testing.T) {
 	}
 	o := out.(updateOut)
 	w := words(o)
-	if !strings.Contains(w[updMilk], "set it to 0") || !strings.Contains(said, w[updMilk]) || w[updRye] != "added" {
+	if w[updMilk] != resultWords[shop.HasOptions] || !strings.Contains(said, w[updMilk]) || w[updRye] != "added" {
 		t.Errorf("results %+v said %q", o.Results, said)
 	}
 	if len(o.Basket.Lines) != 2 || o.Basket.Lines[0].Quantity != 1 {

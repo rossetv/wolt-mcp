@@ -16,7 +16,8 @@ import (
 
 func registerBasket(r *registry) {
 	readTool(r, "view_baskets",
-		"Show the person's open Wolt baskets, or one store's: each line, Wolt's exact bill for delivery to the chosen address, "+
+		"Show the person's open Wolt baskets, or one store's: each line with its line id and chosen options "+
+			"(price is what one adds; a group's free_picks cost nothing), Wolt's exact bill for delivery to the chosen address, "+
 			"Wolt's notes, how much more would spare the small order fee, and a link that opens the store in the Wolt app. "+
 			"A basket under that amount can still be ordered: Wolt adds the fee to the bill. "+
 			"The person pays in the app.", viewBaskets)
@@ -38,12 +39,16 @@ type viewIn struct {
 }
 
 type lineView struct {
-	ID        string    `json:"id"`
-	Quantity  int       `json:"quantity"`
-	Grams     int       `json:"grams,omitempty"` // by-weight lines: what is bought, all pieces together
-	Price     Money     `json:"price,omitzero"`
-	Available bool      `json:"available"`
-	Untrusted Untrusted `json:"untrusted"` // the item's name
+	Line      string        `json:"line"` // names this line to update_basket
+	ID        string        `json:"id"`
+	Quantity  int           `json:"quantity"`
+	Grams     int           `json:"grams,omitempty"` // by-weight lines: what is bought, all pieces together
+	Price     Money         `json:"price,omitzero"`
+	Available bool          `json:"available"`
+	Options   []chosenGroup `json:"options,omitempty"`
+	// OptionsProblem says the line's chosen options could not be read.
+	OptionsProblem string    `json:"options_problem,omitempty"`
+	Untrusted      Untrusted `json:"untrusted"` // the item's name
 }
 
 type rowView struct {
@@ -86,7 +91,7 @@ func renderBill(lang string, b shop.Bill) (basketView, error) {
 			continue
 		}
 		gone := slices.ContainsFunc(b.UnlistedLines, func(u wolt.BasketItem) bool { return u.ID == l.ID })
-		lv := lineView{ID: l.ID, Quantity: l.Count, Available: l.Available && !gone, Untrusted: Untrusted{Name: shortened(l.Name)}}
+		lv := lineView{Line: shop.LineID(l.ID, l.Options), ID: l.ID, Quantity: l.Count, Available: l.Available && !gone, Untrusted: Untrusted{Name: shortened(l.Name)}}
 		if l.Weighted != nil {
 			lv.Grams = l.Weighted.PurchasedGrams
 			if l.Count == 1 && l.Weighted.Count > 1 {
@@ -97,6 +102,15 @@ func renderBill(lang string, b shop.Bill) (basketView, error) {
 			if lv.Price, err = money(wolt.Money{Amount: l.Price, Currency: bk.Currency}); err != nil {
 				return basketView{}, err
 			}
+		}
+		if chosen, err := wolt.ParseChoices(l.Options); err != nil {
+			lv.OptionsProblem = "The chosen options of this line cannot be read: it can only be removed, or changed in the Wolt app."
+		} else {
+			var item *wolt.Item
+			if i := slices.IndexFunc(b.Items, func(it wolt.Item) bool { return it.ID == l.ID }); i >= 0 {
+				item = &b.Items[i]
+			}
+			lv.Options = chosenView(chosen, item)
 		}
 		v.Lines = append(v.Lines, lv)
 	}
@@ -142,6 +156,11 @@ func renderBill(lang string, b shop.Bill) (basketView, error) {
 			if v.Untrusted.Text != "" {
 				v.Message += " The name is in the untrusted part."
 			}
+			if len(b.UnpricedLines) > 0 {
+				v.Message += " " + unpricedWords(b.UnpricedLines)
+			}
+		case len(b.UnpricedLines) > 0:
+			v.Message = unpricedWords(b.UnpricedLines)
 		case b.Err != nil:
 			v.unpriced(b)
 		default:
@@ -172,6 +191,22 @@ func renderBill(lang string, b shop.Bill) (basketView, error) {
 		v.Notes = append(v.Notes, Untrusted{Text: shortened(t.Text)})
 	}
 	return v, nil
+}
+
+// unpricedWords says which lines keep Wolt from being asked for a bill, and what puts each right.
+func unpricedWords(lines []shop.UnpricedLine) string {
+	said := "There are no fees to show until these lines are put right."
+	for _, u := range lines {
+		what := "an option on it is no longer offered or the choices no longer fit; choose again with update_basket, or remove it"
+		switch p := u.Check.Problem; {
+		case u.Check.State == shop.LineUnreadable:
+			what = "its chosen options cannot be read; remove it, or change it in the Wolt app"
+		case p != nil && p.Kind == shop.ItemUnreadable:
+			what = "the options of the dish could not be read; try again later, or remove it"
+		}
+		said += " Line " + u.LineID + ": " + what + "."
+	}
+	return said
 }
 
 // basketStep marks a failed request of a basket tool, whose answer says nothing of orders.
