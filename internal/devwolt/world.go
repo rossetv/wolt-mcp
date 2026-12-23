@@ -35,9 +35,25 @@ type item struct {
 	perKg       int64 // price per kg when sold by weight
 	gramsStep   int
 	byPiece     bool // bought by the piece, each of gramsStep
-	options     []any
+	groups      []group
 	categoryID  string
 	description string
+}
+
+// group is one set of choices on a dish.
+type group struct {
+	id, optionID string // id binds the group to the dish and is what a basket names; the values are under optionID
+	name, kind   string
+	def          string // Wolt names a default on every group, preselected or not
+	min, max     int
+	single, free int      // how often one value may be taken, and how many picks cost nothing
+	onlyWith     []string // the group is shown only when one of these values is chosen
+	values       []value
+}
+
+type value struct {
+	id, name string
+	price    int64
 }
 
 var stores = []store{
@@ -47,7 +63,9 @@ var stores = []store{
 		{id: "38c97565b7f874e87725a726", name: "Apple juice 1 l", price: 249, stock: 0, categoryID: "9365647afa7ab1d9680a9965"},
 		{id: "8d3adf81d8bd50a1bfaf646f", name: "Whole milk 1 l", price: 149, original: 169, stock: 120, maxQty: 10, categoryID: "be2d98d442f85c9fb2b4a7f5"},
 		{id: "5e7d0e5b5d71701d3c17a4ee", name: "Ruisleipä, 400 g", price: 275, stock: 35, unitInfo: "400 g", categoryID: "44b7680fb359175c3e9fdb24", description: "Tumma ruisleipä."},
-		{id: "8d1a791cf21e2e59e70053d3", name: "Build-your-own salad bowl", price: 790, stock: 12, categoryID: "f43fd7be002e16939d4aa280", options: saladOptions()},
+		{id: "8d1a791cf21e2e59e70053d3", name: "Build-your-own salad bowl", price: 790, stock: 12, categoryID: "f43fd7be002e16939d4aa280", groups: saladGroups()},
+		{id: "a4f1c92e7b0d4e6f8a315c07", name: "Double burger combo", price: 430000, stock: 20, categoryID: "f43fd7be002e16939d4aa280", groups: comboGroups()},
+		{id: "b27d0a5c9e1f4836b5c4d918", name: "Rice bowl bundle", price: 329000, stock: 20, categoryID: "f43fd7be002e16939d4aa280", groups: bundleGroups()},
 	}},
 	{id: "415423f56be2c870389b5259", slug: "corner-grocer", name: "Corner Grocer", items: []item{
 		{id: "3067f7b51f1016be633e471e", name: "Lager beer 0.5 l can", price: 189, stock: 240, maxQty: 24, permille: 47, ageLimit: 18, categoryID: "9365647afa7ab1d9680a9965"},
@@ -55,21 +73,62 @@ var stores = []store{
 	}},
 }
 
-func saladOptions() []any {
-	val := func(id, name string, price int, on, def bool) map[string]any {
-		return map[string]any{"id": id, "name": name, "price": price, "enabled": on, "default": def}
+func saladGroups() []group {
+	return []group{
+		{id: "5a0e17c3d94b4f2a8c61e0b7", optionID: "c107a6a8aa2ef309a6548f1e", name: "Base", kind: "choice", def: "f55218d49072df6c6ccbfb02", min: 1, max: 1, single: 1, values: []value{
+			{"f55218d49072df6c6ccbfb02", "Mixed greens", 0}, {"7c544d067e580a156b71fdfa", "Quinoa", 100}}},
+		{id: "e3b86d0f12a947c5b9d4a623", optionID: "30168b23c6c0d7edf672bad2", name: "Toppings", kind: "multi_choice", def: "730531f8cf5dc4722acf2c51", max: 3, single: 1, values: []value{
+			{"730531f8cf5dc4722acf2c51", "Cherry tomatoes", 50}, {"88c0a6ea5faa3d99797dc521", "Feta", 80}, {"adf65d9f888c7c62a338fb3a", "Olives", 60}}},
 	}
-	group := func(id, name string, min, max int, vals ...any) map[string]any {
-		return map[string]any{"id": id, "name": name, "type": "choice", "values": vals,
-			"multi_choice_config": map[string]any{"total_range": map[string]any{"min": min, "max": max}, "relative_range": nil, "collapsed_by_default": false}}
+}
+
+func comboGroups() []group {
+	return []group{
+		{id: "1d90f4a2c7e34b58a0c6d201", optionID: "7a31c0e5b9d24f86a1e5c301", name: "Choose your burger", kind: "choice", def: "c0b1a2d3e4f5061728394a01", min: 1, max: 1, single: 1, values: []value{
+			{"c0b1a2d3e4f5061728394a01", "Double beef burger", 0}}},
+		{id: "1d90f4a2c7e34b58a0c6d202", optionID: "7a31c0e5b9d24f86a1e5c302", name: "Choose a side", kind: "choice", def: "c0b1a2d3e4f5061728394a02", min: 1, max: 1, single: 1, values: []value{
+			{"c0b1a2d3e4f5061728394a02", "French fries", 0}, {"c0b1a2d3e4f5061728394a03", "Country potatoes", 26000}}},
+		{id: "1d90f4a2c7e34b58a0c6d203", optionID: "7a31c0e5b9d24f86a1e5c303", name: "Choose a side", kind: "choice", def: "c0b1a2d3e4f5061728394a04", min: 1, max: 1, single: 1, values: []value{
+			{"c0b1a2d3e4f5061728394a04", "Cola", 0}, {"c0b1a2d3e4f5061728394a05", "Sprite", 0}, {"c0b1a2d3e4f5061728394a06", "Fanta", 0}}},
+		{id: "1d90f4a2c7e34b58a0c6d204", optionID: "7a31c0e5b9d24f86a1e5c304", name: "Choose a side", kind: "choice", def: "c0b1a2d3e4f5061728394a07", min: 1, max: 1, single: 1, values: []value{
+			{"c0b1a2d3e4f5061728394a07", "Ketchup", 0}, {"c0b1a2d3e4f5061728394a08", "Mayonnaise", 0}}},
+		{id: "1d90f4a2c7e34b58a0c6d205", optionID: "7a31c0e5b9d24f86a1e5c305", name: "Extras", kind: "multi_choice", def: "c0b1a2d3e4f5061728394a11", max: 7, single: 7, values: []value{
+			{"c0b1a2d3e4f5061728394a09", "Extra cheese", 23000}, {"c0b1a2d3e4f5061728394a10", "Extra bacon", 39000}, {"c0b1a2d3e4f5061728394a11", "Extra patty", 125000}}},
+		{id: "1d90f4a2c7e34b58a0c6d206", optionID: "7a31c0e5b9d24f86a1e5c306", name: "Leave out", kind: "multi_choice", def: "c0b1a2d3e4f5061728394a12", max: 3, single: 1, values: []value{
+			{"c0b1a2d3e4f5061728394a12", "No onion", 0}, {"c0b1a2d3e4f5061728394a13", "No pickle", 0}, {"c0b1a2d3e4f5061728394a14", "No tomato", 0}}},
 	}
-	return []any{
-		group("c107a6a8aa2ef309a6548f1e", "Base", 1, 1,
-			val("f55218d49072df6c6ccbfb02", "Mixed greens", 0, true, true), val("7c544d067e580a156b71fdfa", "Quinoa", 100, true, false)),
-		group("30168b23c6c0d7edf672bad2", "Toppings", 0, 3,
-			val("730531f8cf5dc4722acf2c51", "Cherry tomatoes", 50, true, false), val("88c0a6ea5faa3d99797dc521", "Feta", 80, true, false),
-			val("adf65d9f888c7c62a338fb3a", "Olives", 60, false, false)),
+}
+
+func bundleGroups() []group {
+	return []group{
+		{id: "2e81a5b3d6f04c97b1d7e401", optionID: "8b42d1f6c0a35e97b2f6d401", name: "Choose a bowl", kind: "choice", def: "d1c2b3a4f5e6071829304b01", min: 1, max: 1, single: 1, values: []value{
+			{"d1c2b3a4f5e6071829304b01", "Teriyaki bowl", 0}, {"d1c2b3a4f5e6071829304b02", "Curry bowl", 0}}},
+		{id: "2e81a5b3d6f04c97b1d7e402", optionID: "8b42d1f6c0a35e97b2f6d402", name: "Mild or spicy?", kind: "choice", def: "d1c2b3a4f5e6071829304b03", min: 1, max: 1, single: 1,
+			onlyWith: []string{"d1c2b3a4f5e6071829304b02"}, values: []value{
+				{"d1c2b3a4f5e6071829304b03", "Mild", 0}, {"d1c2b3a4f5e6071829304b04", "Spicy", 0}}},
+		{id: "2e81a5b3d6f04c97b1d7e403", optionID: "8b42d1f6c0a35e97b2f6d403", name: "Choose your sauces", kind: "multi_choice", def: "d1c2b3a4f5e6071829304b05", min: 1, max: 2, single: 1, free: 1, values: []value{
+			{"d1c2b3a4f5e6071829304b05", "Garlic sauce", 10000}, {"d1c2b3a4f5e6071829304b06", "Chilli sauce", 10000}, {"d1c2b3a4f5e6071829304b07", "No sauce", 0}}},
+		{id: "2e81a5b3d6f04c97b1d7e404", optionID: "8b42d1f6c0a35e97b2f6d404", name: "Add dips", kind: "multi_choice", def: "d1c2b3a4f5e6071829304b08", max: 2, single: 1, free: 1, values: []value{
+			{"d1c2b3a4f5e6071829304b08", "Small dip", 10000}, {"d1c2b3a4f5e6071829304b09", "Large dip", 15000}}},
 	}
+}
+
+// bindingJSON is how an item names one of its groups.
+func (g group) bindingJSON() map[string]any {
+	return map[string]any{"id": g.id, "option_id": g.optionID, "name": g.name,
+		"prerequisite_values": append([]string{}, g.onlyWith...),
+		"multi_choice_config": map[string]any{"total_range": map[string]any{"min": g.min, "max": g.max},
+			"max_single_selections": g.single, "free_selections": g.free}}
+}
+
+// optionJSON is the group's values, which an answer holds beside its items.
+func (g group) optionJSON() map[string]any {
+	values := []any{}
+	for _, v := range g.values {
+		values = append(values, map[string]any{"id": v.id, "name": v.name, "price": v.price, "deposit": nil, "dietary_preferences": []any{},
+			"multi_choice_config": map[string]any{"total_range": map[string]any{"min": 0, "max": 1}}})
+	}
+	return map[string]any{"id": g.optionID, "name": g.name, "type": g.kind, "default_value": g.def, "has_extra_info": false, "values": values}
 }
 
 func storeBySlug(slug string) *store {
@@ -168,14 +227,14 @@ func (i *item) json() map[string]any {
 		weight = map[string]any{"grams_per_step": i.gramsStep, "input_type": i.inputType(), "price_per_kg": i.perKg, "net_price_per_kg": nil}
 		unitPrice = map[string]any{"base": 1, "unit": "kilogram", "price": i.perKg, "original_price": original, "net_price": nil, "original_net_price": nil}
 	}
-	opts := i.options
-	if opts == nil {
-		opts = []any{}
+	bindings := []any{}
+	for _, g := range i.groups {
+		bindings = append(bindings, g.bindingJSON())
 	}
 	return map[string]any{
 		"id": i.id, "name": i.name, "description": i.description, "price": i.price, "original_price": original,
 		"alcohol_permille": i.permille, "restrictions": restrictions, "disabled_info": disabled,
-		"options": opts, "purchasable_balance": i.stock, "max_quantity_per_purchase": maxQty,
+		"options": bindings, "purchasable_balance": i.stock, "max_quantity_per_purchase": maxQty,
 		"min_quantity_per_purchase": nil, "unit_info": unitInfo, "sell_by_weight_config": weight, "unit_price": unitPrice,
 		"images":            []any{map[string]any{"url": "https://images.example/items/" + i.id + ".jpeg", "blurhash": "LEHV6nWB2yk8pyo0adR*.7kCMdnj"}},
 		"vat_category_code": "standard", "checksum": "ck-" + i.id, "vat_percentage": 14, "vat_percentage_decimal": "14.0", "is_wolt_plus_only": false,
@@ -189,9 +248,12 @@ func catalogue(items []*item) map[string]any {
 	var cats []any
 	byCat := map[string][]string{}
 	var order []string
-	out := []any{}
+	out, options := []any{}, []any{}
 	for _, it := range items {
 		out = append(out, it.json())
+		for _, g := range it.groups {
+			options = append(options, g.optionJSON())
+		}
 		if _, ok := byCat[it.categoryID]; !ok {
 			order = append(order, it.categoryID)
 		}
@@ -203,5 +265,5 @@ func catalogue(items []*item) map[string]any {
 	if cats == nil {
 		cats = []any{}
 	}
-	return map[string]any{"selected_language": "en", "items": out, "categories": cats, "options": []any{}, "variant_groups": []any{}}
+	return map[string]any{"selected_language": "en", "items": out, "categories": cats, "options": options, "variant_groups": []any{}}
 }
