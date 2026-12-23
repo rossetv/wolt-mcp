@@ -352,10 +352,10 @@ func (s *Store) TouchUsed(id string, now time.Time) error {
 	})
 }
 
-// Unlink drops the session. Attempts and settings stay.
+// Unlink drops the session and any pasted device id. Attempts, settings and the recorded browser stay.
 func (s *Store) Unlink(id string) error {
 	return s.Update(id, func(r *Record) error {
-		r.Session = nil
+		r.Session, r.Pasted = nil, nil
 		r.State = NotLinked
 		return nil
 	})
