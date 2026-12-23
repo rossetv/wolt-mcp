@@ -120,6 +120,7 @@ func (s *Server) confirm(w http.ResponseWriter, body []byte) {
 			Count    int             `json:"count"`
 			Amount   int64           `json:"end_amount"`
 			Weighted json.RawMessage `json:"weighted_item_info"`
+			Options  json.RawMessage `json:"options"`
 		} `json:"items"`
 	}
 	if json.Unmarshal(body, &in) != nil || storeByID(in.VenueID) == nil {
@@ -137,7 +138,7 @@ func (s *Server) confirm(w http.ResponseWriter, body []byte) {
 					return
 				}
 				amount := it.Amount
-				lines = append(lines, line{ID: it.ID, Name: si.name, Count: it.Count, Price: &amount, Weighted: it.Weighted})
+				lines = append(lines, line{ID: it.ID, Name: si.name, Count: it.Count, Price: &amount, Weighted: it.Weighted, Options: it.Options})
 			}
 		}
 	}
