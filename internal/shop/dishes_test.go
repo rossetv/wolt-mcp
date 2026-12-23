@@ -395,3 +395,28 @@ func TestMergeSaysWhenALineWasJoinedWithAnother(t *testing.T) {
 		}
 	}
 }
+
+func TestMergeSaysWhyTwoLinesCouldNotBeJoined(t *testing.T) {
+	t.Parallel()
+	limited := combo
+	limited.MaxQuantity = 4
+	items := map[string]wolt.Item{"combo": limited}
+	sprite, cola := stored(t, "combo", 2, 860000, meal("sprite")), stored(t, "combo", 3, 1290000, meal("cola"))
+	toCola := Line{LineID: idOf(sprite), KeepQuantity: true, Options: meal("cola")}
+	for name, tc := range map[string]struct {
+		items map[string]wolt.Item
+		cur   []wolt.BasketItem
+		req   []Line
+		limit int
+	}{
+		"past the dish's limit": {items, []wolt.BasketItem{sprite, cola}, []Line{toCola}, 4},
+		"past the line limit": {dishes, []wolt.BasketItem{sprite, cola},
+			[]Line{{LineID: idOf(sprite), Quantity: MaxQuantity, Options: meal("cola")}}, MaxQuantity},
+		"two lines alike named as one": {items, []wolt.BasketItem{cola, cola}, []Line{{LineID: idOf(cola), KeepQuantity: true}}, 4},
+	} {
+		_, out := Merge(tc.cur, tc.items, tc.req)
+		if p := out[0].Problem; out[0].Result != Invalid || p == nil || p.Kind != JoinOverLimit || p.Limit != tc.limit {
+			t.Errorf("%s: %+v %+v", name, out[0], p)
+		}
+	}
+}

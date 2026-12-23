@@ -25,6 +25,8 @@ const (
 	TooOften       ProblemKind = "option_too_often"
 	MixedFreePicks ProblemKind = "free_pick_of_different_prices"
 	ByWeight       ProblemKind = "options_on_weighed_item"
+	// JoinOverLimit: two lines that come out equal would together pass Problem.Limit.
+	JoinOverLimit ProblemKind = "join_over_limit"
 )
 
 // Problem names what is wrong and where. The names are Wolt's text, empty for what the dish does not have.
@@ -34,6 +36,7 @@ type Problem struct {
 	GroupName  string      `json:"group_name,omitempty"`
 	Option     string      `json:"option,omitempty"`
 	OptionName string      `json:"option_name,omitempty"`
+	Limit      int         `json:"limit,omitempty"`
 }
 
 // PriceUnknown reports choices that keep the rules and still have no price.

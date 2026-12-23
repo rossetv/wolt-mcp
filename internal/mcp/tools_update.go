@@ -118,6 +118,8 @@ var problemWords = map[shop.ProblemKind]string{
 	shop.MixedFreePicks: "which of these picks the store gives free cannot be known, so neither can the price: " +
 		"pick options of one price, or add this dish in the Wolt app",
 	shop.ByWeight: "the price of an item sold by weight with options cannot be known: add it in the Wolt app",
+	shop.JoinOverLimit: "this dish is already in the basket with the same choices, and as one line the two would pass " +
+		"the limit of %d; the lines in the basket stay as they were",
 }
 
 func registerUpdate(r *registry) {
@@ -297,6 +299,9 @@ func lineResultOf(o shop.Outcome, currency string) lineResult {
 	}
 	if p := o.Problem; p != nil {
 		r.Result = "not changed: " + problemWords[p.Kind]
+		if p.Limit > 0 {
+			r.Result = fmt.Sprintf(r.Result, p.Limit)
+		}
 		r.Group, r.Option = shortened(p.Group), shortened(p.Option)
 		if r.Group != "" {
 			r.Result += " (group " + r.Group + ")"

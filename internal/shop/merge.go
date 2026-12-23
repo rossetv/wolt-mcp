@@ -5,6 +5,7 @@ package shop
 import (
 	"cmp"
 	"encoding/json"
+	"maps"
 	"slices"
 
 	"github.com/rossetv/wolt-mcp/internal/wolt"
@@ -111,14 +112,12 @@ func (w working) key() string {
 // store. One bad request never stops the others, and leaves the lines it names as they were.
 func Merge(current []wolt.BasketItem, items map[string]wolt.Item, req []Line) ([]wolt.WriteLine, []Outcome) {
 	// A request whose line cannot be joined is refused and the rest applied afresh, which undoes all it did.
-	refused := map[int]bool{}
+	refused := map[int]*Problem{}
 	for {
 		lines, outcomes := apply(current, items, req, refused)
 		lines, bad := join(lines, items)
 		if len(bad) > 0 {
-			for _, i := range bad {
-				refused[i] = true
-			}
+			maps.Copy(refused, bad)
 			continue
 		}
 		report(outcomes, req, current, lines)
@@ -137,7 +136,7 @@ func Merge(current []wolt.BasketItem, items map[string]wolt.Item, req []Line) ([
 }
 
 // apply does each request that is not refused to its own line, leaving lines that come to be equal apart.
-func apply(current []wolt.BasketItem, items map[string]wolt.Item, req []Line, refused map[int]bool) ([]working, []Outcome) {
+func apply(current []wolt.BasketItem, items map[string]wolt.Item, req []Line, refused map[int]*Problem) ([]working, []Outcome) {
 	lines := make([]working, len(current))
 	for i, c := range current {
 		lines[i] = working{WriteLine: c.WriteLine(), was: LineID(c.ID, c.Options)}
@@ -145,9 +144,10 @@ func apply(current []wolt.BasketItem, items map[string]wolt.Item, req []Line, re
 	rechosen := rechosen(current, req)
 	outcomes := make([]Outcome, len(req))
 	for i, r := range req {
+		problem, no := refused[i]
 		switch {
-		case refused[i]:
-			outcomes[i] = Outcome{ItemID: r.ItemID, LineID: r.LineID, Result: Invalid}
+		case no:
+			outcomes[i] = Outcome{ItemID: r.ItemID, LineID: r.LineID, Result: Invalid, Problem: problem}
 		case r.LineID != "":
 			lines, outcomes[i] = changeLine(lines, items, r, i)
 		default:
@@ -181,8 +181,9 @@ func rechosen(current []wolt.BasketItem, req []Line) map[string]bool {
 }
 
 // join makes one line of equal lines of which a request set one. Those that cannot be one stay apart, and bad
-// are the requests that made them equal.
-func join(lines []working, items map[string]wolt.Item) (_ []working, bad []int) {
+// are the requests that made them equal, each with what to say of it.
+func join(lines []working, items map[string]wolt.Item) (_ []working, bad map[int]*Problem) {
+	bad = map[int]*Problem{}
 	for i := 0; i < len(lines); i++ {
 		id := lines[i].id()
 		equal := func(l working) bool { return l.id() == id }
@@ -207,13 +208,30 @@ func join(lines []working, items map[string]wolt.Item) (_ []working, bad []int) 
 		line, res, _ := build(it, Line{Quantity: count}, chosen)
 		// Weights are not added up: two lines of a weighed item with options cannot be priced anyway.
 		if it.ByWeight || res != Added {
-			bad = append(bad, moved...)
+			for _, j := range moved {
+				bad[j] = nil
+				if !it.ByWeight {
+					bad[j] = overLimit(it, count)
+				}
+			}
 			continue
 		}
 		lines = replace(lines, equal, line)
 		lines[i].joined = true
 	}
 	return lines, bad
+}
+
+// overLimit is the problem of a line of this many, nil when that is within what one line may have.
+func overLimit(it wolt.Item, count int) *Problem {
+	limit := MaxQuantity
+	if it.MaxQuantity > 0 {
+		limit = min(limit, it.MaxQuantity)
+	}
+	if count <= limit {
+		return nil
+	}
+	return &Problem{Kind: JoinOverLimit, Limit: limit}
 }
 
 // report puts on the outcome of each change the line as the basket ends with it.
@@ -412,6 +430,13 @@ func changeLine(lines []working, items map[string]wolt.Item, r Line, i int) ([]w
 		}
 	}
 	line, res, problem := build(it, amount, chosen)
+	// Cutting the sum of lines alike would lose dishes nobody asked to.
+	if n > 1 && r.KeepQuantity && !it.ByWeight {
+		if p := overLimit(it, count); p != nil {
+			o.Problem = p
+			return lines, o
+		}
+	}
 	if !res.Changed() {
 		o.Result, o.Problem = res, problem
 		if res == BetweenSteps {
@@ -422,7 +447,7 @@ func changeLine(lines []working, items map[string]wolt.Item, r Line, i int) ([]w
 	switch {
 	case res != Capped:
 		res = Updated
-	case n > 1 && r.KeepQuantity: // cutting the sum of lines alike would lose dishes nobody asked to
+	case n > 1 && r.KeepQuantity: // lines alike of a weighed item: their weights cannot be cut either
 		return lines, o
 	}
 	o.Result = res
