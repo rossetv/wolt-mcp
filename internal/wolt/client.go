@@ -120,7 +120,8 @@ type Request struct {
 }
 
 // Do makes the call and decodes the JSON answer into out (when not nil). The errors it gives hold no
-// URL, token or body. The identity's ids and user agent are removed from the answer before anything reads it.
+// URL, token or body. The identity's ids and user agent, and anything shaped
+// like a device id, are removed from the answer before anything reads it.
 func (c *Client) Do(ctx context.Context, r Request, out any) error {
 	if c.err != nil {
 		return c.err
@@ -226,7 +227,7 @@ func (c *Client) Do(ctx context.Context, r Request, out any) error {
 func (e *StatusError) Words() string { return e.answer.words }
 
 // cutFrom removes from an answer, in place, everything that tells the identity's browser and devices
-// apart, and the one more device id a call may have sent.
+// apart, the one more device id a call may have sent, and any other text shaped like a device id.
 func (id Identity) cutFrom(raw []byte, device string) []byte {
 	agent := id.Browser.UserAgent
 	raw = without(raw, "", agent, false)
@@ -237,7 +238,26 @@ func (id Identity) cutFrom(raw []byte, device string) []byte {
 	for _, d := range append(slices.Clip(id.DeviceIDs), device) {
 		raw = without(raw, "rjs-", strings.TrimPrefix(d, "rjs-"), true)
 	}
-	return raw
+	// One pasted once and since forgotten is on no record, so its shape is all that tells it.
+	return withoutDeviceShaped(raw)
+}
+
+// withoutDeviceShaped removes in place every text shaped like a device id.
+func withoutDeviceShaped(raw []byte) []byte {
+	kept, done := 0, 0
+	for _, m := range deviceShaped.FindAllIndex(raw, -1) {
+		slashes := 0
+		for slashes < m[0] && raw[m[0]-1-slashes] == '\\' {
+			slashes++
+		}
+		// The r of a JSON \r: taking it would leave the backslash to escape what follows.
+		if slashes%2 == 1 {
+			continue
+		}
+		kept += copy(raw[kept:], raw[done:m[0]])
+		done = m[1]
+	}
+	return append(raw[:kept], raw[done:]...)
 }
 
 // without removes in place every occurrence of text, along with prefix where that stands before it;
