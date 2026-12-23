@@ -91,6 +91,19 @@
 {{if .AddressError}}<p class="cap">Wolt's saved addresses can't be read right now.</p>{{end}}
 </section>
 
+<section>
+<h2>Browser</h2>
+{{if .UserAgent}}<p>Wolt sees Claude as this browser:</p>
+<div class="field">{{.UserAgent}}</div>
+<p class="cap">{{.BrowserLine}}</p>
+{{else}}<p>No browser is recorded yet, so Wolt sees a standard one.</p>
+{{end}}
+<form method="post" action="/browser">
+{{template "screen"}}
+<button class="btn{{if not .UserAgent}} p{{end}}" type="submit">Use the browser I&#39;m in now</button>
+</form>
+</section>
+
 {{if .Ordering}}
 <section>
 <h2>Ordering</h2>

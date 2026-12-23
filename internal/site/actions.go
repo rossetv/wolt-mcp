@@ -46,6 +46,20 @@ func (s *Site) HandleActions(l Linker, st Settings) {
 		}
 		return "unlinked", nil
 	}))
+	s.Handle("POST /browser", s.action("browser", func(r *http.Request, id string) (string, error) {
+		b := browserOf(r)
+		if b == nil {
+			return "browser_unreadable", nil
+		}
+		b.RecordedAt = s.now()
+		if err := st.Update(id, func(rec *accounts.Record) error {
+			rec.Browser = b
+			return nil
+		}); err != nil {
+			return "not_saved", err
+		}
+		return "browser_saved", nil
+	}))
 	s.Handle("POST /address", s.action("address", func(r *http.Request, id string) (string, error) {
 		addr := r.PostFormValue("address_id")
 		if addr == "" {

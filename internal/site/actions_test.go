@@ -7,8 +7,10 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"net/url"
+	"reflect"
 	"strings"
 	"sync"
+	"syscall"
 	"testing"
 	"time"
 
@@ -372,5 +374,63 @@ func TestWhatIsNotABrowsersUserAgentRecordsNothing(t *testing.T) {
 		if g.lk.from[0] != nil {
 			t.Errorf("%q: passed %+v", agent, g.lk.from[0])
 		}
+	}
+}
+
+func TestUsingThisBrowserReplacesOnlyTheRecordedBrowser(t *testing.T) {
+	t.Parallel()
+	g := linkedRig(t, true, fakeChoices{}, accounts.Settings{AddressID: "a1", CardID: "c1", Ordering: true, Limit: &wolt.Money{Amount: 2550, Currency: "EUR"}})
+	before := g.accs.recs[alex]
+	before.ClientID, before.Pasted = "made-up-client", &accounts.PastedDevice{ID: "rjs-made-up"}
+	before.Browser = &accounts.Browser{UserAgent: "Mozilla/5.0 (old)"}
+	g.accs.recs[alex] = before
+
+	wantNotice(t, g.postFrom(t, "alex@example.com", "/browser", screenForm(), browserHeader(chrome)), "browser_saved")
+	after := g.accs.recs[alex]
+	want := sentBrowser()
+	want.RecordedAt = noon
+	if after.Browser == nil || *after.Browser != want {
+		t.Errorf("browser %+v, want %+v", after.Browser, want)
+	}
+	after.Browser = before.Browser
+	if !reflect.DeepEqual(after, before) {
+		t.Errorf("more than the browser changed: %+v", after)
+	}
+
+	// Another person's post lands on their own record, whatever it names.
+	form := screenForm()
+	form.Set("id", alex)
+	g.postFrom(t, "sam@example.com", "/browser", form, browserHeader(chrome+" sam"))
+	if got := g.accs.recs[alex].Browser.UserAgent; got != chrome {
+		t.Errorf("alex's browser became %q", got)
+	}
+	if b := g.accs.recs["idsamexample.com"].Browser; b == nil || b.UserAgent != chrome+" sam" {
+		t.Errorf("sam's browser %+v", b)
+	}
+	if strings.Contains(g.log.String(), "Mozilla") {
+		t.Errorf("the log holds the user agent:\n%s", g.log)
+	}
+	has(t, g.visit(t, "/?notice=browser_saved"), true, "This browser is now the one Wolt sees.")
+}
+
+func TestABrowserThatCannotBeReadOrSavedChangesNothingAndSaysSo(t *testing.T) {
+	t.Parallel()
+	g := linkedRig(t, false, fakeChoices{}, accounts.Settings{})
+	has(t, g.visit(t, g.postFrom(t, "alex@example.com", "/browser", screenForm(), browserHeader("curl/8.0")).Header().Get("Location")),
+		true, "This browser&#39;s details could not be read, so nothing changed.")
+	g.accs.writeErr = syscall.ENOSPC
+	wantNotice(t, g.postFrom(t, "alex@example.com", "/browser", screenForm(), browserHeader(chrome)), "not_saved")
+	if b := g.accs.recs[alex].Browser; b != nil {
+		t.Errorf("saved %+v", b)
+	}
+}
+
+func TestABrowserCannotBeReplacedFromAnotherSite(t *testing.T) {
+	t.Parallel()
+	g := linkedRig(t, false, fakeChoices{}, accounts.Settings{})
+	header := browserHeader(chrome)
+	header.Set("Origin", "https://evil.example.test")
+	if w := g.postFrom(t, "alex@example.com", "/browser", screenForm(), header); w.Code != http.StatusForbidden || g.accs.recs[alex].Browser != nil {
+		t.Errorf("cross-origin post: %d", w.Code)
 	}
 }

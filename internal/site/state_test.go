@@ -2,6 +2,7 @@ package site
 
 import (
 	"context"
+	"html"
 	"io/fs"
 	"net/http"
 	"net/http/httptest"
@@ -272,4 +273,57 @@ func TestAnAccountSavedAsLinkedWithoutASessionIsToldToLinkAgain(t *testing.T) {
 		g.lk.err = accounts.ErrNotLinked
 		has(t, g.after(t, "/address", url.Values{"address_id": {"a1"}}), true, `class="notice"`, "link it again", "Unlink Wolt account")
 	}
+}
+
+func recordedRig(t *testing.T, b *accounts.Browser) rig {
+	g := linkedRig(t, true, fakeChoices{addrs: []wolt.Address{{ID: "a1", Name: "Home"}}}, accounts.Settings{})
+	rec := g.accs.recs[alex]
+	rec.Browser = b
+	g.accs.recs[alex] = rec
+	return g
+}
+
+func TestTheBrowserSectionShowsWhatWoltSeesBetweenTheAddressAndTheConnector(t *testing.T) {
+	t.Parallel()
+	b := sentBrowser()
+	b.RecordedAt = noon
+	body := recordedRig(t, &b).visit(t, "/")
+	has(t, html.UnescapeString(body), true, "Wolt sees Claude as this browser:", `<div class="field">`+chrome+`</div>`,
+		"Screen 1920 × 1080 · language en-GB · time zone UTC+1 · recorded 5 Jan 2026",
+		`<button class="btn" type="submit">Use the browser I'm in now</button>`)
+	has(t, body, false, "No browser is recorded yet")
+	address, browser, connector := strings.Index(body, "Deliver to"), strings.Index(body, "<h2>Browser</h2>"), strings.Index(body, "Claude connector URL")
+	if address < 0 || browser < address || connector < browser {
+		t.Errorf("sections at %d, %d, %d", address, browser, connector)
+	}
+	_, form, _ := strings.Cut(body, `action="/browser"`)
+	form, _, _ = strings.Cut(form, "</form>")
+	has(t, form, true, `name="screen_width"`, `name="screen_height"`, `name="color_depth"`, `name="tz_offset"`)
+}
+
+func TestWithNoBrowserRecordedThePageSaysWoltSeesAStandardOne(t *testing.T) {
+	t.Parallel()
+	body := recordedRig(t, nil).visit(t, "/")
+	has(t, body, true, "No browser is recorded yet, so Wolt sees a standard one.",
+		`<button class="btn p" type="submit">Use the browser I&#39;m in now</button>`, `action="/browser"`)
+	has(t, body, false, "Wolt sees Claude as this browser")
+}
+
+// The stored offset is JavaScript's, which counts westwards.
+func TestTheTimeZoneIsShownEastOfUTCAndAnUnknownLanguageIsLeftOut(t *testing.T) {
+	t.Parallel()
+	for offset, want := range map[int]string{0: "UTC", -330: "UTC+5:30", 300: "UTC-5", 210: "UTC-3:30"} {
+		b := sentBrowser()
+		b.Language, b.TimeZoneOffset, b.RecordedAt = "", offset, noon
+		body := recordedRig(t, &b).visit(t, "/")
+		// The + may reach the page as a character reference.
+		has(t, html.UnescapeString(body), true, "1080 · time zone "+want+" · recorded")
+	}
+}
+
+func TestPageEscapesTheRecordedUserAgent(t *testing.T) {
+	t.Parallel()
+	body := recordedRig(t, &accounts.Browser{UserAgent: "Mozilla/5.0 <b>x</b>"}).visit(t, "/")
+	has(t, body, true, "Mozilla/5.0 &lt;b&gt;x&lt;/b&gt;")
+	has(t, body, false, "<b>x</b>")
 }

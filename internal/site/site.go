@@ -6,6 +6,7 @@
 //	POST /link     field "link"      the sign-in link pasted from the Wolt email, and the four screen fields
 //	POST /cookie   field "cookie"    the value of the __wrtoken cookie, and the four screen fields
 //	POST /unlink   no fields
+//	POST /browser  the four screen fields
 //	POST /address  field "address_id"
 //	POST /card     field "card_id"
 //	POST /ordering field "ordering"  "on" or "off"
