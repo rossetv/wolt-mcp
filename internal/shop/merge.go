@@ -82,8 +82,6 @@ type Outcome struct {
 	OldPrice int64 `json:"old_price,omitempty"`
 	NewPrice int64 `json:"new_price,omitempty"`
 	PerDish  bool  `json:"per_dish,omitempty"`
-	// Joined is the quantity of the line, set when it was made one with another line.
-	Joined int `json:"joined,omitempty"`
 }
 
 // Changed reports whether the outcome changed the basket.
@@ -97,8 +95,6 @@ type working struct {
 	wolt.WriteLine
 	was string
 	by  []int
-	// joined: join made this line of several.
-	joined bool
 }
 
 func (w working) id() string { return LineID(w.ID, w.Options) }
@@ -223,7 +219,6 @@ func join(lines []working, items map[string]wolt.Item) (_ []working, bad map[int
 			continue
 		}
 		lines = replace(lines, equal, line)
-		lines[i].joined = true
 	}
 	return lines, bad
 }
@@ -257,10 +252,7 @@ func report(outcomes []Outcome, req []Line, current []wolt.BasketItem, lines []w
 		if o.LineIDs != nil {
 			o.LineIDs = distinct(lines, func(x working) bool { return x.ID == l.ID && x.id() != o.LineID }, working.id)
 		}
-		// The prices of a joined line are for another quantity than those it had before.
-		if l.joined {
-			o.Joined = l.Count
-		} else if req[i].LineID != "" {
+		if req[i].LineID != "" {
 			o.NewPrice = l.Price
 			for _, c := range current {
 				if LineID(c.ID, c.Options) == req[i].LineID {
@@ -327,7 +319,7 @@ func replace(lines []working, match func(working) bool, line wolt.WriteLine, by 
 	line.Substitution = lines[at].Substitution
 	was := lines[at].was
 	rest := slices.DeleteFunc(lines[at+1:], match)
-	lines[at] = working{WriteLine: line, was: was, by: by}
+	lines[at] = working{line, was, by}
 	return append(lines[:at+1], rest...)
 }
 

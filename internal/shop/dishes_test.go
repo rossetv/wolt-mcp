@@ -289,10 +289,7 @@ func TestMergeAppliesEveryEntryToItsOwnLineAndJoinsEqualOnesAfter(t *testing.T) 
 		// Each outcome says what the basket ends with, not what it passed through.
 		for _, o := range out {
 			i := slices.IndexFunc(lines, func(l wolt.WriteLine) bool { return LineID(l.ID, l.Options) == o.LineID })
-			// A joined line gives its quantity in place of prices.
-			price := o.OldPrice == 430000 && i >= 0 && o.NewPrice == lines[i].Price
-			joined := o.OldPrice == 0 && o.NewPrice == 0 && i >= 0 && o.Joined == lines[i].Count
-			if o.Result == Updated && !price && !joined {
+			if o.Result == Updated && (i < 0 || o.NewPrice != lines[i].Price || o.OldPrice != 430000) {
 				t.Errorf("%s: %+v", name, o)
 			}
 		}
@@ -375,28 +372,6 @@ func TestMergeAsksWhichLineWhileAPlainOneIsBeingGivenOptions(t *testing.T) {
 		refused := slices.IndexFunc(req, func(l Line) bool { return l.LineID == "" })
 		if len(lines) != 1 || lines[0].Count != 1 || lines[0].Price != 600 || out[refused].Result != HasOptions || out[1-refused].Result != Updated {
 			t.Errorf("%s: %+v %+v", name, out, lines)
-		}
-	}
-}
-
-func TestMergeSaysWhenALineWasJoinedWithAnother(t *testing.T) {
-	t.Parallel()
-	sprite, cola := stored(t, "combo", 1, 430000, meal("sprite")), stored(t, "combo", 3, 1290000, meal("cola"))
-	add := Line{ItemID: "combo", Quantity: 1, Options: meal("sprite")}
-	for name, tc := range map[string]struct {
-		req    []Line
-		joined []int
-	}{
-		"a change into another line":     {[]Line{{LineID: idOf(sprite), KeepQuantity: true, Options: meal("cola")}}, []int{4}},
-		"an add of what a line becomes":  {[]Line{add, {LineID: idOf(cola), KeepQuantity: true, Options: meal("sprite")}}, []int{4, 4}},
-		"an add beside a refused change": {[]Line{{LineID: idOf(sprite), Quantity: MaxQuantity + 1, Options: meal("cola")}, add}, []int{0, 2}},
-		"a change into nothing there":    {[]Line{{LineID: idOf(sprite), KeepQuantity: true, Options: meal("fanta")}}, []int{0}},
-	} {
-		_, out := Merge([]wolt.BasketItem{sprite, cola}, dishes, tc.req)
-		for i, o := range out {
-			if o.Joined != tc.joined[i] || o.Joined > 0 && (o.OldPrice != 0 || o.NewPrice != 0) {
-				t.Errorf("%s: %+v", name, o)
-			}
 		}
 	}
 }

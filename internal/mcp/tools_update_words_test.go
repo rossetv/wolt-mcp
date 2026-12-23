@@ -19,12 +19,6 @@ func says(t *testing.T, o shop.Outcome, facts ...string) string {
 	return got
 }
 
-func TestUpdateSaysAChangedDishJoinedAnotherLine(t *testing.T) {
-	t.Parallel()
-	says(t, shop.Outcome{Result: shop.Updated, Joined: 4}, "updated", "joined with a line already in the basket", "of 4")
-	says(t, shop.Outcome{Result: shop.Added, Joined: 2}, "added", "joined with a line already in the basket", "of 2")
-}
-
 func TestUpdateSaysWhichLimitKeptTwoLinesApart(t *testing.T) {
 	t.Parallel()
 	o := shop.Outcome{Result: shop.Invalid, Problem: &shop.Problem{Kind: shop.JoinOverLimit, Limit: 4}}
