@@ -62,7 +62,7 @@ func WithStorePage(ctx context.Context, info wolt.VenueInfo) context.Context {
 }
 
 // Quote prices the basket for delivery to addr, with no payment method. A basket with no currency
-// takes the store's, and a line sold by weight takes the store's current price; the returned Bill
+// takes the store's, and a line sold by weight without options takes the store's current price; the returned Bill
 // carries both. A failure of Wolt to give the bill or the small-order threshold leaves those parts unset and
 // is not an error; a refused token or a cancelled context is returned, so the caller can refresh and
 // try again.
@@ -124,7 +124,8 @@ func Quote(ctx context.Context, c *wolt.Client, tok string, b wolt.Basket, addr 
 	// A basket keeps the price a line was added at, and Wolt bills whatever price it is sent.
 	b.Items = slices.Clone(b.Items)
 	for i, l := range b.Items {
-		if w := byID[l.ID].Weigh(l.Weighted); w != nil {
+		// Weight times the price per kg leaves the options out.
+		if w := byID[l.ID].Weigh(l.Weighted); w != nil && !hasOptions(l.WriteLine()) {
 			b.Items[i].Price = wolt.WeightedPrice(w.PricePerKg, w.PurchasedGrams)
 		}
 	}
@@ -196,6 +197,9 @@ func checkoutItem(l wolt.BasketItem, it wolt.Item) (wolt.CheckoutItem, bool) {
 	}
 	options := l.Options
 	if len(chosen) > 0 {
+		if it.ByWeight {
+			return ci, false
+		}
 		if options, err = chosen.PricedWithDeposits(it.Groups); err != nil {
 			return ci, false
 		}

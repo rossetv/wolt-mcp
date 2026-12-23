@@ -2,6 +2,9 @@ package shop
 
 import (
 	"context"
+	"io"
+	"net/http"
+	"net/http/httptest"
 	"strings"
 	"testing"
 
@@ -85,5 +88,38 @@ func TestQuoteBillsTwoLinesOfOneDishWithDifferentChoices(t *testing.T) {
 		if !strings.Contains(got, want) {
 			t.Errorf("no %s in %s", want, got)
 		}
+	}
+}
+
+// comboByWeight turns the stand-in's combo into an item sold by weight, which it has none of with options.
+func comboByWeight(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		rec := httptest.NewRecorder()
+		next.ServeHTTP(rec, r)
+		body := rec.Body.String()
+		if strings.HasSuffix(r.URL.Path, "/assortment/items") {
+			body = strings.Replace(body, `"sell_by_weight_config":null`,
+				`"sell_by_weight_config":{"grams_per_step":100,"input_type":"weight","price_per_kg":1000}`, 1)
+		}
+		w.Header().Set("Content-Type", rec.Header().Get("Content-Type"))
+		w.WriteHeader(rec.Code)
+		_, _ = io.WriteString(w, body)
+	})
+}
+
+func TestQuoteDoesNotRepriceAWeighedLineThatHasOptions(t *testing.T) {
+	t.Parallel()
+	e := newEnvVia(t, comboByWeight)
+	ctx := context.Background()
+	if err := e.c.WriteBasket(ctx, e.tok, northside, "EUR", []wolt.WriteLine{{ID: comboID, Name: "Combo", Count: 1, Price: 999,
+		Options: mustJSON(t, devMeal(sprite)), Weighted: &wolt.WeightedInfo{Count: 1, PurchasedGrams: 500}}}); err != nil {
+		t.Fatal(err)
+	}
+	bill, err := Quote(ctx, e.c, e.tok, e.basket(t), home)
+	if err != nil || bill.Priced || len(bill.UnpricedLines) != 1 || len(e.fake.Checkouts()) != 0 {
+		t.Fatalf("%v %+v", err, bill)
+	}
+	if u := bill.UnpricedLines[0]; u.Check.State != LinePriceUnknown || u.Line.Price != 999 || bill.Subtotal.Amount != 999 {
+		t.Errorf("%+v, subtotal %d", u, bill.Subtotal.Amount)
 	}
 }
