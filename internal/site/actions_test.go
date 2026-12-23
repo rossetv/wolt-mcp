@@ -501,6 +501,32 @@ func TestADeviceIDThatCannotBeSavedSaysSo(t *testing.T) {
 	wantNotice(t, g.post(t, "alex@example.com", "/device", saveDevice(deviceID)), "not_saved")
 }
 
+func TestWithOrderingOffNoDeviceIDIsAskedForOrSaved(t *testing.T) {
+	t.Parallel()
+	g := linkedRig(t, false, fakeChoices{}, accounts.Settings{})
+	has(t, g.visit(t, "/"), false, `name="device"`, "ravelinDeviceId", "Forget device id")
+	if w := g.post(t, "alex@example.com", "/device", saveDevice(deviceID)); w.Code != http.StatusNotFound {
+		t.Errorf("save: %d", w.Code)
+	}
+	if p := g.accs.recs[alex].Pasted; p != nil {
+		t.Errorf("saved %+v", p)
+	}
+}
+
+func TestADeviceIDSavedBeforeOrderingWasTurnedOffCanStillBeForgotten(t *testing.T) {
+	t.Parallel()
+	g := linkedRig(t, false, fakeChoices{}, accounts.Settings{})
+	rec := g.accs.recs[alex]
+	rec.Pasted = &accounts.PastedDevice{ID: deviceID, SavedAt: noon}
+	g.accs.recs[alex] = rec
+	has(t, g.visit(t, "/"), true, `value="forget">Forget device id</button>`)
+	has(t, g.visit(t, "/?notice=device_saved"), false, "Orders now carry")
+	has(t, g.after(t, "/device", url.Values{"do": {"forget"}}), true, "Orders carry an id made on this server again.")
+	if p := g.accs.recs[alex].Pasted; p != nil {
+		t.Errorf("still saved: %+v", p)
+	}
+}
+
 func TestADeviceIDCannotBeSetFromAnotherSite(t *testing.T) {
 	t.Parallel()
 	g := deviceRig(t, nil)

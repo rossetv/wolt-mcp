@@ -109,7 +109,7 @@
 <form method="post" action="/device">
 <button class="btn" type="submit" name="do" value="forget">Forget device id</button>
 </form>
-{{else}}<details{{if .DeviceOpen}} open{{end}}>
+{{else if .Ordering}}<details{{if .DeviceOpen}} open{{end}}>
 <summary>Optional: paste the <code>ravelinDeviceId</code> cookie from a browser where you order on Wolt.</summary>
 <form method="post" action="/device" autocomplete="off">
 <label for="device">Cookie value</label>

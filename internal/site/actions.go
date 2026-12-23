@@ -65,6 +65,9 @@ func (s *Site) HandleActions(l Linker, st Settings) {
 		notice := "device_forgotten"
 		switch r.PostFormValue("do") {
 		case "save":
+			if !s.cfg.Ordering {
+				return "", nil
+			}
 			device, err := wolt.ParseDeviceID(r.PostFormValue("device"))
 			if err != nil {
 				return "device_bad", nil

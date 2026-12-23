@@ -51,7 +51,7 @@ func (s *Site) noticeFor(code string, rec accounts.Record) string {
 	case "linked", "link_unchecked", "saved", "needs_choice", "browser_saved", "browser_unreadable", "device_bad":
 		fits = linked
 	case "device_saved":
-		fits = linked && rec.Pasted != nil
+		fits = linked && s.cfg.Ordering && rec.Pasted != nil
 	case "device_forgotten":
 		fits = linked && rec.Pasted == nil
 	case "needs_limit":
