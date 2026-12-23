@@ -185,11 +185,12 @@ func historyView(lang string, o wolt.Order) orderView {
 }
 
 // nameOptions adds the names and prices of the chosen options, which take a request for each order that has some.
-// views are the views of orders. Its error is one that must fail the whole call.
-func nameOptions(ctx context.Context, d *Deps, tok string, orders []wolt.Order, views []orderView) error {
+// views are the views of orders. Its error is a refused token, for the session to refresh; one that is refused
+// once refreshed costs only the names.
+func nameOptions(ctx context.Context, d *Deps, tok string, refreshed bool, orders []wolt.Order, views []orderView) error {
 	ctx, cancel := context.WithTimeout(ctx, namesTime)
 	defer cancel()
-	read := 0
+	read, refused := 0, false
 	for i, o := range orders {
 		v := &views[i]
 		if slices.ContainsFunc(o.Items, func(l wolt.OrderItem) bool { return l.OptionsUnreadable }) {
@@ -202,10 +203,14 @@ func nameOptions(ctx context.Context, d *Deps, tok string, orders []wolt.Order, 
 			v.note(pastNames)
 			continue
 		}
-		read++
-		dishes, err := d.Wolt.OrderedDishes(ctx, tok, o)
-		if stopsOrders(err) {
-			return err
+		var dishes []wolt.OrderedDish
+		if !refused {
+			read++
+			var err error
+			dishes, err = d.Wolt.OrderedDishes(ctx, tok, o)
+			if refused = stopsOrders(err); refused && !refreshed {
+				return err
+			}
 		}
 		unnamed, unpriced := false, false
 		for j, l := range o.Items {
@@ -316,7 +321,9 @@ func orderHistory(ctx context.Context, c *Call, in historyIn) (any, string, erro
 	d := c.Deps()
 	out := historyOut{Orders: []orderView{}}
 	listed, lost, failedNote := true, false, ""
+	runs := 0
 	err = c.Session(ctx, func(ctx context.Context, tok string) error {
+		runs++
 		out.Orders, out.Next, failedNote = out.Orders[:0], "", ""
 		page, err := d.Wolt.OrdersPage(ctx, tok, at.Page)
 		switch {
@@ -370,7 +377,7 @@ func orderHistory(ctx context.Context, c *Call, in historyIn) (any, string, erro
 				failedNote = fmt.Sprintf(" The payment of %d order(s) failed lately, so nothing comes of them: see payment_failed.", len(out.Failed))
 			}
 		}
-		return nameOptions(ctx, d, tok, rest, out.Orders)
+		return nameOptions(ctx, d, tok, runs > 1, rest, out.Orders)
 	})
 	if err != nil {
 		return nil, "", err

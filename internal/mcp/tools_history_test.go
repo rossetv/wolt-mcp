@@ -765,3 +765,31 @@ func TestAnOptionPriceWithoutACurrencyTakesTheListsAndAMissingPriceIsSaid(t *tes
 		}
 	}
 }
+
+// A session refreshes the token once and runs its work again; after that a refusal is the page's own.
+func TestAPageThatStillRefusesARefreshedTokenCostsOnlyTheNames(t *testing.T) {
+	t.Parallel()
+	asked := 0
+	e, srv, dishes := dishWorld(t, func(w http.ResponseWriter, r *http.Request) bool {
+		if !strings.HasPrefix(r.URL.Path, purchasePage) {
+			return false
+		}
+		asked++
+		w.WriteHeader(http.StatusUnauthorized)
+		return true
+	})
+	srv.AddDishes(northsideID, []devwolt.Dish{{ItemID: comboID, Count: 1, Options: chose(comboOption+"02", drinkFanta, 1)}},
+		devwolt.StatusDelivered, time.Date(2026, 12, 4, 12, 0, 0, 0, time.UTC))
+	e.c.d.Accounts = &updAccounts{tok: e.tok, retry: true}
+	out, _, err := orderHistory(t.Context(), e.c, historyIn{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	os := out.(historyOut).Orders
+	if len(os) != 3 || os[1].OrderID != dishes || !strings.Contains(os[0].Problem, "names") || !strings.Contains(os[1].Problem, "names") || os[2].Problem != "" {
+		t.Errorf("orders = %+v", os)
+	}
+	if asked != 2 { // once before the refresh and once after it, not once more for every order
+		t.Errorf("asked %d times", asked)
+	}
+}
