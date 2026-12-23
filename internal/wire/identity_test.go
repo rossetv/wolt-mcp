@@ -703,3 +703,19 @@ func TestIdentityNamesTheWebAppVersionThatTheEnvironmentSets(t *testing.T) {
 		}
 	}
 }
+
+func TestIdentityShownOnThePageNamesTheConfiguredLanguageWoltIsSent(t *testing.T) {
+	cfg := identityConfig(t)
+	cfg.Language = "de"
+	r := startIdentityRig(t, cfg)
+	ann := identityAnn() // her browser asks for en-GB, which an order to a server in German must not name
+	r.link(t, ann)
+	proof, err := pretend.Proof(ann.email, access.Site)
+	if err != nil {
+		t.Fatal(err)
+	}
+	w := do(t, r.web, "GET", "/", "", proof)
+	if page := w.Body.String(); w.Code != http.StatusOK || !strings.Contains(page, "· language de ·") {
+		t.Fatalf("status %d, the page does not say that Wolt is sent de: %s", w.Code, page)
+	}
+}
