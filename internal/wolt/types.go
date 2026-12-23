@@ -84,10 +84,11 @@ type OptionGroup struct {
 
 // DishOption is one thing that can be picked in a group. Price is for one of it.
 type DishOption struct {
-	ID         string `json:"id"`
-	Name       string `json:"name"`
-	Price      Money  `json:"price"`
-	HasDeposit bool   `json:"has_deposit,omitempty"`
+	ID    string `json:"id"`
+	Name  string `json:"name"`
+	Price Money  `json:"price"`
+	// Deposit is the part of Price that is a deposit, in minor units.
+	Deposit int64 `json:"deposit,omitempty"`
 }
 
 // Substitution is a replacement Wolt offers for a line that is out of stock.

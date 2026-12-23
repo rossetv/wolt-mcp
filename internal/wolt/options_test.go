@@ -62,7 +62,7 @@ func TestItemOptionGroupsComeFromBothItemCalls(t *testing.T) {
 // answer is a dish with one group beside a plain item; old is replaced by new to spoil it.
 func answer(t *testing.T, old, new string) []Item {
 	t.Helper()
-	body := `{"items":[{"id":"dish","price":500,"options":[{"id":"g","option_id":"o","multi_choice_config":{"total_range":{"min":1,"max":1},"max_single_selections":1,"free_selections":0}}]},{"id":"plain","price":5,"options":[]}],
+	body := `{"items":[{"id":"dish","price":500,"options":[{"id":"g","option_id":"o","prerequisite_values":[],"multi_choice_config":{"total_range":{"min":1,"max":1},"max_single_selections":1,"free_selections":0}}]},{"id":"plain","price":5,"options":[]}],
 	 "options":[{"id":"o","type":"choice","default_value":"v","values":[{"id":"v","price":30,"deposit":null}]}]}`
 	if !strings.Contains(body, old) {
 		t.Fatalf("%q is not in the answer", old)
@@ -96,7 +96,12 @@ func TestItemOptionsThatCannotBeReadAreMarkedAndNeverGuessed(t *testing.T) {
 		"no most of one":           {`"max_single_selections":1,`, ``},
 		"no free count":            {`,"free_selections":0`, ``},
 		"negative free":            {`"free_selections":0`, `"free_selections":-1`},
-		"prerequisites not a list": {`"option_id":"o",`, `"option_id":"o","prerequisite_values":"v",`},
+		"prerequisites not a list": {`"prerequisite_values":[]`, `"prerequisite_values":"v"`},
+		"prerequisites missing":    {`"prerequisite_values":[],`, ``},
+		"prerequisites null":       {`"prerequisite_values":[]`, `"prerequisite_values":null`},
+		"deposit without amount":   {`"deposit":null`, `"deposit":{"label":"x"}`},
+		"deposit as text":          {`"deposit":null`, `"deposit":"15"`},
+		"negative deposit":         {`"deposit":null`, `"deposit":{"amount":-15}`},
 		"groups not a list":        {`"options":[{"id":"g"`, `"options":7,"elsewhere":[{"id":"g"`},
 	} {
 		t.Run(name, func(t *testing.T) {
@@ -125,10 +130,19 @@ func TestItemStandardOptionIsDecidedByTheGroupType(t *testing.T) {
 	}
 }
 
-func TestItemOptionDepositIsFlagged(t *testing.T) {
-	d := answer(t, `"deposit":null`, `"deposit":{"amount":15}`)[0]
-	if len(d.Groups) != 1 || !d.Groups[0].Options[0].HasDeposit {
-		t.Errorf("%+v", d)
+func TestItemOptionDepositIsKeptAndSentOnlyWhereAsked(t *testing.T) {
+	d := answer(t, `"deposit":null`, `"deposit":{"amount":15,"label":"x"}`)[0]
+	if len(d.Groups) != 1 || d.Groups[0].Options[0].Deposit != 15 {
+		t.Fatalf("%+v", d)
+	}
+	c := Choices{{ID: "g", Picks: []Pick{{"v", 1}}}}
+	for want, priced := range map[string]func([]OptionGroup) (json.RawMessage, error){
+		`[{"id":"g","values":[{"id":"v","count":1,"price":30}]}]`:              c.Priced,
+		`[{"id":"g","values":[{"id":"v","count":1,"price":30,"deposit":15}]}]`: c.PricedWithDeposits,
+	} {
+		if got, err := priced(d.Groups); err != nil || string(got) != want {
+			t.Errorf("%s %v, want %s", got, err, want)
+		}
 	}
 }
 

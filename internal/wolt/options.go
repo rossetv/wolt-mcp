@@ -74,7 +74,8 @@ func optionGroups(bindings []json.RawMessage, values map[string]*rawValues, cur 
 			return nil, false
 		}
 		g := OptionGroup{ID: b.ID, Name: b.Name, Min: *c.Total.Min, Max: *c.Total.Max, MaxEach: *c.MaxEach, Free: *c.Free, Requires: b.Requires}
-		if g.Min < 0 || g.Max < 1 || g.Max < g.Min || g.MaxEach < 1 || g.Free < 0 {
+		// Without the list, a group shown only after another pick would read as always applying.
+		if b.Requires == nil || g.Min < 0 || g.Max < 1 || g.Max < g.Min || g.MaxEach < 1 || g.Free < 0 {
 			return nil, false
 		}
 		var standard string
@@ -87,14 +88,32 @@ func optionGroups(bindings []json.RawMessage, values map[string]*rawValues, cur 
 				return nil, false
 			}
 			ids[o.ID] = true
+			deposit, ok := depositAmount(o.Deposit)
+			if !ok {
+				return nil, false
+			}
 			if o.ID == standard {
 				g.Standard = standard
 			}
-			g.Options = append(g.Options, DishOption{ID: o.ID, Name: o.Name, Price: Money{*o.Price, cur}, HasDeposit: !jsonEmpty(o.Deposit)})
+			g.Options = append(g.Options, DishOption{ID: o.ID, Name: o.Name, Price: Money{*o.Price, cur}, Deposit: deposit})
 		}
 		groups = append(groups, g)
 	}
 	return groups, true
+}
+
+// depositAmount is the deposit an option's price includes, 0 for none.
+func depositAmount(raw json.RawMessage) (int64, bool) {
+	if jsonEmpty(raw) {
+		return 0, true
+	}
+	var d struct {
+		Amount *int64 `json:"amount"`
+	}
+	if json.Unmarshal(raw, &d) != nil || d.Amount == nil || *d.Amount < 0 {
+		return 0, false
+	}
+	return *d.Amount, true
 }
 
 // Choices are the options chosen on one basket line, group by group; none chosen has length 0.
@@ -203,9 +222,18 @@ func (c Choices) Key() string {
 	return string(b)
 }
 
-// Priced is the options as Wolt takes them: each with its full unit price from the item's groups, in the menu's
-// order. A group or option the item does not have is an error.
+// Priced is the options as a basket write takes them: each with its full unit price from the item's groups, in
+// the menu's order. A group or option the item does not have is an error.
 func (c Choices) Priced(groups []OptionGroup) (json.RawMessage, error) {
+	return c.priced(groups, false)
+}
+
+// PricedWithDeposits is Priced as a bill request and an order take it: an option with a deposit names it too.
+func (c Choices) PricedWithDeposits(groups []OptionGroup) (json.RawMessage, error) {
+	return c.priced(groups, true)
+}
+
+func (c Choices) priced(groups []OptionGroup, deposits bool) (json.RawMessage, error) {
 	n, err := c.Normal()
 	if err != nil {
 		return nil, err
@@ -217,9 +245,10 @@ func (c Choices) Priced(groups []OptionGroup) (json.RawMessage, error) {
 		}
 	}
 	type value struct {
-		ID    string `json:"id"`
-		Count int    `json:"count"`
-		Price int64  `json:"price"`
+		ID      string `json:"id"`
+		Count   int    `json:"count"`
+		Price   int64  `json:"price"`
+		Deposit int64  `json:"deposit,omitempty"`
 	}
 	type group struct {
 		ID     string  `json:"id"`
@@ -231,7 +260,11 @@ func (c Choices) Priced(groups []OptionGroup) (json.RawMessage, error) {
 		for _, o := range g.Options {
 			k := [2]string{g.ID, o.ID}
 			if count, ok := left[k]; ok {
-				w.Values = append(w.Values, value{o.ID, count, o.Price.Amount})
+				v := value{ID: o.ID, Count: count, Price: o.Price.Amount}
+				if deposits {
+					v.Deposit = o.Deposit
+				}
+				w.Values = append(w.Values, v)
 				delete(left, k)
 			}
 		}
