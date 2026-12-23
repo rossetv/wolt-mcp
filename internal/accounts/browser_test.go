@@ -179,8 +179,10 @@ func TestAPersonsIdentityNamesTheirDeviceIdsAndNobodyElses(t *testing.T) {
 	}
 	e.edit(t, other, func(r *Record) { r.Devices = map[string]string{"one login": theirs} })
 
+	// Anything shaped rjs- and a UUID is cut whoever's it is, so only a bare UUID tells whose ids the identity names.
+	bare := func(id string) string { return strings.TrimPrefix(id, "rjs-") }
 	echo := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
-		_, _ = w.Write([]byte(`{"message": "` + pasted + " " + first + " " + second + " " + theirs + `"}`))
+		_, _ = w.Write([]byte(`{"message": "` + bare(pasted) + " " + bare(first) + " " + bare(second) + " " + bare(theirs) + `"}`))
 	}))
 	t.Cleanup(echo.Close)
 	client := wolt.New(wolt.WithBaseURL(wolt.HostRestaurant, echo.URL), wolt.WithClock(e.clk.Now))
@@ -189,7 +191,7 @@ func TestAPersonsIdentityNamesTheirDeviceIdsAndNobodyElses(t *testing.T) {
 	err := sess.WithSession(context.Background(), e.id, func(ctx context.Context, tok string) error {
 		return client.Do(ctx, wolt.Request{Method: http.MethodGet, Host: wolt.HostRestaurant, Path: "/v2/delivery/info", Token: tok}, &out)
 	})
-	if err != nil || strings.TrimSpace(out.Message) != theirs {
+	if err != nil || strings.TrimSpace(out.Message) != bare(theirs) {
 		t.Fatalf("err=%v, the answer kept %q, want only the other person's id", err, out.Message)
 	}
 }
