@@ -1031,6 +1031,7 @@ func notFound(err error) bool {
 func (p *Placer) send(ctx context.Context, account, code string, q Quote, seen accounts.Record) (Result, *Refusal) {
 	started := p.now()
 	key := accounts.AttemptKey(code)
+	device := ""
 	err := p.Attempts.Update(account, func(r *accounts.Record) error {
 		accounts.PruneAttempts(r, started, attemptsKeptFor)
 		// The person can switch ordering off or lower the limit while the order is priced.
@@ -1056,6 +1057,7 @@ func (p *Placer) send(ctx context.Context, account, code string, q Quote, seen a
 			return &Refusal{Reason: "the server is stopping, so nothing was ordered", Advice: "Try again shortly: " + prepareAgain}
 		default:
 		}
+		device = accounts.DeviceID(r, q.login)
 		return accounts.BeginAttempt(r, accounts.Attempt{
 			Key: key, Store: q.StoreID, Total: q.Total, StoreName: q.StoreName, BasketID: q.Bill.Basket.ID, StartedAt: started, Login: q.login})
 	})
@@ -1080,6 +1082,7 @@ func (p *Placer) send(ctx context.Context, account, code string, q Quote, seen a
 	var out wolt.Outcome
 	sent := false
 	req := p.purchaseRequest(q)
+	req.DeviceID = device
 	err = p.session(dctx, account, func(ctx context.Context, tok string) error {
 		// The person can link another login after the order was priced and recorded as this one's.
 		if err := p.sameLogin(ctx, account, tok, q.login); err != nil {

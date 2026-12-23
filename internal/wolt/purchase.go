@@ -82,10 +82,13 @@ type PurchaseRequest struct {
 	// Stop, once closed, keeps an order that has not left yet from being sent. One that has left goes on.
 	Stop <-chan struct{}
 
-	// Fresh ones are made when empty; a test sets them to get the same body twice.
-	Nonce    string
+	// DeviceID tells Wolt's fraud check which device pays: the same one for every order of a login. A fresh one
+	// is made when empty.
 	DeviceID string
-	At       time.Time
+
+	// Fresh ones are made when empty; a test sets them to get the same body twice.
+	Nonce string
+	At    time.Time
 }
 
 type dateField struct {
@@ -156,6 +159,9 @@ type purchaseBody struct {
 	SelfCancel     bool     `json:"use_self_service_cancellation"`
 }
 
+// NewDeviceID makes an id for PurchaseRequest.DeviceID. Wolt's web app makes one for a browser and keeps it.
+func NewDeviceID() string { return "rjs-" + newUUID() }
+
 func newUUID() string {
 	var b [16]byte
 	_, _ = rand.Read(b[:])
@@ -190,7 +196,7 @@ func (c *Client) purchaseBody(r PurchaseRequest) (purchaseBody, error) {
 		r.Nonce = newUUID()
 	}
 	if r.DeviceID == "" {
-		r.DeviceID = "rjs-" + newUUID()
+		r.DeviceID = NewDeviceID()
 	}
 	if r.At.IsZero() {
 		r.At = c.now()

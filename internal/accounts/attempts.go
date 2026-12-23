@@ -104,6 +104,18 @@ func LoginKey(userID string) string {
 	return hex.EncodeToString(sum[:])
 }
 
+// DeviceID is the device id that orders of the login with this key are sent with, made on first use. A new
+// one for each order would look to Wolt's fraud check like one card used from many devices.
+func DeviceID(rec *Record, login string) string {
+	if rec.Devices[login] == "" {
+		if rec.Devices == nil {
+			rec.Devices = map[string]string{}
+		}
+		rec.Devices[login] = wolt.NewDeviceID()
+	}
+	return rec.Devices[login]
+}
+
 // FindAttempt returns the attempt with this key, or nil. The pointer aims into rec.
 func FindAttempt(rec *Record, key string) *Attempt {
 	for i := range rec.Attempts {

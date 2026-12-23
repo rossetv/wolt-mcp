@@ -80,6 +80,8 @@ type Record struct {
 	Session  *Session  `json:"session,omitempty"`
 	Settings Settings  `json:"settings"`
 	Attempts []Attempt `json:"attempts,omitempty"`
+	// Devices are the device ids that orders are sent with, by LoginKey of the Wolt login they pay from.
+	Devices map[string]string `json:"devices,omitempty"`
 }
 
 // Counts are numbers only, for the health check.

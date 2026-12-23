@@ -416,6 +416,37 @@ func TestAFailedOrderIsExplainedOnlyByItsOwnPayment(t *testing.T) {
 	}
 }
 
+func TestEveryOrderOfALoginIsSentFromTheSameDevice(t *testing.T) {
+	l := newTwoLogins(t)
+	device := func(from *devwolt.Server) string {
+		t.Helper()
+		if res, err := l.place(l.milkOrder(t)); err != nil || res.Status != StatusPlaced {
+			t.Fatalf("%+v, %v", res, err)
+		}
+		var body struct {
+			Device string `json:"ravelin_device_id"`
+		}
+		sent := from.Purchases()
+		if err := json.Unmarshal(sent[len(sent)-1], &body); err != nil || !strings.HasPrefix(body.Device, "rjs-") {
+			t.Fatalf("device %q, %v", body.Device, err)
+		}
+		l.now = l.now.Add(48 * time.Hour)
+		return body.Device
+	}
+	first := device(l.fake)
+	if again := device(l.fake); again != first {
+		t.Errorf("the second order came from %s, the first from %s", again, first)
+	}
+	l.link(l.two)
+	if other := device(l.other); other == first {
+		t.Error("two logins share a device")
+	}
+	l.link(l.anotherOne)
+	if back := device(l.fake); back != first {
+		t.Errorf("after linking the first login again the device is %s, not %s", back, first)
+	}
+}
+
 func TestAChangedBasketIsNotOrdered(t *testing.T) {
 	w := newWorld(t)
 	q := w.milkOrder(t)
