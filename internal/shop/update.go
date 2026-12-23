@@ -61,9 +61,6 @@ func Update(ctx context.Context, c *wolt.Client, tok, account string, v Venue, r
 	}
 
 	named := map[string]bool{}
-	for _, r := range req {
-		named[r.LineID] = true
-	}
 	var ids []string
 	seen := map[string]bool{}
 	read := func(id string) {
@@ -73,18 +70,33 @@ func Update(ctx context.Context, c *wolt.Client, tok, account string, v Venue, r
 		}
 	}
 	for _, r := range req {
-		if r.LineID == "" && (r.Quantity > 0 || r.Grams > 0) {
+		removes := r.Quantity == 0 && r.Grams == 0 && !r.KeepQuantity
+		switch {
+		case removes:
+		case r.LineID != "":
+			named[r.LineID] = true
+		default:
 			read(r.ItemID)
 		}
 	}
-	// Every line with options is written with today's option prices, named or not.
 	for _, l := range cur.Items {
-		if hasOptions(l.WriteLine()) || named[LineID(l.ID, l.Options)] {
+		if named[LineID(l.ID, l.Options)] {
+			read(l.ID)
+		}
+	}
+	// Every other line with options is written with today's option prices, when its item can be read.
+	needed := len(ids)
+	for _, l := range cur.Items {
+		if hasOptions(l.WriteLine()) {
 			read(l.ID)
 		}
 	}
 	items := map[string]wolt.Item{}
 	found, err := c.ItemsByID(ctx, tok, v.Slug, v.Currency, ids)
+	if err != nil && needed < len(ids) && !fatal(ctx, err) {
+		// Without those the request asks about, it can still be done: the other lines are resent as read.
+		found, err = c.ItemsByID(ctx, tok, v.Slug, v.Currency, ids[:needed])
+	}
 	if err != nil {
 		return wolt.Basket{}, nil, err
 	}

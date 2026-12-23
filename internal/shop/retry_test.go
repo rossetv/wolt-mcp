@@ -1,9 +1,11 @@
 package shop
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
+	"io"
 	"net/http"
 	"slices"
 	"strings"
@@ -108,4 +110,49 @@ func mustJSON(t *testing.T, c *wolt.Choices) []byte {
 		t.Fatal(err)
 	}
 	return b
+}
+
+// Wolt stops answering for the combo, which is in the basket with its options.
+func TestUpdateNeedsOnlyTheItemsItsOwnEntriesAskAbout(t *testing.T) {
+	t.Parallel()
+	broken := false
+	e := newEnvVia(t, func(next http.Handler) http.Handler {
+		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			if broken && strings.HasSuffix(r.URL.Path, "/assortment/items") {
+				body, _ := io.ReadAll(r.Body)
+				if bytes.Contains(body, []byte(comboID)) {
+					w.WriteHeader(http.StatusBadRequest)
+					return
+				}
+				r.Body = io.NopCloser(bytes.NewReader(body))
+			}
+			next.ServeHTTP(w, r)
+		})
+	})
+	ctx := context.Background()
+	b, _, err := Update(ctx, e.c, e.tok, "a", venue, []Line{{ItemID: comboID, Quantity: 1, Options: devMeal(sprite)}, {ItemID: ryeID, Quantity: 1}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	meal := LineID(comboID, b.Items[0].Options)
+	broken = true
+	for name, req := range map[string]Line{
+		"adding another dish": {ItemID: milkID, Quantity: 1},
+		"removing one":        {ItemID: ryeID},
+	} {
+		_, out, err := Update(ctx, e.c, e.tok, "a", venue, []Line{req})
+		if err != nil || !out[0].Result.Changed() {
+			t.Fatalf("%s: %v %+v", name, err, out)
+		}
+		writes := e.fake.BasketWrites()
+		if last := string(writes[len(writes)-1]); !strings.Contains(last, `"id":"`+sprite+`"`) || strings.Contains(last, `"price":0`) {
+			t.Errorf("%s: the combo was not resent as read: %s", name, last)
+		}
+	}
+	if _, _, err := Update(ctx, e.c, e.tok, "a", venue, []Line{{LineID: meal, Quantity: 2}}); err == nil {
+		t.Error("a change of the combo went ahead without the combo")
+	}
+	if _, out, err := Update(ctx, e.c, e.tok, "a", venue, []Line{{LineID: meal}}); err != nil || out[0].Result != Removed {
+		t.Errorf("removing the combo: %v %+v", err, out)
+	}
 }
