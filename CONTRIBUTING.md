@@ -1,34 +1,28 @@
-# Contributing to wolt-mcp
+# Contributing
 
-Pull requests are welcome. For a non-trivial change, open a draft pull request that describes the approach first, so we can agree on it before you code.
+Pull requests are welcome. For a large change, open a draft that describes it before you code. Report a vulnerability [privately](SECURITY.md).
 
-- Bugs: send a pull request with a fix or a failing test, and say which commit or image (`sha-<commit>`) you ran, with logs minus secrets.
-- Security: report privately as [SECURITY.md](SECURITY.md) says, never in a public pull request.
+## Run it
 
-## Setup
+You need Go 1.27.5, and nothing real: `make dev` uses a fake Wolt and a fake sign-in.
 
-wolt-mcp needs Go 1.27.5.
-
-```bash
-git clone https://github.com/rossetv/wolt-mcp.git
-cd wolt-mcp
-go run ./cmd/dev   # the whole app on http://127.0.0.1:8080, against a fake Wolt and a fake Access
+```sh
+git clone https://github.com/rossetv/wolt-mcp.git && cd wolt-mcp
+make dev                        # open http://127.0.0.1:8080
+go run ./cmd/dev -ordering      # the same, with the ordering tools
 ```
 
-## Checks
+## Find your way
 
-`make check` runs the secret scan, formatting, vet, lint and tests. CI also runs the race detector and `govulncheck`, and builds the image. `gitleaks` and `golangci-lint` need to be on `PATH`.
+Everything is in `internal/`:
 
-```bash
-make check      # secret scan, gofmt, go vet, golangci-lint and tests
-make test       # go test
-make hooks      # install a pre-push hook that runs make check and the secret scan
-```
+<p align="center"><img src="docs/code-map.svg" alt="access checks the sign-in; mcp or site answers; order, shop, images and accounts do the work; wolt sends requests to Wolt and vault encrypts records on disk." width="830"></p>
 
-Changing a dependency needs `go mod tidy`, with `go.mod` and `go.sum` committed. CI also runs CodeQL weekly and reviews dependency changes on pull requests.
+## Send it
 
-## Standards
+1. Branch from `main`: `fix/…`, `feat/…` or `ci/…`.
+2. Add tests: one for new behaviour, or one that fails without your fix.
+3. Run `make check`. It needs [gitleaks](https://github.com/gitleaks/gitleaks) and [golangci-lint](https://golangci-lint.run). `make hooks` runs it before every push.
+4. Use [Conventional Commits](https://www.conventionalcommits.org/), one logical change each, and sign them.
 
-Follow the conventions of the file you are editing. Prefer clear names over comments; comment only a why the code cannot show. New behaviour needs tests, and a bug fix a regression test. One logical change per commit and per pull request. Use [Conventional Commits](https://www.conventionalcommits.org/): imperative, lowercase, no trailing period.
-
-Branch from `main` (`fix/…`, `feat/…`, `ci/…`), run `make check`, and keep the pull request description to what changed and why.
+Comment only a why that the code cannot show. For a bug, say which commit or image you ran, and leave secrets out of the logs.
