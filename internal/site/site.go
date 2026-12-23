@@ -3,18 +3,18 @@
 // The page only reads. Each form on it posts to a handler another file adds with Site.Handle; the paths and
 // field names are fixed here:
 //
-//	POST /link     field "link"      the sign-in link pasted from the Wolt email, and the four screen fields
-//	POST /cookie   field "cookie"    the value of the __wrtoken cookie, and the four screen fields
+//	POST /link     field "link"      the sign-in link pasted from the Wolt email, and the five browser fields
+//	POST /cookie   field "cookie"    the value of the __wrtoken cookie, and the five browser fields
 //	POST /unlink   no fields
-//	POST /browser  the four screen fields
+//	POST /browser  the five browser fields
 //	POST /device   field "do", "save" or "forget"; with "save", field "device", the ravelinDeviceId cookie's value
 //	POST /address  field "address_id"
 //	POST /card     field "card_id"
 //	POST /ordering field "ordering"  "on" or "off"
 //	POST /limit    fields "limit" (a decimal amount such as 25.50) and "currency" (such as EUR)
 //
-// The four screen fields, hidden and filled by static/browser.js, are "screen_width", "screen_height",
-// "colour_depth" and "tz_offset".
+// The five browser fields, hidden and filled by static/browser.js, are "screen_width", "screen_height",
+// "colour_depth", "tz_offset" and "tz_name".
 //
 // A handler gets the person from Site.Person, answers with a redirect to "/" and, to say how it went, adds
 // ?notice=<code> with one of the codes in notices; a refused limit also sends back what was typed, and a

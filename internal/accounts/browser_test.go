@@ -2,6 +2,7 @@ package accounts
 
 import (
 	"context"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -57,6 +58,73 @@ func TestCleanBrowserReplacesWhatCannotBeSent(t *testing.T) {
 	got, ok := CleanBrowser(b)
 	if !ok || got.Language != "" || got.Brands != "" || got.Mobile != "" || got.Platform != "" {
 		t.Errorf("ok=%v got %+v, want the language and the three hints emptied", ok, got)
+	}
+}
+
+func TestTheOffsetFollowsTheNamedZonesClock(t *testing.T) {
+	winter, summer := time.Date(2026, 1, 15, 12, 0, 0, 0, time.UTC), time.Date(2026, 7, 15, 12, 0, 0, 0, time.UTC)
+	for name, tt := range map[string]struct {
+		b              Browser
+		winter, summer int
+	}{
+		"a named zone":                     {Browser{TimeZoneName: "Europe/Berlin", TimeZoneOffset: 300}, -60, -120},
+		"no name":                          {Browser{TimeZoneOffset: 300}, 300, 300},
+		"a name this server does not have": {Browser{TimeZoneName: "Nowhere/At_All", TimeZoneOffset: 300}, 300, 300},
+	} {
+		if w, s := tt.b.OffsetAt(winter), tt.b.OffsetAt(summer); w != tt.winter || s != tt.summer {
+			t.Errorf("%s: %d in winter and %d in summer, want %d and %d", name, w, s, tt.winter, tt.summer)
+		}
+	}
+}
+
+func TestCleanBrowserKeepsOnlyAZoneNameItCanUse(t *testing.T) {
+	for name, kept := range map[string]bool{
+		"Europe/Berlin": true, "America/Argentina/Buenos_Aires": true, "Etc/GMT+3": true,
+		"": false, "Local": false, "Nowhere/At_All": false, "../zone": false, "/etc/localtime": false,
+		"Europe/Berlin\n": false, strings.Repeat("a", 65): false,
+	} {
+		b := madeUpBrowser()
+		b.TimeZoneName = name
+		got, ok := CleanBrowser(b)
+		if !ok || (got.TimeZoneName == name) != (kept || name == "") || !kept && got.TimeZoneName != "" {
+			t.Errorf("%q: ok=%v kept %q", name, ok, got.TimeZoneName)
+		}
+	}
+	b := madeUpBrowser()
+	b.TimeZoneName, b.ScreenWidth = "Europe/Berlin", 0
+	if got, _ := CleanBrowser(b); got.TimeZoneName != "" {
+		t.Errorf("kept %q beside numbers that cannot be trusted", got.TimeZoneName)
+	}
+}
+
+func TestAPersonsRequestsNameTheOffsetTheirZoneHasNow(t *testing.T) {
+	var body []byte
+	echo := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method == http.MethodPost {
+			if b, _ := io.ReadAll(r.Body); strings.Contains(string(b), `"browser_info"`) {
+				body = b
+			}
+		}
+		_, _ = w.Write([]byte(`{"required_consents": []}`))
+	}))
+	t.Cleanup(echo.Close)
+	opts := []wolt.Option{wolt.WithOrdering()}
+	for _, h := range []wolt.Host{wolt.HostAuth, wolt.HostConsumer, wolt.HostPayment, wolt.HostRestaurant} {
+		opts = append(opts, wolt.WithBaseURL(h, echo.URL))
+	}
+	client := wolt.New(opts...)
+	s, _ := newStore(t)
+	summer := time.Date(2026, 7, 15, 12, 0, 0, 0, time.UTC)
+	sess := NewSessions(s, client, Config{IdleAfter: time.Hour, PurgeAfter: 2 * time.Hour, Now: func() time.Time { return summer }})
+	b := madeUpBrowser()
+	b.TimeZoneName = "Europe/Berlin"
+
+	ctx := sess.as(context.Background(), Record{ID: "aa11bb22cc33dd44", ClientID: "made-up-client", Browser: &b})
+	client.Purchase(ctx, "made-up-token", wolt.PurchaseRequest{VenueID: strings.Repeat("a", 24), DeliveryInfoID: strings.Repeat("b", 24),
+		CardID: strings.Repeat("c", 32), Currency: "EUR", Total: 100, CheckoutID: strings.Repeat("d", 32),
+		Items: []wolt.PurchaseItem{{ID: strings.Repeat("e", 24), Count: 1}}})
+	if !strings.Contains(string(body), `-120`) || strings.Contains(string(body), "Berlin") {
+		t.Errorf("sent %s", body)
 	}
 }
 

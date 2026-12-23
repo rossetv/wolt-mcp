@@ -10,6 +10,7 @@ import (
 	"strings"
 	"syscall"
 	"testing"
+	"time"
 
 	"github.com/rossetv/wolt-mcp/internal/access"
 	"github.com/rossetv/wolt-mcp/internal/accounts"
@@ -358,6 +359,19 @@ func TestThePageSaysWhenThePersonIsInAnotherBrowserThanTheRecordedOne(t *testing
 		if strings.Contains(w.Body.String(), `<p class="cap">`+line+`</p>`) != tt.want {
 			t.Errorf("%s: want the line %v:\n%s", name, tt.want, w.Body)
 		}
+	}
+}
+
+func TestTheTimeZoneShownFollowsTheNamedZonesClock(t *testing.T) {
+	t.Parallel()
+	b := sentBrowser()
+	b.TimeZoneName, b.RecordedAt = "Europe/Berlin", noon
+	g := recordedRig(t, &b)
+	for want, at := range map[string]time.Time{"UTC+1": noon, "UTC+2": time.Date(2026, 7, 15, 12, 0, 0, 0, time.UTC)} {
+		g.site.now = func() time.Time { return at }
+		body := html.UnescapeString(g.visit(t, "/"))
+		has(t, body, true, "time zone "+want+" · recorded")
+		has(t, body, false, "Berlin")
 	}
 }
 

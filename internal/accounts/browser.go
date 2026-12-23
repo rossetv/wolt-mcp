@@ -20,6 +20,7 @@ type Browser struct {
 	ScreenHeight   int       `json:"screen_height"`
 	ColorDepth     int       `json:"color_depth"` //nolint:misspell // as the browser and Wolt spell it
 	TimeZoneOffset int       `json:"time_zone_offset"`
+	TimeZoneName   string    `json:"time_zone_name,omitempty"`
 	Brands         string    `json:"brands,omitempty"`
 	Mobile         string    `json:"mobile,omitempty"`
 	Platform       string    `json:"platform,omitempty"`
@@ -33,6 +34,32 @@ type PastedDevice struct {
 }
 
 var browserLanguage = regexp.MustCompile(`^[A-Za-z]{2,3}(-[A-Za-z0-9]{2,8}){0,2}$`)
+
+var zoneName = regexp.MustCompile(`^[A-Za-z0-9_+/-]{1,64}$`)
+
+// zone is the time zone a browser's name stands for, or nil when this server cannot use the name.
+func zone(name string) *time.Location {
+	// "Local" would be this server's own zone, not the browser's.
+	if !zoneName.MatchString(name) || name == "Local" {
+		return nil
+	}
+	loc, err := time.LoadLocation(name)
+	if err != nil {
+		return nil
+	}
+	return loc
+}
+
+// OffsetAt is the browser's time zone offset at that moment, in minutes west of UTC as JavaScript's
+// getTimezoneOffset gives it. Without a usable zone name it is the offset recorded.
+func (b Browser) OffsetAt(at time.Time) int {
+	loc := zone(b.TimeZoneName)
+	if loc == nil {
+		return b.TimeZoneOffset
+	}
+	_, east := at.In(loc).Zone()
+	return -east / 60
+}
 
 // CleanBrowser is the check every recorded browser passes before it is saved: it drops what cannot be
 // sent on. It is not ok when the user agent is not a browser's, and then nothing is to be recorded.
@@ -50,6 +77,10 @@ func CleanBrowser(b Browser) (Browser, bool) {
 		std := wolt.Standard(time.Now()).Browser
 		b.ScreenWidth, b.ScreenHeight = std.ScreenWidth, std.ScreenHeight
 		b.ColorDepth, b.TimeZoneOffset = std.ColorDepth, std.TimeZoneOffset
+		b.TimeZoneName = ""
+	}
+	if zone(b.TimeZoneName) == nil {
+		b.TimeZoneName = ""
 	}
 	if !wolt.ValidHeaderText(b.Brands, 256) || !wolt.ValidHeaderText(b.Mobile, 256) || !wolt.ValidHeaderText(b.Platform, 256) {
 		b.Brands, b.Mobile, b.Platform = "", "", ""
@@ -86,7 +117,7 @@ func (s *Sessions) withIdentity(ctx context.Context, rec Record, b *Browser, ids
 	}
 	if b != nil {
 		id.Browser = wolt.BrowserInfo{ColorDepth: b.ColorDepth, Language: b.Language, ScreenHeight: b.ScreenHeight,
-			ScreenWidth: b.ScreenWidth, TimeZoneOffset: b.TimeZoneOffset, UserAgent: b.UserAgent}
+			ScreenWidth: b.ScreenWidth, TimeZoneOffset: b.OffsetAt(s.cfg.Now()), UserAgent: b.UserAgent}
 		id.Brands, id.Mobile, id.Platform = b.Brands, b.Mobile, b.Platform
 	}
 	id.ClientID, id.SessionID = ids.client, ids.session

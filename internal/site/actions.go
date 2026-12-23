@@ -184,6 +184,7 @@ func browserOf(r *http.Request) *accounts.Browser {
 		ScreenHeight:   number("screen_height"),
 		ColorDepth:     number("colour_depth"),
 		TimeZoneOffset: number("tz_offset"),
+		TimeZoneName:   r.PostFormValue("tz_name"),
 		Brands:         r.Header.Get("Sec-CH-UA"),
 		Mobile:         r.Header.Get("Sec-CH-UA-Mobile"),
 		Platform:       r.Header.Get("Sec-CH-UA-Platform"),

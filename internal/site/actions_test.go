@@ -377,6 +377,20 @@ func TestLinkingByLinkAndByCookiePassesTheBrowserItIsDoneFrom(t *testing.T) {
 	}
 }
 
+func TestUsingThisBrowserKeepsItsZoneByName(t *testing.T) {
+	t.Parallel()
+	g := linkedRig(t, false, fakeChoices{}, accounts.Settings{})
+	form := screenForm()
+	form.Set("tz_name", "Europe/Berlin")
+	wantNotice(t, g.postFrom(t, "alex@example.com", "/browser", form, browserHeader(chrome)), "browser_saved")
+	if b := g.accs.recs[alex].Browser; b == nil || b.TimeZoneName != "Europe/Berlin" {
+		t.Errorf("browser %+v", b)
+	}
+	if strings.Contains(g.log.String(), "Berlin") {
+		t.Errorf("the log holds the zone:\n%s", g.log)
+	}
+}
+
 func TestWithoutTheScriptTheScreenAndTimeZoneAreTheStandardBrowsers(t *testing.T) {
 	t.Parallel()
 	g := newRig(t, false, fakeChoices{}, 5)
