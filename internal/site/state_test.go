@@ -377,7 +377,7 @@ func TestWithoutASavedDeviceIDTheFoldedPartOffersToPasteOne(t *testing.T) {
 			t.Errorf("%s: no folded part in the Browser section:\n%s", name, section)
 		}
 		has(t, part, true, "Optional: paste the <code>ravelinDeviceId</code> cookie", `action="/device"`,
-			`<input id="device" name="device" type="password" required autocomplete="one-time-code" autocapitalize="off" spellcheck="false" placeholder="rjs-…">`,
+			`<input id="device" name="device" type="password" required autocomplete="one-time-code" autocapitalize="off" spellcheck="false" maxlength="200" placeholder="rjs-…">`,
 			"Paste it only from a browser where you use this same Wolt account.", `name="do" value="save">Save device id</button>`)
 		has(t, body, false, "Forget device id")
 	}

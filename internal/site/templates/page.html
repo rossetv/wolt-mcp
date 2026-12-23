@@ -113,7 +113,7 @@
 <summary>Optional: paste the <code>ravelinDeviceId</code> cookie from a browser where you order on Wolt.</summary>
 <form method="post" action="/device" autocomplete="off">
 <label for="device">Cookie value</label>
-<input id="device" name="device" type="password" required autocomplete="one-time-code" autocapitalize="off" spellcheck="false" placeholder="rjs-…">
+<input id="device" name="device" type="password" required autocomplete="one-time-code" autocapitalize="off" spellcheck="false" maxlength="200" placeholder="rjs-…">
 <p class="cap">Wolt's payment check knows that browser by this id. Without it, orders carry an id made on this server.</p>
 <p class="cap">Paste it only from a browser where you use this same Wolt account. Orders from this server and from that browser then look like one device to Wolt's payment check, so its distrust of one reaches the other.</p>
 <button class="btn" type="submit" name="do" value="save">Save device id</button>

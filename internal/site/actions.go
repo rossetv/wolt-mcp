@@ -216,6 +216,11 @@ func (s *Site) action(name string, do func(r *http.Request, id string) (string, 
 		}
 		r.Body = http.MaxBytesReader(w, r.Body, maxForm)
 		if err := r.ParseForm(); err != nil {
+			// What is pasted into the device id field can be too large for the form.
+			if name == "device" {
+				http.Redirect(w, r, "/?notice=device_bad", http.StatusSeeOther)
+				return
+			}
 			http.Error(w, "That form was not understood.", http.StatusBadRequest)
 			return
 		}

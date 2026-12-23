@@ -507,6 +507,20 @@ func TestWhatIsNotADeviceIDIsRefusedWithoutBeingRepeatedAndThePartStaysOpen(t *t
 	}
 }
 
+func TestAnOversizedDevicePasteGetsThePagesNoticeAndIsNotRepeated(t *testing.T) {
+	t.Parallel()
+	g := deviceRig(t, nil)
+	has(t, g.visit(t, "/"), true, `maxlength="200"`)
+	w := g.post(t, "alex@example.com", "/device", saveDevice("SECRETVALUE"+strings.Repeat("a", maxForm)))
+	wantNotice(t, w, "device_bad")
+	if p := g.accs.recs[alex].Pasted; p != nil {
+		t.Errorf("saved %+v", p)
+	}
+	if strings.Contains(w.Header().Get("Location")+w.Body.String()+g.log.String(), "SECRETVALUE") {
+		t.Errorf("the pasted value came back:\n%s", g.log)
+	}
+}
+
 func TestForgettingTheDeviceIDRemovesItAndSaysSo(t *testing.T) {
 	t.Parallel()
 	g := deviceRig(t, &accounts.PastedDevice{ID: deviceID, SavedAt: noon})
