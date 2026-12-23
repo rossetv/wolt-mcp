@@ -59,15 +59,15 @@ func (c *Client) identity(ctx context.Context) Identity {
 
 var languageTag = regexp.MustCompile(`^[A-Za-z]{2,3}(-[A-Za-z0-9]{2,8}){0,2}$`)
 
-// orderLanguage keeps the browser's own tag, such as en-GB, only when it is the language the person
-// reads the answers in, so that the order body does not contradict Accept-Language.
-func (c *Client) orderLanguage(browser string) string {
+// OrderLanguage is the language an order names in its browser details: the browser's own tag, such as
+// en-GB, only when it is the configured language, so that the order does not contradict Accept-Language.
+func OrderLanguage(browser, configured string) string {
 	theirs, _, _ := strings.Cut(browser, "-")
-	ours, _, _ := strings.Cut(c.lang, "-")
+	ours, _, _ := strings.Cut(configured, "-")
 	if languageTag.MatchString(browser) && strings.EqualFold(theirs, ours) {
 		return browser
 	}
-	return c.lang
+	return configured
 }
 
 // setBrowser sets what the browser itself adds to a request; dest and mode say what the request is for.

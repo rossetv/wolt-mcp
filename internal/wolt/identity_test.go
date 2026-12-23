@@ -227,12 +227,11 @@ func TestStandardGivesTheTimeZoneOffsetAsABrowserDoes(t *testing.T) {
 }
 
 func TestOrderLanguageKeepsTheBrowsersTagOnlyForTheSameLanguage(t *testing.T) {
-	c := New()
 	for browser, want := range map[string]string{
 		"en-GB": "en-GB", "EN-us": "EN-us", "en": "en",
 		"fi-FI": "en", "": "en", "en-": "en", "en;q=0.9": "en", "en-" + strings.Repeat("x", 20): "en",
 	} {
-		if got := c.orderLanguage(browser); got != want {
+		if got := OrderLanguage(browser, "en"); got != want {
 			t.Errorf("%q: %q, want %q", browser, got, want)
 		}
 	}

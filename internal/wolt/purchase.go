@@ -253,7 +253,7 @@ func (c *Client) Purchase(ctx context.Context, tok string, r PurchaseRequest) Ou
 	}
 	// The body names the same browser as the headers.
 	browser := c.identity(ctx).Browser
-	browser.Language = c.orderLanguage(browser.Language)
+	browser.Language = OrderLanguage(browser.Language, c.lang)
 	b, err := c.purchaseBody(r, browser)
 	if err != nil {
 		return refused(err.Error())
