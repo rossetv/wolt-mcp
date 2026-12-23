@@ -434,3 +434,79 @@ func TestABrowserCannotBeReplacedFromAnotherSite(t *testing.T) {
 		t.Errorf("cross-origin post: %d", w.Code)
 	}
 }
+
+const deviceID = "rjs-00000000-0000-4000-8000-000000000001"
+
+func deviceRig(t *testing.T, pasted *accounts.PastedDevice) rig {
+	g := linkedRig(t, true, fakeChoices{}, accounts.Settings{AddressID: "a1", CardID: "c1", Ordering: true, Limit: &wolt.Money{Amount: 2550, Currency: "EUR"}})
+	rec := g.accs.recs[alex]
+	rec.Browser, rec.Pasted = &accounts.Browser{UserAgent: chrome}, pasted
+	g.accs.recs[alex] = rec
+	return g
+}
+
+func saveDevice(value string) url.Values { return url.Values{"device": {value}, "do": {"save"}} }
+
+func TestSavingADeviceIDStoresItAndTouchesNothingElse(t *testing.T) {
+	t.Parallel()
+	g := deviceRig(t, nil)
+	before := g.accs.recs[alex]
+
+	w := g.post(t, "alex@example.com", "/device", saveDevice(` "ravelinDeviceId=`+deviceID+`" `))
+	wantNotice(t, w, "device_saved")
+	after := g.accs.recs[alex]
+	if after.Pasted == nil || *after.Pasted != (accounts.PastedDevice{ID: deviceID, SavedAt: noon}) {
+		t.Errorf("pasted %+v", after.Pasted)
+	}
+	after.Pasted = nil
+	if !reflect.DeepEqual(after, before) {
+		t.Errorf("more than the device id changed: %+v", after)
+	}
+	body := g.visit(t, w.Header().Get("Location"))
+	has(t, body, true, "Orders now carry the device id of your browser.")
+	if strings.Contains(body+w.Header().Get("Location")+w.Body.String()+g.log.String(), "00000000-0000") {
+		t.Errorf("the device id left the record:\n%s\n%s", body, g.log)
+	}
+}
+
+func TestWhatIsNotADeviceIDIsRefusedWithoutBeingRepeatedAndThePartStaysOpen(t *testing.T) {
+	t.Parallel()
+	g := deviceRig(t, nil)
+	w := g.post(t, "alex@example.com", "/device", saveDevice("https://wolt.example.test/me/magic_login?token=SECRETVALUE"))
+	wantNotice(t, w, "device_bad")
+	if p := g.accs.recs[alex].Pasted; p != nil {
+		t.Errorf("saved %+v", p)
+	}
+	body := g.visit(t, w.Header().Get("Location"))
+	has(t, body, true, "That is not a ravelinDeviceId cookie value, so nothing was saved.", "<details open>")
+	if strings.Contains(body+w.Header().Get("Location")+w.Body.String()+g.log.String(), "SECRETVALUE") {
+		t.Errorf("the pasted value came back:\n%s\n%s", body, g.log)
+	}
+}
+
+func TestForgettingTheDeviceIDRemovesItAndSaysSo(t *testing.T) {
+	t.Parallel()
+	g := deviceRig(t, &accounts.PastedDevice{ID: deviceID, SavedAt: noon})
+	body := g.after(t, "/device", url.Values{"do": {"forget"}})
+	if p := g.accs.recs[alex].Pasted; p != nil {
+		t.Errorf("still saved: %+v", p)
+	}
+	has(t, body, true, "Orders carry an id made on this server again.")
+}
+
+func TestADeviceIDThatCannotBeSavedSaysSo(t *testing.T) {
+	t.Parallel()
+	g := deviceRig(t, nil)
+	g.accs.writeErr = syscall.ENOSPC
+	wantNotice(t, g.post(t, "alex@example.com", "/device", saveDevice(deviceID)), "not_saved")
+}
+
+func TestADeviceIDCannotBeSetFromAnotherSite(t *testing.T) {
+	t.Parallel()
+	g := deviceRig(t, nil)
+	header := http.Header{}
+	header.Set("Origin", "https://evil.example.test")
+	if w := g.postFrom(t, "alex@example.com", "/device", saveDevice(deviceID), header); w.Code != http.StatusForbidden || g.accs.recs[alex].Pasted != nil {
+		t.Errorf("cross-origin post: %d", w.Code)
+	}
+}

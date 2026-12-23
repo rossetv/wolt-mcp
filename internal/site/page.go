@@ -19,6 +19,9 @@ import (
 var notices = map[string]string{
 	"browser_saved":      "This browser is now the one Wolt sees.",
 	"browser_unreadable": "This browser's details could not be read, so nothing changed.",
+	"device_saved":       "Orders now carry the device id of your browser.",
+	"device_bad":         "That is not a ravelinDeviceId cookie value, so nothing was saved.",
+	"device_forgotten":   "Orders carry an id made on this server again.",
 	"bad_link":           "That is not a Wolt sign-in link. Copy the link from the email exactly as it is, without opening it.",
 	"bad_cookie":         "That is not a Wolt cookie value. Copy the value of the __wrtoken cookie exactly as it is.",
 	"link_refused":       "Wolt refused that sign-in. Get a new sign-in link, or copy the cookie again, and try again.",
@@ -45,8 +48,12 @@ func (s *Site) noticeFor(code string, rec accounts.Record) string {
 	linked := rec.State == accounts.Linked
 	var fits bool
 	switch code {
-	case "linked", "link_unchecked", "saved", "needs_choice", "browser_saved", "browser_unreadable":
+	case "linked", "link_unchecked", "saved", "needs_choice", "browser_saved", "browser_unreadable", "device_bad":
 		fits = linked
+	case "device_saved":
+		fits = linked && rec.Pasted != nil
+	case "device_forgotten":
+		fits = linked && rec.Pasted == nil
 	case "needs_limit":
 		fits = linked && s.cfg.Ordering && rec.Settings.Ordering && rec.Settings.Limit == nil
 	case "order_held":
@@ -132,6 +139,8 @@ type view struct {
 
 	UserAgent   string // empty while no browser is recorded
 	BrowserLine string
+	DeviceSaved string // the date a device id was saved, empty while none is; the id itself never reaches the page
+	DeviceOpen  bool   // the device id form is unfolded, after a value that was not accepted
 
 	Addresses    []option
 	AddressName  string // the saved choice, shown when the list is not
@@ -191,6 +200,7 @@ func (s *Site) page(w http.ResponseWriter, r *http.Request) {
 	}
 	v.Notice = strings.TrimSpace(notice + " " + v.Notice)
 	v.CookieOpen = code == "bad_cookie" || q.Get("form") == "cookie"
+	v.DeviceOpen = code == "device_bad"
 	s.render(w, http.StatusOK, v)
 }
 
@@ -216,6 +226,9 @@ func (s *Site) linked(ctx context.Context, v *view, id string, rec accounts.Reco
 	v.LastUsed = ago(s.now().Sub(rec.LastUsed))
 	if b := rec.Browser; b != nil {
 		v.UserAgent, v.BrowserLine = b.UserAgent, browserLine(*b)
+	}
+	if p := rec.Pasted; p != nil {
+		v.DeviceSaved = p.SavedAt.Format("2 Jan 2006")
 	}
 	set := rec.Settings
 	v.Ordering = s.cfg.Ordering

@@ -7,6 +7,7 @@
 //	POST /cookie   field "cookie"    the value of the __wrtoken cookie, and the four screen fields
 //	POST /unlink   no fields
 //	POST /browser  the four screen fields
+//	POST /device   field "do", "save" or "forget"; with "save", field "device", the ravelinDeviceId cookie's value
 //	POST /address  field "address_id"
 //	POST /card     field "card_id"
 //	POST /ordering field "ordering"  "on" or "off"

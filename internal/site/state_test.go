@@ -341,3 +341,29 @@ func TestThePageAPersonLinksFromWarnsAgainstASecondAccountAndSaysWhatACookieShar
 		}
 	}
 }
+
+func TestASavedDeviceIDIsSaidWithItsDateAndNeverShown(t *testing.T) {
+	t.Parallel()
+	g := deviceRig(t, &accounts.PastedDevice{ID: deviceID, SavedAt: noon})
+	body := g.visit(t, "/")
+	has(t, body, true, "Orders carry the device id of your browser, saved 5 Jan 2026.",
+		`<button class="btn" type="submit" name="do" value="forget">Forget device id</button>`)
+	has(t, body, false, "00000000-0000", "<details", `name="device"`)
+}
+
+func TestWithoutASavedDeviceIDTheFoldedPartOffersToPasteOne(t *testing.T) {
+	t.Parallel()
+	for name, b := range map[string]*accounts.Browser{"recorded": {UserAgent: chrome}, "not recorded": nil} {
+		body := recordedRig(t, b).visit(t, "/")
+		_, section, _ := strings.Cut(body, "<h2>Browser</h2>")
+		section, _, _ = strings.Cut(section, "</section>")
+		_, part, folded := strings.Cut(section, "<details>")
+		if !folded {
+			t.Errorf("%s: no folded part in the Browser section:\n%s", name, section)
+		}
+		has(t, part, true, "Optional: paste the <code>ravelinDeviceId</code> cookie", `action="/device"`,
+			`<input id="device" name="device" type="password" required autocomplete="one-time-code" autocapitalize="off" spellcheck="false" placeholder="rjs-…">`,
+			"Paste it only from a browser where you use this same Wolt account.", `name="do" value="save">Save device id</button>`)
+		has(t, body, false, "Forget device id")
+	}
+}

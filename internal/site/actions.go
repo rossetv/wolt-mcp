@@ -60,6 +60,28 @@ func (s *Site) HandleActions(l Linker, st Settings) {
 		}
 		return "browser_saved", nil
 	}))
+	s.Handle("POST /device", s.action("device", func(r *http.Request, id string) (string, error) {
+		var pasted *accounts.PastedDevice
+		notice := "device_forgotten"
+		switch r.PostFormValue("do") {
+		case "save":
+			device, err := wolt.ParseDeviceID(r.PostFormValue("device"))
+			if err != nil {
+				return "device_bad", nil
+			}
+			pasted, notice = &accounts.PastedDevice{ID: device, SavedAt: s.now()}, "device_saved"
+		case "forget":
+		default:
+			return "needs_choice", nil
+		}
+		if err := st.Update(id, func(rec *accounts.Record) error {
+			rec.Pasted = pasted
+			return nil
+		}); err != nil {
+			return "not_saved", err
+		}
+		return notice, nil
+	}))
 	s.Handle("POST /address", s.action("address", func(r *http.Request, id string) (string, error) {
 		addr := r.PostFormValue("address_id")
 		if addr == "" {
