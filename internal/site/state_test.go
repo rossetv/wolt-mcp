@@ -334,6 +334,33 @@ func TestTheTimeZoneIsShownEastOfUTCAndAnUnknownLanguageIsLeftOut(t *testing.T) 
 	}
 }
 
+func TestThePageSaysWhenThePersonIsInAnotherBrowserThanTheRecordedOne(t *testing.T) {
+	t.Parallel()
+	const line = "You are in a different browser, or a newer version of this one, right now."
+	for name, tt := range map[string]struct {
+		recorded *accounts.Browser
+		now      string
+		want     bool
+	}{
+		"the same":      {&accounts.Browser{UserAgent: chrome}, chrome, false},
+		"another":       {&accounts.Browser{UserAgent: chrome}, chrome + " newer", true},
+		"none recorded": {nil, chrome, false},
+	} {
+		req := httptest.NewRequest("GET", "https://wolt.example.test/", nil)
+		req.Header.Set("User-Agent", tt.now)
+		proof, err := pretend.Proof("alex@example.com", access.Site)
+		if err != nil {
+			t.Fatal(err)
+		}
+		req.Header.Set(access.Header, proof)
+		w := httptest.NewRecorder()
+		recordedRig(t, tt.recorded).h.ServeHTTP(w, req)
+		if strings.Contains(w.Body.String(), `<p class="cap">`+line+`</p>`) != tt.want {
+			t.Errorf("%s: want the line %v:\n%s", name, tt.want, w.Body)
+		}
+	}
+}
+
 func TestPageEscapesTheRecordedUserAgent(t *testing.T) {
 	t.Parallel()
 	body := recordedRig(t, &accounts.Browser{UserAgent: "Mozilla/5.0 <b>x</b>"}).visit(t, "/")

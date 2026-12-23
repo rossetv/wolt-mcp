@@ -149,6 +149,8 @@ type view struct {
 
 	UserAgent   string // empty while no browser is recorded
 	BrowserLine string
+	// Elsewhere: the page is being shown to another user agent than the recorded one.
+	Elsewhere   bool
 	DeviceSaved string // the date a device id was saved, empty while none is; the id itself never reaches the page
 	DeviceOpen  bool   // the device id form is unfolded, after a value that was not accepted
 
@@ -198,6 +200,7 @@ func (s *Site) page(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	v.Email = email
+	v.Elsewhere = r.UserAgent() != v.UserAgent
 	q := r.URL.Query()
 	code := q.Get("notice")
 	notice := s.noticeFor(code, rec)

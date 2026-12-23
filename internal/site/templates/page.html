@@ -99,6 +99,7 @@
 {{if .UserAgent}}<p>Wolt sees Claude as this browser:</p>
 <div class="field">{{.UserAgent}}</div>
 <p class="cap">{{.BrowserLine}}</p>
+{{if .Elsewhere}}<p class="cap">You are in a different browser, or a newer version of this one, right now.</p>{{end}}
 {{else}}<p>No browser is recorded yet, so Wolt sees a standard one.</p>
 {{end}}
 <form method="post" action="/browser">
