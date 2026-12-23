@@ -255,7 +255,7 @@ func TestUnitPriceIsKeptOnlyForAPlainUnit(t *testing.T) {
 			Price int64  `json:"price"`
 			Unit  string `json:"unit"`
 		}{Base: 1, Price: 100, Unit: unit}
-		if got := r.item("EUR", nil).UnitPrice; got != want {
+		if got := r.item("EUR", nil, nil).UnitPrice; got != want {
 			t.Errorf("unit %q: %q, want %q", unit, got, want)
 		}
 	}

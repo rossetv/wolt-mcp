@@ -21,7 +21,7 @@ const (
 	PurchaseUnpaid                               // make the order, fail its payment and refuse
 )
 
-// maxKept is how many orders and received order requests the Server keeps, the newest.
+// maxKept is how many orders and received request bodies the Server keeps, the newest.
 const maxKept = 200
 
 // desk is what the Server keeps about order requests.
@@ -30,6 +30,15 @@ type desk struct {
 	mode     PurchaseMode
 	consent  string
 	received [][]byte
+}
+
+// keep adds body to list, dropping the oldest past maxKept.
+func keep(list [][]byte, body []byte) [][]byte {
+	list = append(list, body)
+	if len(list) > maxKept {
+		list = append(list[:0], list[len(list)-maxKept:]...)
+	}
+	return list
 }
 
 // SetPurchaseMode chooses how the next order requests are answered.
@@ -72,10 +81,7 @@ func (s *Server) purchase(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	s.desk.mu.Lock()
-	s.desk.received = append(s.desk.received, body)
-	if len(s.desk.received) > maxKept {
-		s.desk.received = append(s.desk.received[:0], s.desk.received[len(s.desk.received)-maxKept:]...)
-	}
+	s.desk.received = keep(s.desk.received, body)
 	mode := s.desk.mode
 	s.desk.mu.Unlock()
 	switch mode {

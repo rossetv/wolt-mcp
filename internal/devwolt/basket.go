@@ -39,6 +39,26 @@ func raw(m json.RawMessage) any {
 	return m
 }
 
+// unpriced gives a line's options as a basket read has them: Wolt leaves the option prices out.
+func unpriced(options json.RawMessage) (json.RawMessage, error) {
+	if len(options) == 0 {
+		return nil, nil
+	}
+	var groups []map[string]any
+	if err := json.Unmarshal(options, &groups); err != nil {
+		return nil, err
+	}
+	for _, g := range groups {
+		values, _ := g["values"].([]any)
+		for _, v := range values {
+			if m, ok := v.(map[string]any); ok {
+				delete(m, "price")
+			}
+		}
+	}
+	return json.Marshal(groups)
+}
+
 // basketsJSON must be called without the lock held.
 func (s *Server) basketsJSON() map[string]any {
 	s.mu.Lock()
@@ -69,7 +89,7 @@ func (s *Server) writeBasket(w http.ResponseWriter, r *http.Request) {
 		VenueID string `json:"venue_id"`
 		Items   []line `json:"items"`
 	}
-	if !readBody(w, r, &in) {
+	if !s.readRecorded(w, r, &s.writes, &in) {
 		return
 	}
 	st := storeByID(in.VenueID)
@@ -77,11 +97,13 @@ func (s *Server) writeBasket(w http.ResponseWriter, r *http.Request) {
 		fail(w, http.StatusBadRequest, "unknown_venue")
 		return
 	}
-	for _, l := range in.Items {
-		if l.ID == "" || l.Count < 1 || l.Price == nil {
+	for i, l := range in.Items {
+		options, err := unpriced(l.Options)
+		if l.ID == "" || l.Count < 1 || l.Price == nil || err != nil {
 			fail(w, http.StatusBadRequest, "bad_line")
 			return
 		}
+		in.Items[i].Options = options
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -156,7 +178,7 @@ func (s *Server) checkout(w http.ResponseWriter, r *http.Request) {
 			} `json:"menu_items"`
 		} `json:"purchase_plan"`
 	}
-	if !readBody(w, r, &in) {
+	if !s.readRecorded(w, r, &s.checkouts, &in) {
 		return
 	}
 	// As Wolt does, bill the prices that were sent, whatever the basket or the catalogue says, and hold a

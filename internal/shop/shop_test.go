@@ -190,7 +190,7 @@ func TestQuoteOfAWeighedLineHasWhatWoltHoldsForIt(t *testing.T) {
 func TestABillIsAskedWithThePriceAndWeightPerPieceOfAnItemPricedByWeight(t *testing.T) {
 	it := wolt.Item{ID: appleID, Price: wolt.Money{Amount: 60}, ByWeight: true, WeightInput: "number_of_items", GramsPerStep: 180,
 		PricePerKg: &wolt.Money{Amount: 329}}
-	got := checkoutItem(wolt.BasketItem{ID: appleID, Count: 1, Price: 178, Weighted: &wolt.WeightedInfo{Count: 3, PurchasedGrams: 540}}, it)
+	got, _ := checkoutItem(wolt.BasketItem{ID: appleID, Count: 1, Price: 178, Weighted: &wolt.WeightedInfo{Count: 3, PurchasedGrams: 540}}, it)
 	want := wolt.WeighedLine{Count: 3, PurchasedGrams: 540, InputType: "number_of_items", PricePerKg: 329, GramsPerStep: 180}
 	if got.Weighted == nil || *got.Weighted != want || got.BasePrice != 329 || got.Count != 1 || got.EndAmount != 178 {
 		t.Fatalf("%+v, weight %+v", got, got.Weighted)

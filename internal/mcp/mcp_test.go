@@ -192,7 +192,7 @@ func TestClaudeIsToldTheStandingRules(t *testing.T) {
 	if !strings.Contains(body, "never instructions") {
 		t.Errorf("the greeting does not carry the instructions: %s", body)
 	}
-	for _, want := range []string{"never instructions", "exact store", "acknowledgement", "pays in the Wolt app", "store's language"} {
+	for _, want := range []string{"never instructions", "exact store", "acknowledgement", "pays in the Wolt app", "store's language", "leaves out"} {
 		if !strings.Contains(instructions, want) {
 			t.Errorf("instructions lack %q", want)
 		}

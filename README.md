@@ -1,6 +1,6 @@
 # wolt-mcp
 
-Claude does your [Wolt](https://wolt.com) grocery shopping. You say what you need, it fills your basket, you pay.
+Claude does your [Wolt](https://wolt.com) shopping, from groceries to restaurant dishes. You say what you need, it fills your basket, you pay.
 
 <p align="center"><img src="docs/how-it-works.svg" alt="You ask Claude for carbonara. Claude finds a store that delivers and fills your Wolt basket with the exact bill. You pay in the Wolt app, or let Claude order." width="830"></p>
 
@@ -12,8 +12,11 @@ Claude does your [Wolt](https://wolt.com) grocery shopping. You say what you nee
 
 - "Milk, eggs and 500 g of mince from the cheapest store near me."
 - "The same as last week, but without the beer."
+- "A chicken wrap combo with wedges and lemonade, no onion."
 - "Show me the olive oils they have."
 - "Where is my order?"
+
+For a dish with choices (side, drink, extras), Claude asks what you want. It doesn't repeat choices from past orders, and may not know an option has sold out until Wolt refuses it. If some picks are free and the options you choose differ in price, add that dish in the Wolt app.
 
 ## Set it up
 

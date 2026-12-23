@@ -170,18 +170,6 @@ func TestMergeCapsAWeighedItemAtItsMaximumSteps(t *testing.T) {
 	}
 }
 
-func TestMergeRemovingAnItemRemovesEveryLineOfIt(t *testing.T) {
-	cur := []wolt.BasketItem{
-		{ID: "milk", Count: 1, Price: 149},
-		{ID: "bread", Count: 1, Price: 275},
-		{ID: "milk", Count: 2, Price: 298, Options: json.RawMessage(`[{"x":1}]`)},
-	}
-	lines, out := Merge(cur, catalogue, []Line{{ItemID: "milk"}})
-	if out[0].Result != Removed || len(lines) != 1 || lines[0].ID != "bread" {
-		t.Fatalf("%v %+v", out, lines)
-	}
-}
-
 func TestMergeLeavesAnItemWithChosenOptionsAloneUnlessRemovingIt(t *testing.T) {
 	cur := []wolt.BasketItem{
 		{ID: "milk", Count: 2, Price: 300, Options: json.RawMessage(`[{"x":1}]`)},

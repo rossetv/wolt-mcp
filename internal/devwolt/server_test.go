@@ -6,6 +6,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"net/url"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -328,5 +329,146 @@ func TestCallKeepsTheHeadersItArrivedWith(t *testing.T) {
 	r.Header.Set("X-Later", "added")
 	if h := s.Calls()[0].Header; h.Get("X-Example") != "made-up" || h.Get("X-Later") != "" {
 		t.Fatalf("recorded headers = %v", h)
+	}
+}
+
+const (
+	combo      = "a4f1c92e7b0d4e6f8a315c07"
+	bundle     = "b27d0a5c9e1f4836b5c4d918"
+	cheese     = "c0b1a2d3e4f5061728394a09"
+	patty      = "c0b1a2d3e4f5061728394a11"
+	assortment = "/consumer-api/consumer-assortment/v1/venues/slug/northside-market/assortment/items"
+)
+
+type answer struct {
+	Items []struct {
+		ID      string
+		Price   int64
+		Options []struct {
+			ID            string
+			OptionID      string   `json:"option_id"`
+			Prerequisites []string `json:"prerequisite_values"`
+		}
+	}
+	Options []struct {
+		ID     string
+		Values []struct {
+			ID    string
+			Price int64
+		}
+	}
+}
+
+func (e *env) menu(path, body string) (a answer) {
+	e.t.Helper()
+	code, out := e.authed("POST", path, body)
+	b, _ := json.Marshal(out)
+	if err := json.Unmarshal(b, &a); code != 200 || err != nil {
+		e.t.Fatalf("menu = %d %v", code, err)
+	}
+	return a
+}
+
+// prices are the option prices of an answer, by option id.
+func (a answer) prices() map[string]int64 {
+	p := map[string]int64{}
+	for _, o := range a.Options {
+		for _, v := range o.Values {
+			p[v.ID] = v.Price
+		}
+	}
+	return p
+}
+
+func TestBothItemAnswersHoldTheValuesOfEveryGroupUnderItsOptionID(t *testing.T) {
+	e := newEnv(t)
+	for name, a := range map[string]answer{
+		"search": e.menu(assortment+"/search", `{"q":""}`),
+		"by id":  e.menu(assortment, `{"item_ids":["`+salad+`","`+combo+`","`+bundle+`"]}`),
+	} {
+		values := map[string]map[string]bool{}
+		for _, o := range a.Options {
+			values[o.ID] = map[string]bool{}
+			for _, v := range o.Values {
+				values[o.ID][v.ID] = true
+			}
+		}
+		bound, all := 0, a.prices()
+		for _, it := range a.Items {
+			for _, g := range it.Options {
+				bound++
+				if g.ID == g.OptionID || len(values[g.OptionID]) == 0 {
+					t.Errorf("%s: group %s points at %q with %d values", name, g.ID, g.OptionID, len(values[g.OptionID]))
+				}
+				for _, p := range g.Prerequisites {
+					if _, ok := all[p]; !ok {
+						t.Errorf("%s: group %s waits for %s, which is not offered", name, g.ID, p)
+					}
+				}
+			}
+		}
+		if bound == 0 || bound != len(a.Options) {
+			t.Errorf("%s: %d groups, %d options", name, bound, len(a.Options))
+		}
+	}
+}
+
+func TestAChangedPriceAndARemovedOptionShowOnThatServersMenuOnly(t *testing.T) {
+	e, other := newEnv(t), newEnv(t)
+	e.s.SetItemPrice(combo, 440000)
+	e.s.SetOptionPrice(cheese, 25000)
+	e.s.RemoveOption(patty)
+	read := func(e *env) (int64, map[string]int64) {
+		a := e.menu(assortment, `{"item_ids":["`+combo+`"]}`)
+		return a.Items[0].Price, a.prices()
+	}
+	price, options := read(e)
+	if _, offered := options[patty]; price != 440000 || options[cheese] != 25000 || offered {
+		t.Errorf("changed: price %d, cheese %d, patty offered %v", price, options[cheese], offered)
+	}
+	price, options = read(other)
+	if price != 430000 || options[cheese] != 23000 || options[patty] != 125000 {
+		t.Errorf("another server: price %d, options %v", price, options)
+	}
+}
+
+func TestABasketReadGivesEachLinesOptionsWithoutTheirPrices(t *testing.T) {
+	e := newEnv(t)
+	line := func(value string) string {
+		return `{"id":"` + combo + `","name":"x","count":1,"price":453000,"options":[{"id":"g","values":[{"id":"` + value + `","count":2,"price":23000}]}]}`
+	}
+	sent := basketBody(line("one") + "," + line("two"))
+	if code, _ := e.authed("POST", "/order-xp/v1/baskets", sent); code != 200 {
+		t.Fatalf("write = %d", code)
+	}
+	_, out := e.authed("GET", "/order-xp/web/v1/pages/baskets", "")
+	var got []string
+	for _, it := range out["baskets"].([]any)[0].(map[string]any)["items"].([]any) {
+		m := it.(map[string]any)
+		b, _ := json.Marshal([]any{m["price"], m["options"]})
+		got = append(got, string(b))
+	}
+	want := []string{
+		`[453000,[{"id":"g","values":[{"count":2,"id":"one"}]}]]`,
+		`[453000,[{"id":"g","values":[{"count":2,"id":"two"}]}]]`,
+	}
+	if !slices.Equal(got, want) {
+		t.Errorf("read %v", got)
+	}
+	if w := e.s.BasketWrites(); len(w) != 1 || string(w[0]) != sent {
+		t.Errorf("kept writes %s", w)
+	}
+	if code, _ := e.authed("POST", "/order-xp/v1/baskets", basketBody(`{"id":"`+combo+`","count":1,"price":1,"options":{}}`)); code != 400 {
+		t.Errorf("options that are no list: %d", code)
+	}
+}
+
+func TestCheckoutKeepsWhatItWasSent(t *testing.T) {
+	e := newEnv(t)
+	e.authed("POST", "/order-xp/v1/baskets", basketBody(lineJSON(combo, 1, `,"price":453000`)))
+	sent := `{"purchase_plan":{"venue":{"id":"` + northside + `"},"menu_items":[{"id":"` + combo + `","base_price":430000,"end_amount":453000}]}}`
+	e.authed("POST", "/order-xp/web/v2/pages/checkout", sent)
+	if got := e.s.Checkouts(); len(got) != 1 || string(got[0]) != sent {
+		t.Fatalf("kept %s", got)
 	}
 }

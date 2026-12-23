@@ -1334,16 +1334,12 @@ type itemCount struct {
 }
 
 // lineCounts is how many lines there are of each item, amount and options, in whatever order they come.
-// Options are told apart as Wolt wrote them: the same ones written another way only keep a basket.
 func lineCounts(items []wolt.BasketItem) map[itemCount]int {
 	n := map[itemCount]int{}
 	for _, l := range items {
-		c := itemCount{id: l.ID, count: l.Count}
+		c := itemCount{id: l.ID, count: l.Count, options: comparableOptions(l.Options)}
 		if l.Weighted != nil {
 			c.grams = l.Weighted.PurchasedGrams
-		}
-		if string(l.Options) != "[]" {
-			c.options = string(l.Options)
 		}
 		n[c]++
 	}

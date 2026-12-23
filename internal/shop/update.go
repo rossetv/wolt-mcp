@@ -14,6 +14,12 @@ type Venue struct {
 	Currency string
 }
 
+// written is what a written request came to: the outcome of each of its lines, and whether it emptied the basket.
+type written struct {
+	outcome Outcome
+	emptied bool
+}
+
 var errNoVenue = errors.New("shop: the store needs an id, a slug and a currency")
 
 // ErrNotReadBack means lines were written but Wolt's next read did not list the basket.
@@ -34,6 +40,9 @@ func FindBasket(baskets []wolt.Basket, venueID string) (wolt.Basket, bool) {
 // the lock of (account, venue), so two changes at once keep each other's lines. When nothing
 // changed, nothing is written. Without a basket yet, the returned one is empty but for its venue.
 // An error that comes with outcomes means those changes are, or may be, already saved.
+//
+// Once written, req is marked, and Update with the same slice again only reads the basket: a caller that retries
+// must pass that slice, as applying it twice could change other lines.
 func Update(ctx context.Context, c *wolt.Client, tok, account string, v Venue, req []Line) (wolt.Basket, []Outcome, error) {
 	if v.ID == "" || v.Slug == "" || v.Currency == "" {
 		return wolt.Basket{}, nil, errNoVenue
@@ -47,18 +56,47 @@ func Update(ctx context.Context, c *wolt.Client, tok, account string, v Venue, r
 	}
 	cur, _ := FindBasket(baskets, v.ID)
 
+	if len(req) > 0 && req[0].written != nil {
+		return afterWrite(baskets, cur, v, req)
+	}
+
+	named := map[string]bool{}
 	var ids []string
 	seen := map[string]bool{}
+	read := func(id string) {
+		if !seen[id] && wolt.CheckID(id) == nil {
+			seen[id] = true
+			ids = append(ids, id)
+		}
+	}
 	for _, r := range req {
-		if r.Quantity > 0 || r.Grams > 0 {
-			if !seen[r.ItemID] && wolt.CheckID(r.ItemID) == nil {
-				seen[r.ItemID] = true
-				ids = append(ids, r.ItemID)
-			}
+		removes := r.Quantity == 0 && r.Grams == 0 && !r.KeepQuantity
+		switch {
+		case removes:
+		case r.LineID != "":
+			named[r.LineID] = true
+		default:
+			read(r.ItemID)
+		}
+	}
+	for _, l := range cur.Items {
+		if named[LineID(l.ID, l.Options)] {
+			read(l.ID)
+		}
+	}
+	// Every other line with options is written with today's option prices, when its item can be read.
+	needed := len(ids)
+	for _, l := range cur.Items {
+		if hasOptions(l.WriteLine()) {
+			read(l.ID)
 		}
 	}
 	items := map[string]wolt.Item{}
 	found, err := c.ItemsByID(ctx, tok, v.Slug, v.Currency, ids)
+	if err != nil && needed < len(ids) && !fatal(ctx, err) {
+		// Without those the request asks about, it can still be done: the other lines are resent as read.
+		found, err = c.ItemsByID(ctx, tok, v.Slug, v.Currency, ids[:needed])
+	}
 	if err != nil {
 		return wolt.Basket{}, nil, err
 	}
@@ -81,16 +119,28 @@ func Update(ctx context.Context, c *wolt.Client, tok, account string, v Venue, r
 		}
 		return wolt.Basket{}, nil, err
 	}
+	for i := range req {
+		req[i].written = &written{outcomes[i], len(lines) == 0}
+	}
 	baskets, err = c.Baskets(ctx, tok)
 	if err != nil {
 		return wolt.Basket{}, outcomes, err
 	}
+	return afterWrite(baskets, cur, v, req)
+}
+
+// afterWrite is the answer to a written request, from the baskets as Wolt then lists them.
+func afterWrite(baskets []wolt.Basket, before wolt.Basket, v Venue, req []Line) (wolt.Basket, []Outcome, error) {
+	outcomes := make([]Outcome, len(req))
+	for i, r := range req {
+		outcomes[i] = r.written.outcome
+	}
 	after, ok := FindBasket(baskets, v.ID)
 	if !ok {
 		// Wolt drops an emptied basket; the store's name and link are known from before.
-		cur.ID, cur.Total, cur.Items = "", "", nil
-		after = cur
-		if len(lines) > 0 {
+		before.ID, before.Total, before.Items = "", "", nil
+		after = before
+		if !req[0].written.emptied {
 			return orEmpty(after, v), outcomes, ErrNotReadBack
 		}
 	}

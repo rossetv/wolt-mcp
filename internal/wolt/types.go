@@ -47,9 +47,13 @@ type Item struct {
 	ByWeight      bool   `json:"by_weight,omitempty"`
 	GramsPerStep  int    `json:"grams_per_step,omitempty"`
 	PricePerKg    *Money `json:"price_per_kg,omitempty"`
-	NeedsOptions  bool   `json:"needs_options,omitempty"`
+	NeedsOptions  bool   `json:"needs_options,omitempty"` // the item has option groups
 	ImageURL      string `json:"image_url,omitempty"`
 	Restricted    bool   `json:"restricted,omitempty"` // alcohol or an age restriction
+
+	Groups []OptionGroup `json:"groups,omitempty"` // in the menu's order
+	// OptionsUnreadable says the item has groups that could not all be read; Groups is then empty.
+	OptionsUnreadable bool `json:"options_unreadable,omitempty"`
 
 	// What the checkout preview carries for the line, as Wolt gave it.
 	CategoryIDs     []string        `json:"-"`
@@ -62,6 +66,29 @@ type Item struct {
 	VATCategoryCode      string   `json:"-"`
 	VATPercentage        int      `json:"-"`
 	VATPercentageDecimal string   `json:"-"`
+}
+
+// OptionGroup is one set of choices on a dish.
+type OptionGroup struct {
+	ID      string `json:"id"` // what a basket line carries
+	Name    string `json:"name"`
+	Min     int    `json:"min"`
+	Max     int    `json:"max"`
+	MaxEach int    `json:"max_each"` // how often one option may be taken
+	Free    int    `json:"free"`     // how many picks cost nothing
+	// Requires holds option ids of other groups; when not empty, the group applies only if one of them is chosen.
+	Requires []string     `json:"requires,omitempty"`
+	Standard string       `json:"standard,omitempty"` // the option Wolt preselects, or ""
+	Options  []DishOption `json:"options"`
+}
+
+// DishOption is one thing that can be picked in a group. Price is for one of it.
+type DishOption struct {
+	ID    string `json:"id"`
+	Name  string `json:"name"`
+	Price Money  `json:"price"`
+	// Deposit is the part of Price that is a deposit, in minor units.
+	Deposit int64 `json:"deposit,omitempty"`
 }
 
 // Substitution is a replacement Wolt offers for a line that is out of stock.

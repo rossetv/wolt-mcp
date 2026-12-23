@@ -445,68 +445,89 @@
       "options": [
         {
           "id": "c107a6a8aa2ef309a6548f1e",
+          "option_id": "a10000000000000000000001",
           "name": "Base",
-          "type": "choice",
+          "prerequisite_values": [],
           "multi_choice_config": {
             "total_range": {
               "min": 1,
               "max": 1
             },
-            "relative_range": null,
-            "collapsed_by_default": false
-          },
-          "values": [
-            {
-              "id": "f55218d49072df6c6ccbfb02",
-              "name": "Mixed greens",
-              "price": 0,
-              "enabled": true,
-              "default": true
-            },
-            {
-              "id": "7c544d067e580a156b71fdfa",
-              "name": "Quinoa",
-              "price": 100,
-              "enabled": true,
-              "default": false
-            }
-          ]
+            "max_single_selections": 1,
+            "free_selections": 0
+          }
         },
         {
           "id": "30168b23c6c0d7edf672bad2",
-          "name": "Toppings",
-          "type": "choice",
+          "option_id": "a10000000000000000000002",
+          "name": "Choose a side",
+          "prerequisite_values": [],
+          "multi_choice_config": {
+            "total_range": {
+              "min": 1,
+              "max": 1
+            },
+            "max_single_selections": 1,
+            "free_selections": 0
+          }
+        },
+        {
+          "id": "b20000000000000000000003",
+          "option_id": "a10000000000000000000003",
+          "name": "Choose a side",
+          "prerequisite_values": [],
+          "multi_choice_config": {
+            "total_range": {
+              "min": 1,
+              "max": 1
+            },
+            "max_single_selections": 1,
+            "free_selections": 0
+          }
+        },
+        {
+          "id": "b20000000000000000000004",
+          "option_id": "a10000000000000000000004",
+          "name": "Extras",
+          "prerequisite_values": [],
+          "multi_choice_config": {
+            "total_range": {
+              "min": 0,
+              "max": 5
+            },
+            "max_single_selections": 3,
+            "free_selections": 0
+          }
+        },
+        {
+          "id": "b20000000000000000000005",
+          "option_id": "a10000000000000000000005",
+          "name": "Cooked how?",
+          "prerequisite_values": [
+            "7c544d067e580a156b71fdfa"
+          ],
+          "multi_choice_config": {
+            "total_range": {
+              "min": 1,
+              "max": 1
+            },
+            "max_single_selections": 1,
+            "free_selections": 0
+          }
+        },
+        {
+          "id": "b20000000000000000000006",
+          "option_id": "a10000000000000000000006",
+          "name": "Dressings",
+          "prerequisite_values": [],
           "multi_choice_config": {
             "total_range": {
               "min": 0,
               "max": 3
             },
-            "relative_range": null,
-            "collapsed_by_default": true
-          },
-          "values": [
-            {
-              "id": "730531f8cf5dc4722acf2c51",
-              "name": "Cherry tomatoes",
-              "price": 50,
-              "enabled": true,
-              "default": false
-            },
-            {
-              "id": "88c0a6ea5faa3d99797dc521",
-              "name": "Feta",
-              "price": 80,
-              "enabled": true,
-              "default": false
-            },
-            {
-              "id": "adf65d9f888c7c62a338fb3a",
-              "name": "Olives",
-              "price": 60,
-              "enabled": false,
-              "default": false
-            }
-          ]
+            "max_single_selections": 1,
+            "free_selections": 1
+          }
         }
       ],
       "original_price": null,
@@ -627,7 +648,244 @@
       }
     }
   ],
-  "options": [],
+  "options": [
+    {
+      "id": "a10000000000000000000001",
+      "name": "Base",
+      "type": "choice",
+      "default_value": "f55218d49072df6c6ccbfb02",
+      "has_extra_info": false,
+      "values": [
+        {
+          "id": "f55218d49072df6c6ccbfb02",
+          "name": "Mixed greens",
+          "price": 0,
+          "deposit": null,
+          "dietary_preferences": [],
+          "multi_choice_config": {
+            "total_range": {
+              "min": 0,
+              "max": 1
+            }
+          }
+        },
+        {
+          "id": "7c544d067e580a156b71fdfa",
+          "name": "Quinoa",
+          "price": 100,
+          "deposit": null,
+          "dietary_preferences": [],
+          "multi_choice_config": {
+            "total_range": {
+              "min": 0,
+              "max": 1
+            }
+          }
+        }
+      ]
+    },
+    {
+      "id": "a10000000000000000000002",
+      "name": "Choose a side",
+      "type": "choice",
+      "default_value": "d30000000000000000000001",
+      "has_extra_info": false,
+      "values": [
+        {
+          "id": "d30000000000000000000001",
+          "name": "Rye bread",
+          "price": 0,
+          "deposit": null,
+          "dietary_preferences": [],
+          "multi_choice_config": {
+            "total_range": {
+              "min": 0,
+              "max": 1
+            }
+          }
+        },
+        {
+          "id": "d30000000000000000000002",
+          "name": "Potatoes",
+          "price": 260,
+          "deposit": null,
+          "dietary_preferences": [],
+          "multi_choice_config": {
+            "total_range": {
+              "min": 0,
+              "max": 1
+            }
+          }
+        }
+      ]
+    },
+    {
+      "id": "a10000000000000000000003",
+      "name": "Choose a side",
+      "type": "choice",
+      "default_value": "d30000000000000000000003",
+      "has_extra_info": false,
+      "values": [
+        {
+          "id": "d30000000000000000000003",
+          "name": "Coleslaw",
+          "price": 0,
+          "deposit": null,
+          "dietary_preferences": [],
+          "multi_choice_config": {
+            "total_range": {
+              "min": 0,
+              "max": 1
+            }
+          }
+        },
+        {
+          "id": "d30000000000000000000004",
+          "name": "Soup",
+          "price": 200,
+          "deposit": null,
+          "dietary_preferences": [],
+          "multi_choice_config": {
+            "total_range": {
+              "min": 0,
+              "max": 1
+            }
+          }
+        }
+      ]
+    },
+    {
+      "id": "a10000000000000000000004",
+      "name": "Extras",
+      "type": "multi_choice",
+      "default_value": "88c0a6ea5faa3d99797dc521",
+      "has_extra_info": false,
+      "values": [
+        {
+          "id": "730531f8cf5dc4722acf2c51",
+          "name": "Cherry tomatoes",
+          "price": 50,
+          "deposit": null,
+          "dietary_preferences": [],
+          "multi_choice_config": {
+            "total_range": {
+              "min": 0,
+              "max": 0
+            }
+          }
+        },
+        {
+          "id": "88c0a6ea5faa3d99797dc521",
+          "name": "Feta",
+          "price": 80,
+          "deposit": null,
+          "dietary_preferences": [],
+          "multi_choice_config": {
+            "total_range": {
+              "min": 0,
+              "max": 0
+            }
+          }
+        },
+        {
+          "id": "adf65d9f888c7c62a338fb3a",
+          "name": "Olives",
+          "price": 60,
+          "deposit": null,
+          "dietary_preferences": [],
+          "multi_choice_config": {
+            "total_range": {
+              "min": 0,
+              "max": 0
+            }
+          }
+        }
+      ]
+    },
+    {
+      "id": "a10000000000000000000005",
+      "name": "Cooked how?",
+      "type": "choice",
+      "default_value": "d30000000000000000000005",
+      "has_extra_info": false,
+      "values": [
+        {
+          "id": "d30000000000000000000005",
+          "name": "Soft",
+          "price": 0,
+          "deposit": null,
+          "dietary_preferences": [],
+          "multi_choice_config": {
+            "total_range": {
+              "min": 0,
+              "max": 1
+            }
+          }
+        },
+        {
+          "id": "d30000000000000000000006",
+          "name": "Firm",
+          "price": 0,
+          "deposit": null,
+          "dietary_preferences": [],
+          "multi_choice_config": {
+            "total_range": {
+              "min": 0,
+              "max": 1
+            }
+          }
+        }
+      ]
+    },
+    {
+      "id": "a10000000000000000000006",
+      "name": "Dressings",
+      "type": "multi_choice",
+      "default_value": "d30000000000000000000007",
+      "has_extra_info": false,
+      "values": [
+        {
+          "id": "d30000000000000000000007",
+          "name": "Vinaigrette",
+          "price": 100,
+          "deposit": null,
+          "dietary_preferences": [],
+          "multi_choice_config": {
+            "total_range": {
+              "min": 0,
+              "max": 1
+            }
+          }
+        },
+        {
+          "id": "d30000000000000000000008",
+          "name": "Yoghurt",
+          "price": 100,
+          "deposit": null,
+          "dietary_preferences": [],
+          "multi_choice_config": {
+            "total_range": {
+              "min": 0,
+              "max": 1
+            }
+          }
+        },
+        {
+          "id": "d30000000000000000000009",
+          "name": "No dressing",
+          "price": 0,
+          "deposit": null,
+          "dietary_preferences": [],
+          "multi_choice_config": {
+            "total_range": {
+              "min": 0,
+              "max": 1
+            }
+          }
+        }
+      ]
+    }
+  ],
   "variant_groups": [],
   "search_id": "00000000-0000-4000-8000-d3c5b988eff4",
   "sponsored_content": null,

@@ -19,6 +19,8 @@ type Bill struct {
 	Unlisted bool
 	// UnlistedLines are those lines.
 	UnlistedLines []wolt.BasketItem
+	// UnpricedLines are the lines whose options cannot be priced any more, so there is no bill to ask for either.
+	UnpricedLines []UnpricedLine
 	// Err is why Wolt gave no bill, when a failed request is why; it is for the caller to report.
 	Err      error         `json:"-"`
 	Checkout wolt.Checkout // Wolt's rows, notes and total, as Wolt labels them
@@ -44,6 +46,13 @@ func (b *Bill) setPrices(lines []wolt.BasketItem) {
 	}
 }
 
+// UnpricedLine is a line with an option the item no longer lists, or with options that cannot be read.
+type UnpricedLine struct {
+	LineID string
+	Line   wolt.BasketItem
+	Check  LineCheck
+}
+
 type storePageKey struct{}
 
 // WithStorePage has Quote price with a store page the caller has just read for the same address, and
@@ -53,7 +62,7 @@ func WithStorePage(ctx context.Context, info wolt.VenueInfo) context.Context {
 }
 
 // Quote prices the basket for delivery to addr, with no payment method. A basket with no currency
-// takes the store's, and a line sold by weight takes the store's current price; the returned Bill
+// takes the store's, and a line sold by weight without options takes the store's current price; the returned Bill
 // carries both. A failure of Wolt to give the bill or the small-order threshold leaves those parts unset and
 // is not an error; a refused token or a cancelled context is returned, so the caller can refresh and
 // try again.
@@ -97,7 +106,9 @@ func Quote(ctx context.Context, c *wolt.Client, tok string, b wolt.Basket, addr 
 	for _, l := range b.Items {
 		ids = append(ids, l.ID)
 	}
-	items, err := c.ItemsByID(ctx, tok, b.Slug, b.Currency, ids)
+	// An item asked for twice comes back with its option lists twice, which reads as unreadable.
+	slices.Sort(ids)
+	items, err := c.ItemsByID(ctx, tok, b.Slug, b.Currency, slices.Compact(ids))
 	if err != nil {
 		if fatal(ctx, err) {
 			return bill, err
@@ -113,7 +124,8 @@ func Quote(ctx context.Context, c *wolt.Client, tok string, b wolt.Basket, addr 
 	// A basket keeps the price a line was added at, and Wolt bills whatever price it is sent.
 	b.Items = slices.Clone(b.Items)
 	for i, l := range b.Items {
-		if w := byID[l.ID].Weigh(l.Weighted); w != nil {
+		// Weight times the price per kg leaves the options out.
+		if w := byID[l.ID].Weigh(l.Weighted); w != nil && !hasOptions(l.WriteLine()) {
 			b.Items[i].Price = wolt.WeightedPrice(w.PricePerKg, w.PurchasedGrams)
 		}
 	}
@@ -131,9 +143,14 @@ func Quote(ctx context.Context, c *wolt.Client, tok string, b wolt.Basket, addr 
 			bill.UnlistedLines = append(bill.UnlistedLines, l)
 			continue
 		}
-		req.Items = append(req.Items, checkoutItem(l, it))
+		ci, priced := checkoutItem(l, it)
+		if !priced {
+			bill.UnpricedLines = append(bill.UnpricedLines, UnpricedLine{LineID(l.ID, l.Options), l, CheckLine(l, it)})
+			continue
+		}
+		req.Items = append(req.Items, ci)
 	}
-	if bill.Unlisted {
+	if bill.Unlisted || len(bill.UnpricedLines) > 0 {
 		return bill, nil
 	}
 	co, err := c.CheckoutPreview(ctx, tok, req)
@@ -152,7 +169,8 @@ func Quote(ctx context.Context, c *wolt.Client, tok string, b wolt.Basket, addr 
 	return bill, nil
 }
 
-func checkoutItem(l wolt.BasketItem, it wolt.Item) wolt.CheckoutItem {
+// checkoutItem is the line as a bill request takes it; false when its options have no prices to send.
+func checkoutItem(l wolt.BasketItem, it wolt.Item) (wolt.CheckoutItem, bool) {
 	ci := wolt.CheckoutItem{
 		ID: l.ID, Count: l.Count,
 		BasePrice: it.Price.Amount, EndAmount: l.Price,
@@ -173,16 +191,29 @@ func checkoutItem(l wolt.BasketItem, it wolt.Item) wolt.CheckoutItem {
 			ci.Restrictions = rs
 		}
 	}
-	if len(l.Options) > 0 {
+	chosen, err := wolt.ParseChoices(l.Options)
+	if err != nil {
+		return ci, false
+	}
+	options := l.Options
+	if len(chosen) > 0 {
+		if it.ByWeight {
+			return ci, false
+		}
+		if options, err = chosen.PricedWithDeposits(it.Groups); err != nil {
+			return ci, false
+		}
+	}
+	if len(options) > 0 {
 		var os []json.RawMessage
-		if json.Unmarshal(l.Options, &os) == nil {
+		if json.Unmarshal(options, &os) == nil {
 			ci.Options = os
 		}
 	}
 	if w := it.Weigh(l.Weighted); w != nil {
 		ci.Weighted, ci.BasePrice = w, w.PricePerKg
 	}
-	return ci
+	return ci, true
 }
 
 // fatal reports an error the caller must see: a refused token or a stopped context.

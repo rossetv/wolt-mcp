@@ -18,10 +18,10 @@ import (
 func registerOrder(r *registry) {
 	writeTool(r, "prepare_order",
 		"STEP 1 OF 2 TO ORDER FOR REAL. Prices the person's basket at one store exactly as Wolt would charge it and gives the final bill "+
-			"(every line and fee, the total), the card (label only), the delivery address name, the expected delivery, the acknowledgements "+
+			"(every line with its options, every fee, the total), the card (label only), the delivery address name, the expected delivery, the acknowledgements "+
 			"Wolt requires, and a short-lived single-use code. It orders nothing yet. Give it the store field from find_stores. "+
 			"WARNING: the next step, place_order, creates a REAL order paid with REAL MONEY. Before calling place_order you MUST show the person "+
-			"the store and the total, mention the acknowledgements, and get their clear agreement to that store and total. "+
+			"the store, each dish's options and the total, mention the acknowledgements, and get their clear agreement to that store and total. "+
 			"If it refuses, tell the person why and do what the answer says next.",
 		false, prepareOrder)
 	writeTool(r, "place_order",
@@ -112,6 +112,44 @@ func callRefusal(c *Call, err error) error {
 	return orderRefusal(err, c.Deps().Site)
 }
 
+// changedRefusal says, for each line of an *order.LinesChanged, what happened and what puts it right; other
+// errors pass. Amounts are in currency.
+func changedRefusal(err error, currency string) error {
+	var changed *order.LinesChanged
+	if !errors.As(err, &changed) {
+		return err
+	}
+	said := "Nothing was ordered: dishes in the basket have to be put right first."
+	for _, l := range changed.Lines {
+		var what string
+		switch p := l.Check.Problem; {
+		case l.Check.State == shop.LinePriceChanged:
+			what = "its price differs"
+			was, errWas := money(wolt.Money{Amount: l.Check.Stored, Currency: currency})
+			now, errNow := money(wolt.Money{Amount: l.Check.Today, Currency: currency})
+			if errWas == nil && errNow == nil {
+				what += ": it was " + was.String() + " and is " + now.String() + " today"
+			}
+			what += "; tell the person, then name the line in update_basket to take today's price"
+		case l.Check.State == shop.LinePriceUnknown:
+			what = "its price cannot be known here; order this basket in the Wolt app, or remove the line"
+		case l.Check.State == shop.LineUnreadable:
+			what = "its chosen options cannot be read; remove the line, or order this basket in the Wolt app"
+		case p != nil && p.Kind == shop.ItemUnreadable:
+			what = "the options of the dish could not be read; try again later, or remove the line"
+		default:
+			what = "an option is no longer offered or the choices no longer fit; ask the person to choose again and send the new options for the line"
+		}
+		said += " Line " + l.LineID + ": " + what + "."
+	}
+	said += " Then prepare the order again."
+	var settled *order.SettledError
+	if errors.As(err, &settled) {
+		return &order.SettledError{Note: settled.Note, Err: refuse("%s", said)}
+	}
+	return refuse("%s", said)
+}
+
 // lookFirst does not name order_history, which cannot answer either while the record is lost.
 const lookFirst = "may have gone through: check the order history in the Wolt app before ordering again."
 
@@ -152,7 +190,7 @@ func prepareOrder(ctx context.Context, c *Call, in prepareIn) (_ any, _ string, 
 	}
 	q, err := d.Orders.Prepare(ctx, c.ID, v)
 	if err != nil {
-		return nil, "", callRefusal(c, err)
+		return nil, "", callRefusal(c, changedRefusal(err, v.Currency))
 	}
 	bill, err := renderBill(d.Language, q.Bill)
 	if err != nil {
@@ -179,7 +217,7 @@ func quoteAnswer(q order.Quote, bill basketView, total Money) (prepareOut, strin
 			Card:    Untrusted{Text: shortened(q.CardLabel)},
 			Address: Untrusted{Name: shortened(q.AddressName)},
 		},
-		Next: "Show the person the store, the total and the acknowledgements, and place_order only if they agree to that store and total. " +
+		Next: "Show the person the store, each dish with its options, the total and the acknowledgements, and place_order only if they agree to that store and total. " +
 			"Placing ticks the acknowledgements because they told you to order.",
 	}
 	weighed := slices.ContainsFunc(q.Items, func(it wolt.PurchaseItem) bool { return it.Weighted != nil })
@@ -233,7 +271,7 @@ func placeOrder(ctx context.Context, c *Call, in placeIn) (_ any, said string, _
 	}
 	res, err := c.Deps().Orders.Place(ctx, c.ID, in.Code, in.StoreID, wolt.Money{Amount: amount, Currency: cur})
 	if err != nil {
-		return nil, "", lostRecord(callRefusal(c, err), c.Deps().Site,
+		return nil, "", lostRecord(callRefusal(c, changedRefusal(err, cur)), c.Deps().Site,
 			"This call ordered nothing, but an earlier order, perhaps with this same code, "+lookFirst)
 	}
 	out := placeOut{Status: res.Status, OrderID: res.OrderID, Tracking: res.Tracking, Notes: res.Notes}

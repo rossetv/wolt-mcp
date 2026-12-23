@@ -9,8 +9,10 @@ package devwolt
 import (
 	"encoding/json"
 	"fmt"
+	"io"
 	"net"
 	"net/http"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -71,11 +73,17 @@ type Server struct {
 	orderSeq  int
 	desk      desk
 	userID    string
+
+	prices    map[string]int64 // by item or option id, where changed
+	removed   map[string]bool  // option ids
+	writes    [][]byte
+	checkouts [][]byte
 }
 
 // New returns a Server with no baskets.
 func New(o Options) *Server {
 	s := &Server{refresh: map[string]string{}, signIn: map[string]bool{}, access: map[string]bool{}, chains: map[string][]string{}, latest: map[string]string{},
+		prices: map[string]int64{}, removed: map[string]bool{},
 		failures: map[string][]int{}, baskets: map[string]*basket{}, userID: o.UserID}
 	if s.userID == "" {
 		s.userID = userID
@@ -109,6 +117,59 @@ func (s *Server) FailNext(path string, status int) {
 	s.set(func() { s.failures[path] = append(s.failures[path], status) })
 }
 
+// SetItemPrice makes the menu sell the item at price from now on.
+func (s *Server) SetItemPrice(itemID string, price int64) { s.set(func() { s.prices[itemID] = price }) }
+
+// SetOptionPrice makes the menu sell the option at price from now on.
+func (s *Server) SetOptionPrice(optionID string, price int64) {
+	s.set(func() { s.prices[optionID] = price })
+}
+
+// RemoveOption takes the option off the menu.
+func (s *Server) RemoveOption(optionID string) { s.set(func() { s.removed[optionID] = true }) }
+
+// BasketWrites returns the bodies of the basket writes received, in order.
+func (s *Server) BasketWrites() [][]byte { return s.kept(&s.writes) }
+
+// Checkouts returns the bodies of the bill requests received, in order.
+func (s *Server) Checkouts() [][]byte { return s.kept(&s.checkouts) }
+
+func (s *Server) kept(list *[][]byte) [][]byte {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return append([][]byte(nil), *list...)
+}
+
+// asSold gives the items as the menu has them now.
+func (s *Server) asSold(items []*item) []*item {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	price := func(id string, was int64) int64 {
+		if p, ok := s.prices[id]; ok {
+			return p
+		}
+		return was
+	}
+	out := make([]*item, len(items))
+	for i, it := range items {
+		c := *it
+		c.price = price(c.id, c.price)
+		c.groups = slices.Clone(c.groups)
+		for g := range c.groups {
+			var values []value
+			for _, v := range c.groups[g].values {
+				if !s.removed[v.id] {
+					v.price = price(v.id, v.price)
+					values = append(values, v)
+				}
+			}
+			c.groups[g].values = values
+		}
+		out[i] = &c
+	}
+	return out
+}
+
 // Calls returns the latest requests received (at most 1000), in order.
 func (s *Server) Calls() []Call {
 	s.mu.Lock()
@@ -134,6 +195,20 @@ func fail(w http.ResponseWriter, status int, code string) {
 
 func readBody(w http.ResponseWriter, r *http.Request, v any) bool {
 	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 1<<20)).Decode(v); err != nil {
+		fail(w, http.StatusBadRequest, "bad_request")
+		return false
+	}
+	return true
+}
+
+// readRecorded is readBody for a body that is also kept, the newest maxKept of them, in list.
+func (s *Server) readRecorded(w http.ResponseWriter, r *http.Request, list *[][]byte, v any) bool {
+	body, err := io.ReadAll(http.MaxBytesReader(w, r.Body, 1<<20))
+	if err == nil {
+		s.set(func() { *list = keep(*list, body) })
+		err = json.Unmarshal(body, v)
+	}
+	if err != nil {
 		fail(w, http.StatusBadRequest, "bad_request")
 		return false
 	}
@@ -422,7 +497,7 @@ func (s *Server) items(w http.ResponseWriter, r *http.Request, slug string, sear
 			}
 		}
 	}
-	writeJSON(w, 200, catalogue(out))
+	writeJSON(w, 200, catalogue(s.asSold(out)))
 }
 
 func paymentMethods() map[string]any {
