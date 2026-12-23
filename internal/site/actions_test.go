@@ -325,7 +325,7 @@ func browserHeader(userAgent string) http.Header {
 }
 
 func screenForm() url.Values {
-	return url.Values{"screen_width": {"1920"}, "screen_height": {"1080"}, "color_depth": {"24"}, "tz_offset": {"-60"}}
+	return url.Values{"screen_width": {"1920"}, "screen_height": {"1080"}, "colour_depth": {"24"}, "tz_offset": {"-60"}}
 }
 
 func sentBrowser() accounts.Browser {
@@ -357,7 +357,7 @@ func TestLinkingByLinkAndByCookiePassesTheBrowserItIsDoneFrom(t *testing.T) {
 func TestWithoutTheScriptTheScreenAndTimeZoneAreTheStandardBrowsers(t *testing.T) {
 	t.Parallel()
 	g := newRig(t, false, fakeChoices{}, 5)
-	empty := url.Values{"screen_width": {""}, "screen_height": {""}, "color_depth": {""}, "tz_offset": {""}}
+	empty := url.Values{"screen_width": {""}, "screen_height": {""}, "colour_depth": {""}, "tz_offset": {""}}
 	g.postFrom(t, "alex@example.com", "/link", empty, browserHeader(chrome))
 	b, std := g.lk.from[0], wolt.Standard(time.Now()).Browser
 	if b == nil || b.UserAgent != chrome || b.ScreenWidth != std.ScreenWidth || b.ScreenHeight != std.ScreenHeight ||

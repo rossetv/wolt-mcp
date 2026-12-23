@@ -155,7 +155,7 @@ func browserOf(r *http.Request) *accounts.Browser {
 		Language:       strings.TrimSpace(language),
 		ScreenWidth:    number("screen_width"),
 		ScreenHeight:   number("screen_height"),
-		ColorDepth:     number("color_depth"), //nolint:misspell // as the browser spells it
+		ColorDepth:     number("colour_depth"),
 		TimeZoneOffset: number("tz_offset"),
 		Brands:         r.Header.Get("Sec-CH-UA"),
 		Mobile:         r.Header.Get("Sec-CH-UA-Mobile"),

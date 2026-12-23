@@ -14,7 +14,7 @@
 //	POST /limit    fields "limit" (a decimal amount such as 25.50) and "currency" (such as EUR)
 //
 // The four screen fields, hidden and filled by static/browser.js, are "screen_width", "screen_height",
-// "color_depth" and "tz_offset".
+// "colour_depth" and "tz_offset".
 //
 // A handler gets the person from Site.Person, answers with a redirect to "/" and, to say how it went, adds
 // ?notice=<code> with one of the codes in notices; a refused limit also sends back what was typed, and a

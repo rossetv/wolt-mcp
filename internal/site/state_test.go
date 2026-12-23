@@ -298,7 +298,7 @@ func TestTheBrowserSectionShowsWhatWoltSeesBetweenTheAddressAndTheConnector(t *t
 	}
 	_, form, _ := strings.Cut(body, `action="/browser"`)
 	form, _, _ = strings.Cut(form, "</form>")
-	has(t, form, true, `name="screen_width"`, `name="screen_height"`, `name="color_depth"`, `name="tz_offset"`)
+	has(t, form, true, `name="screen_width"`, `name="screen_height"`, `name="colour_depth"`, `name="tz_offset"`)
 }
 
 func TestWithNoBrowserRecordedThePageSaysWoltSeesAStandardOne(t *testing.T) {

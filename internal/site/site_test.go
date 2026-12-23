@@ -224,7 +224,7 @@ func TestTheScriptIsServedAsAScript(t *testing.T) {
 func TestBothLinkFormsCarryTheFourScreenFields(t *testing.T) {
 	t.Parallel()
 	body := newRig(t, false, fakeChoices{}, 5).visit(t, "/")
-	for _, name := range []string{"screen_width", "screen_height", "color_depth", "tz_offset"} {
+	for _, name := range []string{"screen_width", "screen_height", "colour_depth", "tz_offset"} {
 		if strings.Count(body, `<input type="hidden" name="`+name+`">`) != 2 {
 			t.Errorf("both link forms need %s:\n%s", name, body)
 		}

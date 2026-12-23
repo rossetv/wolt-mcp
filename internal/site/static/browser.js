@@ -6,6 +6,6 @@ for (const form of document.forms) {
   };
   fill("screen_width", screen.width);
   fill("screen_height", screen.height);
-  fill("color_depth", screen.colorDepth);
+  fill("colour_depth", screen.colorDepth);
   fill("tz_offset", new Date().getTimezoneOffset());
 }
