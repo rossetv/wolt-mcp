@@ -31,11 +31,11 @@ Link the Wolt account you already order with. Wolt treats a second account as a 
 
 ## What Wolt sees
 
-Linking records the browser you link from: user agent, language, screen size, colour depth and time zone. Requests to Wolt for you then carry that user agent and the headers Wolt's web app sends, and an order names the browser in its body. The language stays `WOLT_MCP_LANGUAGE` wherever your browser's differs.
+Linking records the browser you link from: user agent, language, screen size, colour depth and time zone. Requests to Wolt for you then carry that user agent and the headers Wolt's web app sends, and an order names the browser in its body. The language stays `WOLT_MCP_LANGUAGE` wherever your browser's differs. The time zone is kept by name, so it follows clock changes; if your browser gives no name, or one the server does not know, the offset it had when recorded stays until you record it again.
 
 The site has one script, which it serves itself, only because screen size, colour depth and time zone can't be read without one. It runs no inline script and none from another host. If your browser blocks it, those three are a standard browser's.
 
-The **Browser** section of your page shows what is recorded. **Use the browser I'm in now** replaces it, say after a browser update, a clock change, or a move from computer to phone. Linking again on the site records the browser you are in too. If you linked before the server recorded browsers, Wolt sees a standard one until you press that button; you don't have to link again. The standard one is a desktop Chrome on a Mac, the version built into this release of the server, in the server's time zone (UTC in most containers); there is no setting for it.
+The **Browser** section of your page shows what is recorded. **Use the browser I'm in now** replaces it, say after a browser update or a move from computer to phone. Linking again on the site records the browser you are in too. If you linked before the server recorded browsers, Wolt sees a standard one until you press that button; you don't have to link again. The standard one is a desktop Chrome on a Mac, the version built into this release of the server, in the server's time zone (UTC in most containers); there is no setting for it.
 
 The server still connects differently from a browser, so a careful check can tell them apart.
 
