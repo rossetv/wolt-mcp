@@ -123,3 +123,21 @@ func TestQuoteDoesNotRepriceAWeighedLineThatHasOptions(t *testing.T) {
 		t.Errorf("%+v, subtotal %d", u, bill.Subtotal.Amount)
 	}
 }
+
+func TestQuotePricesAWeighedLineWithAnEmptyOptionGroupAtTodaysPrice(t *testing.T) {
+	t.Parallel()
+	e := newEnvVia(t, comboByWeight)
+	ctx := context.Background()
+	if err := e.c.WriteBasket(ctx, e.tok, northside, "EUR", []wolt.WriteLine{{ID: comboID, Name: "Combo", Count: 1, Price: 999,
+		Options: []byte(`[{"id":"g","values":[]}]`), Weighted: &wolt.WeightedInfo{Count: 1, PurchasedGrams: 500}}}); err != nil {
+		t.Fatal(err)
+	}
+	bill, err := Quote(ctx, e.c, e.tok, e.basket(t), home)
+	if err != nil || len(bill.UnpricedLines) != 0 || bill.Basket.Items[0].Price != 500 || bill.Subtotal.Amount != 500 {
+		t.Fatalf("%v %+v", err, bill)
+	}
+	asked := e.fake.Checkouts()
+	if got := string(asked[len(asked)-1]); !strings.Contains(got, `"end_amount":500`) {
+		t.Errorf("billed %s", got)
+	}
+}

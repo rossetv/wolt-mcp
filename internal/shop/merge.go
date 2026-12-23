@@ -423,8 +423,8 @@ func changeLine(lines []working, items map[string]wolt.Item, r Line, i int) ([]w
 
 // hasOptions reports whether a line carries chosen options; a value that cannot be read counts as one.
 func hasOptions(l wolt.WriteLine) bool {
-	var chosen []json.RawMessage
-	return len(l.Options) > 0 && (json.Unmarshal(l.Options, &chosen) != nil || len(chosen) > 0)
+	chosen, err := wolt.ParseChoices(l.Options)
+	return err != nil || len(chosen) > 0
 }
 
 // build makes the line for an item with these choices at the requested amount. The result is Capped when the amount
