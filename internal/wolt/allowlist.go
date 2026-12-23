@@ -63,6 +63,7 @@ var baseRules = []rule{
 	{http.MethodGet, HostConsumer, "/order-xp/web/v1/pages/orders", nil},
 	{http.MethodGet, HostRestaurant, "/v2/order_details/by_ids", nil},
 	{http.MethodGet, HostConsumer, "/order-tracking-api/v1/order_history/", nil},
+	{http.MethodGet, HostConsumer, "", pat(`/order-tracking-api/v1/order_history/purchase/` + idSeg)},
 	{http.MethodGet, HostRestaurant, "", pat(`/v2/order_details/purchase_tracking/` + idSeg)},
 }
 

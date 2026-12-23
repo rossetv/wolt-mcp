@@ -6,6 +6,7 @@ import (
 	"errors"
 	"net/http"
 	"net/url"
+	"slices"
 	"strings"
 	"time"
 	"unicode"
@@ -43,6 +44,10 @@ type OrderItem struct {
 	Count  int
 	Amount int64
 	Grams  int // what was bought, for a line sold by weight; 0 otherwise
+
+	// Only an Order's lines have these: a Tracking's say nothing of options.
+	Options           Choices // on each one of the item
+	OptionsUnreadable bool    // Options is then empty and does not mean none
 }
 
 // Tracking is the live state of one order.
@@ -76,11 +81,12 @@ type wireOrder struct {
 		Link    string `json:"link"`
 	} `json:"call_to_action"`
 	Items []struct {
-		ID     string        `json:"id"`
-		Name   string        `json:"name"`
-		Count  int           `json:"count"`
-		Amount int64         `json:"end_amount"`
-		Weight *WeightedInfo `json:"weighted_item_info"`
+		ID      string          `json:"id"`
+		Name    string          `json:"name"`
+		Count   int             `json:"count"`
+		Amount  int64           `json:"end_amount"`
+		Weight  *WeightedInfo   `json:"weighted_item_info"`
+		Options json.RawMessage `json:"options"`
 	} `json:"items"`
 	Venue struct {
 		ID   string `json:"id"`
@@ -158,11 +164,97 @@ func (c *Client) OrdersPage(ctx context.Context, tok, page string) (OrdersPage, 
 			if i.Weight != nil {
 				item.Grams = i.Weight.PurchasedGrams
 			}
+			item.Options, item.OptionsUnreadable = orderedOptions(i.Options)
 			o.Items = append(o.Items, item)
 		}
 		res.Orders = append(res.Orders, o)
 	}
 	return res, nil
+}
+
+// orderedOptions reads the options chosen on an ordered line. Wolt gives every line a list, so one without it is
+// unreadable. A field it does not know is passed over: unlike a basket's options, these are never sent back whole.
+func orderedOptions(raw json.RawMessage) (c Choices, unreadable bool) {
+	if jsonEmpty(raw) {
+		return nil, true
+	}
+	c, err := parseChoices(raw, false)
+	return c, err != nil
+}
+
+// OrderedDish is a line of an order with its chosen options as they were sold.
+type OrderedDish struct {
+	ItemID string
+	Chosen Choices
+	Groups []OptionGroup // the chosen options only, with their names and the price of one
+}
+
+// OrderedDishes reads from an order's own page the names and prices of its options, which the order list leaves
+// out. A line whose options cannot be read whole is not among them.
+func (c *Client) OrderedDishes(ctx context.Context, tok, id string) ([]OrderedDish, error) {
+	if err := CheckID(id); err != nil {
+		return nil, err
+	}
+	// The answer also has the address, a phone number and the person's comment, which are not to be read.
+	var out struct {
+		ID       string `json:"order_id"`
+		Currency string `json:"currency"`
+		Items    []struct {
+			ID      string          `json:"id"`
+			Options json.RawMessage `json:"options"`
+		} `json:"items"`
+	}
+	err := c.Do(ctx, Request{Method: http.MethodGet, Host: HostConsumer, Path: "/order-tracking-api/v1/order_history/purchase/" + id, Token: tok}, &out)
+	if err != nil {
+		return nil, err
+	}
+	if out.ID != id {
+		return nil, &shapeError{"the answer has an unexpected shape"}
+	}
+	var dishes []OrderedDish
+	for _, i := range out.Items {
+		chosen, unreadable := orderedOptions(i.Options)
+		groups, named := orderedGroups(i.Options, out.Currency)
+		if !unreadable && named {
+			dishes = append(dishes, OrderedDish{ItemID: i.ID, Chosen: chosen, Groups: groups})
+		}
+	}
+	return dishes, nil
+}
+
+// orderedGroups reads the names and prices of a line's options. It gives false when one has no name or comes twice.
+func orderedGroups(raw json.RawMessage, cur string) ([]OptionGroup, bool) {
+	var in []struct {
+		ID     string `json:"id"`
+		Name   string `json:"name"`
+		Values []struct {
+			ID    string `json:"id"`
+			Name  string `json:"name"`
+			Price *int64 `json:"price"`
+		} `json:"values"`
+	}
+	if json.Unmarshal(raw, &in) != nil {
+		return nil, false
+	}
+	var groups []OptionGroup
+	for _, g := range in {
+		if g.Name == "" || slices.ContainsFunc(groups, func(o OptionGroup) bool { return o.ID == g.ID }) {
+			return nil, false
+		}
+		og := OptionGroup{ID: g.ID, Name: g.Name}
+		for _, v := range g.Values {
+			if v.Name == "" || slices.ContainsFunc(og.Options, func(o DishOption) bool { return o.ID == v.ID }) {
+				return nil, false
+			}
+			o := DishOption{ID: v.ID, Name: v.Name}
+			if v.Price != nil { // without one, no currency either: the amount is not known
+				o.Price = Money{*v.Price, cur}
+			}
+			og.Options = append(og.Options, o)
+		}
+		groups = append(groups, og)
+	}
+	return groups, true
 }
 
 // pageToken reports whether s can name a page of orders: bounded text without control characters.

@@ -149,6 +149,11 @@ func ParseChoices(raw json.RawMessage) (Choices, error) {
 	if len(raw) == 0 {
 		return Choices{}, nil
 	}
+	return parseChoices(raw, true)
+}
+
+// parseChoices is ParseChoices for a list that is there; strict refuses fields it does not know.
+func parseChoices(raw json.RawMessage, strict bool) (Choices, error) {
 	var in []struct {
 		ID     string `json:"id"`
 		Values []struct {
@@ -158,7 +163,9 @@ func ParseChoices(raw json.RawMessage) (Choices, error) {
 		} `json:"values"`
 	}
 	d := json.NewDecoder(bytes.NewReader(raw))
-	d.DisallowUnknownFields()
+	if strict {
+		d.DisallowUnknownFields()
+	}
 	if err := d.Decode(&in); err != nil {
 		return nil, fmt.Errorf("%w: %w", errBadChoices, err)
 	}
