@@ -39,7 +39,7 @@ type viewIn struct {
 type lineView struct {
 	ID        string    `json:"id"`
 	Quantity  int       `json:"quantity"`
-	Grams     int       `json:"grams,omitempty"` // by-weight lines: what is bought
+	Grams     int       `json:"grams,omitempty"` // by-weight lines: what is bought, all pieces together
 	Price     Money     `json:"price,omitzero"`
 	Available bool      `json:"available"`
 	Untrusted Untrusted `json:"untrusted"` // the item's name
@@ -87,6 +87,9 @@ func renderBill(lang string, b shop.Bill) (basketView, error) {
 		lv := lineView{ID: l.ID, Quantity: l.Count, Available: l.Available && !gone, Untrusted: Untrusted{Name: shortened(l.Name)}}
 		if l.Weighted != nil {
 			lv.Grams = l.Weighted.PurchasedGrams
+			if l.Count == 1 && l.Weighted.Count > 1 {
+				lv.Quantity = l.Weighted.Count
+			}
 		}
 		if known {
 			if lv.Price, err = money(wolt.Money{Amount: l.Price, Currency: bk.Currency}); err != nil {

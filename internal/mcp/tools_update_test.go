@@ -24,6 +24,7 @@ const (
 	updMilk  = "8d3adf81d8bd50a1bfaf646f"
 	updRye   = "5e7d0e5b5d71701d3c17a4ee"
 	updApple = "975728d07beab410c9a8a69b"
+	updHen   = "6b1f0d94c27e83a5f1d9063e"
 	updJuice = "38c97565b7f874e87725a726"
 	updSalad = "8d1a791cf21e2e59e70053d3"
 )
@@ -201,6 +202,24 @@ func TestUpdateSetsAnItemSoldByWeightInGrams(t *testing.T) {
 	c := updEnv(t, &updAccounts{})
 	o := runUpdate(t, c, UpdateLine{ItemID: updApple, Grams: 700})
 	if words(o)[updApple] != "added" || len(o.Basket.Lines) != 1 || o.Basket.Lines[0].Grams != 700 || o.Basket.Lines[0].Price.Amount != "2.30" {
+		t.Errorf("answer = %+v", o)
+	}
+}
+
+func TestUpdateSetsPiecesOfAnItemPricedByWeightAndShowsTheirWeight(t *testing.T) {
+	t.Parallel()
+	c := updEnv(t, &updAccounts{})
+	o := runUpdate(t, c, UpdateLine{ItemID: updHen, Quantity: qty(2)})
+	if words(o)[updHen] != "added" || len(o.Basket.Lines) != 1 || o.Basket.Lines[0].Quantity != 2 || o.Basket.Lines[0].Grams != 1800 || o.Basket.Lines[0].Price.Amount != "12.51" {
+		t.Errorf("answer = %+v", o)
+	}
+}
+
+func TestUpdateSaysTheStepOfAWeightThatIsBetweenTwo(t *testing.T) {
+	t.Parallel()
+	c := updEnv(t, &updAccounts{})
+	o := runUpdate(t, c, UpdateLine{ItemID: updApple, Grams: 250})
+	if !strings.Contains(words(o)[updApple], "steps of 100 g") || len(o.Basket.Lines) != 0 {
 		t.Errorf("answer = %+v", o)
 	}
 }

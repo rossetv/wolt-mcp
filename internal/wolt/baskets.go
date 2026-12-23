@@ -42,14 +42,26 @@ type SubstitutionSettings struct {
 	Comment *string `json:"comment"`
 }
 
-// WeightedInfo marks a line sold by weight. Such a line has count 1 and a price for the whole weight.
+// WeightedInfo marks a line sold by weight. Such a line has count 1 and a price for the whole weight;
+// Count here is the pieces of an item bought by the piece, else 1.
 type WeightedInfo struct {
 	Count          int `json:"count"`
 	PurchasedGrams int `json:"purchased_weight_in_grams"`
 }
 
-// ByGrams is the WeightInput of an item bought in grams.
-const ByGrams = "grams"
+// The WeightInput of an item bought in grams, and of one bought by the piece, whose GramsPerStep is one piece.
+const (
+	ByGrams = "grams"
+	ByPiece = "number_of_items"
+)
+
+// WeightCount is the Count of a line of grams of the item: its whole pieces when it is bought by the piece, else 1.
+func (it Item) WeightCount(grams int) int {
+	if it.WeightInput != ByPiece || it.GramsPerStep <= 0 {
+		return 1
+	}
+	return grams / it.GramsPerStep
+}
 
 // WeighedLine is a line's weight as a bill request and an order carry it, which is more than a basket says.
 type WeighedLine struct {

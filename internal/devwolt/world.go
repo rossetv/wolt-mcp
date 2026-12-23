@@ -34,6 +34,7 @@ type item struct {
 	ageLimit    int
 	perKg       int64 // price per kg when sold by weight
 	gramsStep   int
+	byPiece     bool // bought by the piece, each of gramsStep
 	options     []any
 	categoryID  string
 	description string
@@ -42,6 +43,7 @@ type item struct {
 var stores = []store{
 	{id: "8103c4446a50ecfeeda48265", slug: "northside-market", name: "Northside Market", items: []item{
 		{id: "975728d07beab410c9a8a69b", name: "Red apples, kg", price: 329, original: 369, stock: 17000, perKg: 329, gramsStep: 100, categoryID: "c8e0a7e12618797ede44eb40"},
+		{id: "6b1f0d94c27e83a5f1d9063e", name: "Whole chicken, kg", price: 695, stock: 40, perKg: 695, gramsStep: 900, byPiece: true, categoryID: "d17c5e90a3b8426f9e01c4d2"},
 		{id: "38c97565b7f874e87725a726", name: "Apple juice 1 l", price: 249, stock: 0, categoryID: "9365647afa7ab1d9680a9965"},
 		{id: "8d3adf81d8bd50a1bfaf646f", name: "Whole milk 1 l", price: 149, original: 169, stock: 120, maxQty: 10, categoryID: "be2d98d442f85c9fb2b4a7f5"},
 		{id: "5e7d0e5b5d71701d3c17a4ee", name: "Ruisleipä, 400 g", price: 275, stock: 35, unitInfo: "400 g", categoryID: "44b7680fb359175c3e9fdb24", description: "Tumma ruisleipä."},
@@ -125,6 +127,21 @@ func (s *store) venueJSON() map[string]any {
 	}
 }
 
+func (i *item) inputType() string {
+	if i.byPiece {
+		return "number_of_items"
+	}
+	return "grams"
+}
+
+// pieces is the count that a weight of the item carries.
+func (i *item) pieces(grams int) int {
+	if i.byPiece {
+		return grams / i.gramsStep
+	}
+	return 1
+}
+
 func (i *item) json() map[string]any {
 	restrictions := []any{}
 	if i.ageLimit > 0 {
@@ -148,7 +165,7 @@ func (i *item) json() map[string]any {
 		maxQty = i.maxQty
 	}
 	if i.perKg > 0 {
-		weight = map[string]any{"grams_per_step": i.gramsStep, "input_type": "grams", "price_per_kg": i.perKg, "net_price_per_kg": nil}
+		weight = map[string]any{"grams_per_step": i.gramsStep, "input_type": i.inputType(), "price_per_kg": i.perKg, "net_price_per_kg": nil}
 		unitPrice = map[string]any{"base": 1, "unit": "kilogram", "price": i.perKg, "original_price": original, "net_price": nil, "original_net_price": nil}
 	}
 	opts := i.options

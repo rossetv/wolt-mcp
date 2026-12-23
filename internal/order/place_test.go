@@ -32,6 +32,7 @@ const (
 	cornerID  = "415423f56be2c870389b5259"
 	beer      = "3067f7b51f1016be633e471e"
 	apples    = "975728d07beab410c9a8a69b"
+	chicken   = "6b1f0d94c27e83a5f1d9063e"
 )
 
 // memAccounts is the account store and the session, in memory.
@@ -480,6 +481,30 @@ func TestAWeighedItemIsOrderedByItsWeightForTheTotalWithTheHold(t *testing.T) {
 		if it.Count != 1 || it.BasePrice != 329 || it.EndAmount != 230 || string(it.Weight) != want {
 			t.Errorf("apples = %+v, weight %s", it, it.Weight)
 		}
+	}
+}
+
+func TestAnItemPricedByWeightButBoughtByThePieceIsOrderedAsPieces(t *testing.T) {
+	w := newWorld(t)
+	w.fill(t, northside, shop.Line{ItemID: chicken, Quantity: 2})
+	q := w.prepare(t, northside)
+	if res, err := w.place(q); err != nil || res.Status != StatusPlaced {
+		t.Fatalf("%+v, %v", res, err)
+	}
+	var body struct {
+		Items []struct {
+			Count     int             `json:"count"`
+			BasePrice int64           `json:"baseprice"`
+			EndAmount int64           `json:"end_amount"`
+			Weight    json.RawMessage `json:"weighted_item_info"`
+		} `json:"items"`
+	}
+	if err := json.Unmarshal(w.fake.Purchases()[0], &body); err != nil || len(body.Items) != 1 {
+		t.Fatalf("%v, body = %+v", err, body)
+	}
+	want := `{"count":2,"purchased_weight_in_grams":1800,"weighted_item_input_type":"number_of_items","price_per_kg":695,"grams_per_step":900}`
+	if it := body.Items[0]; it.Count != 1 || it.BasePrice != 695 || it.EndAmount != 1251 || string(it.Weight) != want {
+		t.Errorf("chicken = %+v, weight %s", it, it.Weight)
 	}
 }
 

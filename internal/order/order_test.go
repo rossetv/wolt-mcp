@@ -142,7 +142,8 @@ func TestPrepareRefuses(t *testing.T) {
 		"chosen address gone":       func(f *fake) { f.set.AddressID = "a9" },
 		"no longer sold by weight":  func(f *fake) { f.baskets[0].Items[0].Weighted = &wolt.WeightedInfo{Count: 1, PurchasedGrams: 500} },
 		"now sold by weight":        func(f *fake) { f.item = byWeight(wolt.ByGrams) },
-		"weighed by the piece":      func(f *fake) { f.weigh("number_of_items", wolt.WeightedInfo{Count: 1, PurchasedGrams: 500}) },
+		"half a piece":              func(f *fake) { f.weigh(wolt.ByPiece, wolt.WeightedInfo{Count: 5, PurchasedGrams: 550}) },
+		"other pieces than weight":  func(f *fake) { f.weigh(wolt.ByPiece, wolt.WeightedInfo{Count: 1, PurchasedGrams: 500}) },
 		"weighed in an unknown way": func(f *fake) { f.weigh("", wolt.WeightedInfo{Count: 1, PurchasedGrams: 500}) },
 		"between two weights":       func(f *fake) { f.weigh(wolt.ByGrams, wolt.WeightedInfo{Count: 1, PurchasedGrams: 550}) },
 		"no price per kg": func(f *fake) {
@@ -171,7 +172,7 @@ func TestPrepareRefuses(t *testing.T) {
 			r, ok := IsRefusal(err)
 			next := "Wolt app"
 			switch name {
-			case "no basket", "empty basket", "below minimum", "line gone", "no longer sold", "no longer sold by weight", "now sold by weight", "between two weights":
+			case "no basket", "empty basket", "below minimum", "line gone", "no longer sold", "no longer sold by weight", "now sold by weight", "between two weights", "half a piece", "other pieces than weight":
 				next = "update_basket"
 			case "no limit":
 				next = "set_order_limit"
@@ -219,7 +220,7 @@ func TestAWeightThatCannotBeOrderedIsRefusedNamingTheLineByItsCheckedID(t *testi
 	f := happy()
 	f.baskets[0].Items[0].ID = "8d3adf81d8bd50a1bfaf646f"
 	f.baskets[0].Items[0].Name = "Bananas"
-	f.weigh("number_of_items", wolt.WeightedInfo{Count: 3, PurchasedGrams: 500})
+	f.weigh("some_new_way", wolt.WeightedInfo{Count: 1, PurchasedGrams: 500})
 	p, _ := prep(f)
 	_, err := p.Prepare(context.Background(), "acc", venue)
 	r, ok := IsRefusal(err)
@@ -235,7 +236,7 @@ func TestALineThatCannotBeOrderedIsRefusedBeforeTheLimitAndTheMinimum(t *testing
 		"below the minimum": func(f *fake) { f.bill.MinKnown, f.bill.Short = true, eur(50) },
 	} {
 		f := happy()
-		f.weigh("number_of_items", wolt.WeightedInfo{Count: 3, PurchasedGrams: 500})
+		f.weigh("some_new_way", wolt.WeightedInfo{Count: 1, PurchasedGrams: 500})
 		also(f)
 		p, _ := prep(f)
 		_, err := p.Prepare(context.Background(), "acc", venue)

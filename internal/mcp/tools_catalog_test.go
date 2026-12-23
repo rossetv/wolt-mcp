@@ -27,6 +27,7 @@ import (
 const (
 	catMilk  = "8d3adf81d8bd50a1bfaf646f"
 	catApple = "975728d07beab410c9a8a69b"
+	catHen   = "6b1f0d94c27e83a5f1d9063e"
 	catRye   = "5e7d0e5b5d71701d3c17a4ee"
 	catJuice = "38c97565b7f874e87725a726"
 	catSalad = "8d1a791cf21e2e59e70053d3"
@@ -240,12 +241,12 @@ func TestCatalogToolsTellAPersonWhoIsNotLinkedToLinkFirst(t *testing.T) {
 func TestSearchItemsGivesEachSearchItsItemsWithPricesStockAndFlags(t *testing.T) {
 	t.Parallel()
 	cs := catalogClient(t, linked())
-	_, out, text := run(t, cs, "search_items", map[string]any{"store": "northside-market", "searches": []string{"milk", "apple", "salad"}})
+	_, out, text := run(t, cs, "search_items", map[string]any{"store": "northside-market", "searches": []string{"milk", "apple", "salad", "chicken"}})
 	if out == nil {
 		t.Fatalf("no answer: %s", text)
 	}
 	results := list(out["results"])
-	if len(results) != 3 {
+	if len(results) != 4 {
 		t.Fatalf("results = %v (%s)", results, text)
 	}
 	milk := list(results[0]["items"])[0]
@@ -262,8 +263,11 @@ func TestSearchItemsGivesEachSearchItsItemsWithPricesStockAndFlags(t *testing.T)
 			byID[it["id"].(string)] = it
 		}
 	}
-	if a := byID[catApple]; a["sold_by_weight"] != true || a["unit_price"] == nil {
+	if a := byID[catApple]; a["sold_by_weight"] != true || a["unit_price"] == nil || a["sold_by_piece"] != nil {
 		t.Errorf("apples = %v", a)
+	}
+	if h := byID[catHen]; h["sold_by_weight"] != true || h["sold_by_piece"] != true || h["grams_per_step"] != float64(900) {
+		t.Errorf("chicken = %v", h)
 	}
 	if j := byID[catJuice]; j["in_stock"] != false {
 		t.Errorf("juice = %v", j)

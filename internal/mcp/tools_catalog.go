@@ -77,6 +77,7 @@ type itemOut struct {
 	InStock       bool      `json:"in_stock"`
 	MaxQuantity   int       `json:"max_quantity,omitempty"`
 	ByWeight      bool      `json:"sold_by_weight"`
+	ByPiece       bool      `json:"sold_by_piece,omitempty"` // priced by weight but bought by the piece
 	GramsPerStep  int       `json:"grams_per_step,omitempty"`
 	PricePerKg    *Money    `json:"price_per_kg,omitempty"`
 	NeedsOptions  bool      `json:"needs_options"`
@@ -120,7 +121,7 @@ func registerCatalog(r *registry) {
 		"The query may be empty. Gives each store's id (the store field other tools take), whether it is open, delivery time and fee, rating and a link that opens it in the Wolt app.",
 		findStores)
 	readTool(r, "search_items", "Search one store for several items at once (a whole shopping list, up to 25 searches). "+
-		"Takes the store field from find_stores. Gives each item's id, price, previous price, price per kg or litre, stock, most you can buy, whether it is sold by weight and whether it needs options chosen.",
+		"Takes the store field from find_stores. Gives each item's id, price, previous price, price per kg or litre, stock, most you can buy, whether it is sold by weight (in steps of grams_per_step; with sold_by_piece, that is the weight of one piece) and whether it needs options chosen.",
 		searchItems)
 	registerItemImages(r)
 }
@@ -382,7 +383,7 @@ func itemView(d *Deps, it wolt.Item) (itemOut, error) {
 		return itemOut{}, err
 	}
 	o := itemOut{ID: it.ID, Price: price, UnitPrice: it.UnitPrice, InStock: it.InStock, MaxQuantity: it.MaxQuantity,
-		ByWeight: it.ByWeight, GramsPerStep: it.GramsPerStep, NeedsOptions: it.NeedsOptions, Restricted: it.Restricted,
+		ByWeight: it.ByWeight, ByPiece: it.WeightInput == wolt.ByPiece, GramsPerStep: it.GramsPerStep, NeedsOptions: it.NeedsOptions, Restricted: it.Restricted,
 		HasImage: it.ImageURL != "" && d.Pictures.Allowed(it.ImageURL) == nil, Untrusted: Untrusted{Name: shortened(it.Name)}}
 	for _, p := range []struct {
 		from *wolt.Money
