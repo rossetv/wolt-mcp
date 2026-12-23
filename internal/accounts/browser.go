@@ -1,6 +1,7 @@
 package accounts
 
 import (
+	"context"
 	"regexp"
 	"strings"
 	"time"
@@ -51,4 +52,53 @@ func CleanBrowser(b Browser) (Browser, bool) {
 		b.Brands, b.Mobile, b.Platform = "", "", ""
 	}
 	return b, true
+}
+
+// newID is a random UUID, which is what follows the prefix of a device id.
+func newID() string { return strings.TrimPrefix(wolt.NewDeviceID(), "rjs-") }
+
+// as attaches to ctx the identity that the requests of rec's person go out with.
+func (s *Sessions) as(ctx context.Context, rec Record) context.Context {
+	return s.withIdentity(ctx, rec.Browser, s.clientID(rec))
+}
+
+func (s *Sessions) withIdentity(ctx context.Context, b *Browser, clientID string) context.Context {
+	id := wolt.Standard(s.cfg.Now())
+	if b != nil {
+		id.Browser = wolt.BrowserInfo{ColorDepth: b.ColorDepth, Language: b.Language, ScreenHeight: b.ScreenHeight,
+			ScreenWidth: b.ScreenWidth, TimeZoneOffset: b.TimeZoneOffset, UserAgent: b.UserAgent}
+		id.Brands, id.Mobile, id.Platform = b.Brands, b.Mobile, b.Platform
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.sessionIDs[clientID] == "" {
+		s.sessionIDs[clientID] = newID()
+	}
+	id.ClientID, id.SessionID = clientID, s.sessionIDs[clientID]
+	return wolt.WithIdentity(ctx, id)
+}
+
+// clientID is the record's web client id. A record without one gets it saved now; when that fails, the
+// id is kept in memory, so that no call fails for it and the process still sends one id.
+func (s *Sessions) clientID(rec Record) string {
+	if rec.ClientID != "" {
+		return rec.ClientID
+	}
+	s.mu.Lock()
+	id := s.clientIDs[rec.ID]
+	if id == "" {
+		id = newID()
+		s.clientIDs[rec.ID] = id
+	}
+	s.mu.Unlock()
+	if err := s.store.Update(rec.ID, func(r *Record) error {
+		if r.ClientID == "" {
+			r.ClientID = id
+		}
+		id = r.ClientID
+		return nil
+	}); err != nil {
+		s.log(rec.ID).Warn("saving the web client id failed", "err", Pathless(err))
+	}
+	return id
 }

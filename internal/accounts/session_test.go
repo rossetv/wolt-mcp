@@ -607,8 +607,8 @@ func TestAPairFetchedWhileAnotherWasStoredLeavesTheStoredOne(t *testing.T) {
 	theirs := &Session{Access: "theirs", Refresh: "theirs-r", ExpiresAt: now.Add(time.Hour), RefreshedAt: now}
 	_ = e.store.Update(e.id, func(r *Record) error { r.Session = theirs; return nil })
 	got, err := e.sess.persist(e.id, "used-long-ago", wolt.Tokens{Access: "ours", Refresh: "ours-r", ExpiresAt: now.Add(2 * time.Hour)})
-	if err != nil || got != "theirs" || e.state(t).Session.Refresh != "theirs-r" {
-		t.Fatalf("a refresh overwrote a session stored meanwhile: %q %v", got, err)
+	if err != nil || got.access != "theirs" || got.rec.Session.Access != got.access || e.state(t).Session.Refresh != "theirs-r" {
+		t.Fatalf("a refresh overwrote a session stored meanwhile: %q %v", got.access, err)
 	}
 }
 
@@ -944,5 +944,172 @@ func TestAnUnlinkDuringARefreshStoresNoSession(t *testing.T) {
 	}
 	if r := e.state(t); r.State != NotLinked || r.Session != nil {
 		t.Fatalf("state = %v, a session was stored for an unlinked account", r.State)
+	}
+}
+
+// sentAs is the headers of the requests made to the fake Wolt while f ran, token calls and others apart.
+func (e *env) sentAs(t *testing.T, f func() error) (token, other []http.Header) {
+	t.Helper()
+	from := len(e.dev.Calls())
+	if err := f(); err != nil {
+		t.Fatal(err)
+	}
+	for _, c := range e.dev.Calls()[from:] {
+		if c.Path == tokenPath {
+			token = append(token, c.Header)
+		} else {
+			other = append(other, c.Header)
+		}
+	}
+	return token, other
+}
+
+// ids makes one call for the account and returns the two ids it was sent with.
+func (e *env) ids(t *testing.T, sess *Sessions, id string) (client, session string) {
+	t.Helper()
+	_, other := e.sentAs(t, func() error { return sess.WithSession(context.Background(), id, probe(e)) })
+	return other[0].Get("X-Wolt-Web-Clientid"), other[0].Get("W-Wolt-Session-Id")
+}
+
+func (e *env) edit(t *testing.T, id string, f func(*Record)) {
+	t.Helper()
+	if err := e.store.Update(id, func(r *Record) error { f(r); return nil }); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestEveryRequestForAPersonCarriesTheirBrowserAndTheirIDs(t *testing.T) {
+	e := newEnv(t).linked(t)
+	b := madeUpBrowser()
+	e.edit(t, e.id, func(r *Record) { r.Browser = &b })
+	ctx := context.Background()
+	var client, session string
+	for name, step := range map[string]struct {
+		after time.Duration
+		do    func() error
+	}{
+		"a call":                  {0, func() error { return e.sess.WithSession(ctx, e.id, probe(e)) }},
+		"a refresh before a call": {time.Hour, func() error { return e.sess.WithSession(ctx, e.id, probe(e)) }},
+		"a fresh token":           {time.Hour, func() error { _, err := e.sess.FreshToken(ctx, e.id); return err }},
+		"a keep-alive refresh":    {25 * time.Hour, func() error { e.sess.Sweep(ctx); return nil }},
+		"a refresh after a refusal": {0, func() error {
+			e.dev.FailNext("/v2/delivery/info", http.StatusUnauthorized)
+			return e.sess.WithSession(ctx, e.id, probe(e))
+		}},
+	} {
+		e.clk.Advance(step.after)
+		token, other := e.sentAs(t, step.do)
+		if len(token)+len(other) == 0 || step.after > 0 && len(token) == 0 {
+			t.Errorf("%s: %d token calls and %d others", name, len(token), len(other))
+		}
+		for _, h := range append(token, other...) {
+			if h.Get("User-Agent") != b.UserAgent || h.Get("Sec-Ch-Ua-Platform") != b.Platform {
+				t.Errorf("%s: sent as %q %q", name, h.Get("User-Agent"), h.Get("Sec-Ch-Ua-Platform"))
+			}
+		}
+		for _, h := range other {
+			if client == "" {
+				client, session = e.state(t).ClientID, h.Get("W-Wolt-Session-Id")
+			}
+			if client == "" || h.Get("X-Wolt-Web-Clientid") != client || session == "" || h.Get("W-Wolt-Session-Id") != session {
+				t.Errorf("%s: ids %q %q, want %q %q", name, h.Get("X-Wolt-Web-Clientid"), h.Get("W-Wolt-Session-Id"), client, session)
+			}
+		}
+	}
+}
+
+func TestTwoAccountsNeverShareABrowserOrAnID(t *testing.T) {
+	e := newEnv(t).linked(t)
+	other := "ee55ff6600112233"
+	if err := e.store.Create(other, noon); err != nil {
+		t.Fatal(err)
+	}
+	link := "https://wolt.com/en/me/magic_login?token=" + devwolt.DevSignInToken
+	if err := e.sess.LinkWithSignInLink(context.Background(), other, link); err != nil {
+		t.Fatal(err)
+	}
+	b := madeUpBrowser()
+	e.edit(t, e.id, func(r *Record) { r.Browser = &b })
+	c1, s1 := e.ids(t, e.sess, e.id)
+	_, sent := e.sentAs(t, func() error { return e.sess.WithSession(context.Background(), other, probe(e)) })
+	c2, s2 := sent[0].Get("X-Wolt-Web-Clientid"), sent[0].Get("W-Wolt-Session-Id")
+	if c1 == "" || s1 == "" || c2 == "" || s2 == "" || c1 == c2 || s1 == s2 {
+		t.Fatalf("ids %q %q and %q %q", c1, s1, c2, s2)
+	}
+	if got, want := sent[0].Get("User-Agent"), wolt.Standard(noon).Browser.UserAgent; got != want {
+		t.Fatalf("an account with no browser of its own was sent as %q", got)
+	}
+}
+
+func TestARecordWithoutAClientIDGetsOneThatSurvivesARestart(t *testing.T) {
+	e := newEnv(t).linked(t)
+	e.edit(t, e.id, func(r *Record) { r.ClientID = "" })
+	first, _ := e.ids(t, e.sess, e.id)
+	if first == "" || e.state(t).ClientID != first {
+		t.Fatalf("sent %q, saved %q", first, e.state(t).ClientID)
+	}
+	restarted := NewSessions(e.store, e.sess.wolt, e.sess.cfg)
+	if again, _ := e.ids(t, restarted, e.id); again != first {
+		t.Fatalf("after a restart %q, before it %q", again, first)
+	}
+}
+
+func TestAClientIDThatCannotBeSavedStaysTheSame(t *testing.T) {
+	e := newEnv(t).linked(t)
+	e.edit(t, e.id, func(r *Record) { r.ClientID = "" })
+	var logged bytes.Buffer
+	e.sess.cfg.Log = slog.New(slog.NewTextHandler(&logged, nil))
+	restore := e.breakWrites(t)
+	first, _ := e.ids(t, e.sess, e.id)
+	second, _ := e.ids(t, e.sess, e.id)
+	if first == "" || second != first {
+		t.Fatalf("ids %q then %q", first, second)
+	}
+	if got := logged.String(); !strings.Contains(got, "saving the web client id failed") || strings.Contains(got, first) {
+		t.Errorf("log:\n%s", got)
+	}
+	restore()
+	if third, _ := e.ids(t, e.sess, e.id); third != first || e.state(t).ClientID != first {
+		t.Fatalf("once the disk recovered: sent %q, saved %q, want %q", third, e.state(t).ClientID, first)
+	}
+}
+
+func TestLinkingAgainMakesNewIDsAndForgetsThePastedDevice(t *testing.T) {
+	e := newEnv(t).linked(t)
+	b := madeUpBrowser()
+	e.edit(t, e.id, func(r *Record) {
+		r.Browser, r.Pasted = &b, &PastedDevice{ID: "rjs-00000000-1111-4222-8333-444444444444"}
+	})
+	kept := func(when string) {
+		t.Helper()
+		r := e.state(t)
+		if r.Browser == nil || r.ClientID == "" || r.Pasted == nil {
+			t.Fatalf("%s: browser %v, client id %q, pasted %v", when, r.Browser, r.ClientID, r.Pasted)
+		}
+	}
+	c1, s1 := e.ids(t, e.sess, e.id)
+	if err := e.store.Unlink(e.id); err != nil {
+		t.Fatal(err)
+	}
+	kept("after unlinking")
+	e.edit(t, e.id, func(r *Record) { r.State = Expired })
+	kept("after expiry")
+	e.linked(t)
+	r := e.state(t)
+	if r.Pasted != nil || r.Browser == nil || *r.Browser != b {
+		t.Fatalf("after linking again: pasted %v, browser %v", r.Pasted, r.Browser)
+	}
+	if c2, s2 := e.ids(t, e.sess, e.id); c2 == c1 || s2 == s1 || c2 != r.ClientID {
+		t.Fatalf("ids %q %q before, %q %q after", c1, s1, c2, s2)
+	}
+}
+
+func TestAClientIDSavedMeanwhileIsUsedNotReplaced(t *testing.T) {
+	e := newEnv(t).linked(t)
+	stale := e.state(t)
+	stale.ClientID = ""
+	want := e.state(t).ClientID
+	if got := e.sess.clientID(stale); got != want || e.state(t).ClientID != want {
+		t.Fatalf("got %q, saved %q, want %q", got, e.state(t).ClientID, want)
 	}
 }

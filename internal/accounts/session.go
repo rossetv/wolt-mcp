@@ -60,9 +60,13 @@ type Sessions struct {
 	mu      sync.Mutex // guards what follows
 	unsaved map[string]unsaved
 	links   map[string]int // how many times each account was linked
-	busy    int            // refreshes and links under way
-	idle    chan struct{}  // closed when busy drops to zero; nil when nobody waits
-	closing bool
+	// clientIDs holds, by account, the web client id made for a record that had none.
+	clientIDs map[string]string
+	// sessionIDs is by web client id, so that a new link starts a new session as well.
+	sessionIDs map[string]string
+	busy       int           // refreshes and links under way
+	idle       chan struct{} // closed when busy drops to zero; nil when nobody waits
+	closing    bool
 }
 
 // unsaved is a renewed session that could not be written: losing it would sign the person out.
@@ -79,7 +83,8 @@ func NewSessions(store *Store, client *wolt.Client, cfg Config) *Sessions {
 	if cfg.Log == nil {
 		cfg.Log = slog.Default()
 	}
-	return &Sessions{store: store, wolt: client, cfg: cfg, unsaved: map[string]unsaved{}, links: map[string]int{}}
+	return &Sessions{store: store, wolt: client, cfg: cfg, unsaved: map[string]unsaved{}, links: map[string]int{},
+		clientIDs: map[string]string{}, sessionIDs: map[string]string{}}
 }
 
 // Client returns the shared Wolt client.
@@ -91,52 +96,57 @@ func (s *Sessions) log(id string) *slog.Logger { return s.cfg.Log.With("account"
 // close to its end. If fn fails with wolt.ErrUnauthorized the token is refreshed once and fn runs
 // once more. ErrNotLinked and ErrExpired say the person has to link on the site.
 func (s *Sessions) WithSession(ctx context.Context, id string, fn func(ctx context.Context, token string) error) error {
-	tok, err := s.token(ctx, id, "")
+	tok, rec, err := s.token(ctx, id, "")
 	if err != nil {
 		return err
 	}
 	_ = s.store.TouchUsed(id, s.cfg.Now())
-	err = fn(ctx, tok)
+	err = fn(s.as(ctx, rec), tok)
 	if !errors.Is(err, wolt.ErrUnauthorized) {
 		return err
 	}
-	tok, err = s.token(ctx, id, tok)
+	tok, rec, err = s.token(ctx, id, tok)
 	if err != nil {
 		return err
 	}
-	return fn(ctx, tok)
+	return fn(s.as(ctx, rec), tok)
 }
 
 // FreshToken returns an access token that is not near its end, refreshing first if it is. Nothing
 // is retried afterwards: it is for a call that must be sent only once.
 func (s *Sessions) FreshToken(ctx context.Context, id string) (string, error) {
-	tok, err := s.token(ctx, id, "")
+	tok, _, err := s.token(ctx, id, "")
 	if err == nil {
 		_ = s.store.TouchUsed(id, s.cfg.Now())
 	}
 	return tok, err
 }
 
-type refreshResult struct{ access string }
+// refreshResult is an access token and the record it belongs to, so that it is sent as that person.
+type refreshResult struct {
+	access string
+	rec    Record
+}
 
-// token returns a usable access token. With stale set, that token was just refused, so a stored
-// token equal to it is not used.
-func (s *Sessions) token(ctx context.Context, id, stale string) (string, error) {
+// token returns a usable access token and its record. With stale set, that token was just refused,
+// so a stored token equal to it is not used.
+func (s *Sessions) token(ctx context.Context, id, stale string) (string, Record, error) {
 	rec, err := s.store.Get(id)
 	if err != nil {
 		if errors.Is(err, ErrNotFound) {
 			s.drop(id)
-			return "", ErrNotLinked
+			return "", Record{}, ErrNotLinked
 		}
-		return "", err
+		return "", Record{}, err
 	}
 	if err := stateError(rec); err != nil {
-		return "", err
+		return "", Record{}, err
 	}
 	if s.usable(rec.Session, stale) {
-		return rec.Session.Access, nil
+		return rec.Session.Access, rec, nil
 	}
-	return s.refreshOnce(ctx, id, stale, false)
+	r, err := s.refreshOnce(ctx, id, stale, false)
+	return r.access, r.rec, err
 }
 
 func stateError(rec Record) error {
@@ -231,95 +241,95 @@ func (s *Sessions) saveKeptWithin(ctx context.Context) error {
 // refreshOnce runs one refresh for the account, however many callers ask at once. The work is cut
 // off from the first caller's context, so one caller giving up does not fail the others.
 // force is the sweep's keep-alive.
-func (s *Sessions) refreshOnce(ctx context.Context, id, stale string, force bool) (string, error) {
+func (s *Sessions) refreshOnce(ctx context.Context, id, stale string, force bool) (refreshResult, error) {
 	done, err := s.begin(force)
 	if err != nil {
-		return "", err
+		return refreshResult{}, err
 	}
 	work := context.WithoutCancel(ctx)
 	ch := s.flows.DoChan(id, func() (any, error) {
-		a, err := s.refresh(work, id, stale, force)
-		return refreshResult{a}, err
+		return s.refresh(work, id, stale, force)
 	})
 	select {
 	case r := <-ch:
 		done()
 		if r.Err != nil {
-			return "", r.Err
+			return refreshResult{}, r.Err
 		}
-		return r.Val.(refreshResult).access, nil
+		return r.Val.(refreshResult), nil
 	case <-ctx.Done():
 		go func() { // the refresh goes on
 			<-ch
 			done()
 		}()
-		return "", ctx.Err()
+		return refreshResult{}, ctx.Err()
 	}
 }
 
 // refresh trades the stored refresh token for new tokens and stores them before returning the access token.
-func (s *Sessions) refresh(ctx context.Context, id, stale string, force bool) (string, error) {
+func (s *Sessions) refresh(ctx context.Context, id, stale string, force bool) (refreshResult, error) {
 	// Another process (local mode runs one per client) may refresh the same session: only one at a time
 	// spends the refresh token, and the next finds the new tokens stored.
 	unlock, err := s.store.LockRefresh(id)
 	if err != nil {
-		return "", err
+		return refreshResult{}, err
 	}
 	defer unlock()
 	if err := s.saveUnsaved(id); err != nil {
-		return "", err
+		return refreshResult{}, err
 	}
 	// A second round happens only when the stored token changed while Wolt was refusing the old one.
 	for range 2 {
 		rec, err := s.store.Get(id)
 		if err != nil {
 			if errors.Is(err, ErrNotFound) {
-				return "", ErrNotLinked
+				return refreshResult{}, ErrNotLinked
 			}
-			return "", err
+			return refreshResult{}, err
 		}
 		if err := stateError(rec); err != nil {
-			return "", err
+			return refreshResult{}, err
 		}
 		// Someone else refreshed since the caller looked.
 		if !force && s.usable(rec.Session, stale) {
-			return rec.Session.Access, nil
+			return refreshResult{rec.Session.Access, rec}, nil
 		}
 		used := rec.Session.Refresh
-		t, err := s.wolt.Refresh(ctx, used)
+		t, err := s.wolt.Refresh(s.as(ctx, rec), used)
 		switch {
 		case err == nil:
 			return s.persist(id, used, t)
 		case errors.Is(err, wolt.ErrSignedOut):
 			changed, notLinked, err := s.expire(id, used)
 			if err != nil {
-				return "", err
+				return refreshResult{}, err
 			}
 			if notLinked {
-				return "", ErrNotLinked
+				return refreshResult{}, ErrNotLinked
 			}
 			if !changed {
 				s.log(id).Warn("wolt session refused; marked expired")
-				return "", ErrExpired
+				return refreshResult{}, ErrExpired
 			}
 			force = false
 		default:
 			s.log(id).Warn("wolt session refresh failed", "err", err)
-			return "", err
+			return refreshResult{}, err
 		}
 	}
-	return "", errors.New("accounts: the stored session kept changing")
+	return refreshResult{}, errors.New("accounts: the stored session kept changing")
 }
 
 // persist stores the new tokens. When the stored refresh token is no longer the one that was used,
 // someone else stored a session meanwhile (a new link): theirs is kept. Tokens that cannot be
 // written are kept in memory.
-func (s *Sessions) persist(id, used string, t wolt.Tokens) (string, error) {
+func (s *Sessions) persist(id, used string, t wolt.Tokens) (refreshResult, error) {
 	ses := Session{Access: t.Access, Refresh: t.Refresh, ExpiresAt: t.ExpiresAt, RefreshedAt: s.cfg.Now()}
-	access := t.Access
+	got := refreshResult{access: t.Access}
 	err := s.store.Update(id, func(r *Record) error {
+		got.rec = *r
 		if r.Session != nil && r.Session.Refresh != used && r.State == Linked {
-			access = r.Session.Access
+			got.access = r.Session.Access
 			return errNoChange
 		}
 		if r.State != Linked {
@@ -331,11 +341,11 @@ func (s *Sessions) persist(id, used string, t wolt.Tokens) (string, error) {
 	})
 	switch {
 	case err == nil || errors.Is(err, errNoChange):
-		return access, nil
+		return got, nil
 	case !errors.Is(err, ErrNotLinked) && !errors.Is(err, ErrNotFound):
 		s.keep(id, unsaved{used: used, session: ses})
 	}
-	return "", err
+	return refreshResult{}, err
 }
 
 func (s *Sessions) keep(id string, u unsaved) {
@@ -440,7 +450,8 @@ func (s *Sessions) LinkWithCookie(ctx context.Context, id, cookie string) error 
 }
 
 func (s *Sessions) link(ctx context.Context, id string, exchange func(context.Context) (wolt.Tokens, error)) error {
-	if _, err := s.store.Get(id); err != nil {
+	rec, err := s.store.Get(id)
+	if err != nil {
 		return err
 	}
 	if err := ctx.Err(); err != nil {
@@ -449,11 +460,14 @@ func (s *Sessions) link(ctx context.Context, id string, exchange func(context.Co
 	// The exchange spends the link or cookie, so from here a caller who goes away stops nothing.
 	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), linkLimit)
 	defer cancel()
+	// A new id at every link: the account being linked may not be the one linked before.
+	clientID := newID()
 	done, err := s.begin(false)
 	if err != nil {
 		return err
 	}
 	defer done()
+	ctx = s.withIdentity(ctx, rec.Browser, clientID)
 	t, err := exchange(ctx)
 	if errors.Is(err, wolt.ErrSignedOut) {
 		return ErrLinkRefused
@@ -485,6 +499,7 @@ func (s *Sessions) link(ctx context.Context, id string, exchange func(context.Co
 		// It may be another Wolt account: its addresses and cards are not these, and on the site ordering is a new choice.
 		r.Settings.AddressID, r.Settings.AddressName = "", ""
 		r.Settings.CardID, r.Settings.CardLabel = "", ""
+		r.ClientID, r.Pasted = clientID, nil
 		if !s.cfg.KeepOrdering {
 			r.Settings.Ordering = false
 		}
