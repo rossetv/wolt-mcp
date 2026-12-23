@@ -946,3 +946,15 @@ func TestOrderHistorySaysThatItsOptionPricesAreOfThatOrder(t *testing.T) {
 		}
 	}
 }
+
+// Sent as none, options that could not be read would order the dish without them.
+func TestAPastDishWithUnreadableOptionsLeadsToAskingThePerson(t *testing.T) {
+	t.Parallel()
+	if !strings.Contains(lineUnreadable, "To order it again, ask the person which they want.") {
+		t.Errorf("the line says %q", lineUnreadable)
+	}
+	if words := resultWords[shop.NeedsOptions]; !strings.Contains(words, "ask the person unless") ||
+		!strings.Contains(words, "the same as in a past order whose options order_history shows") {
+		t.Errorf("a refusal says %q", words)
+	}
+}

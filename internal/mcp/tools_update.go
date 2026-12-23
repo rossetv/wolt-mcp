@@ -93,7 +93,7 @@ var resultWords = map[shop.Result]string{
 	shop.Unavailable:    "unavailable",
 	shop.Capped:         "capped at the maximum",
 	shop.NotFound:       "not found",
-	shop.NeedsOptions:   "needs options: read them with item_options, ask the person unless they have already answered that question, said the usual or asked for the same as in a past order, then send options (an empty list for none)",
+	shop.NeedsOptions:   "needs options: read them with item_options, ask the person unless they have already answered that question, said the usual or asked for the same as in a past order whose options order_history shows, then send options (an empty list for none)",
 	shop.NeedsGrams:     "this item is sold by weight; give grams",
 	shop.Invalid:        "invalid amount",
 	shop.HasOptions:     "not changed, the basket has this item with chosen options: change that line by its line id",

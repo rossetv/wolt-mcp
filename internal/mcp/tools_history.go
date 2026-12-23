@@ -129,7 +129,7 @@ const (
 	pastLive     = "The live status was not read: too many orders are on their way for one answer. Give track_order this order id."
 
 	noOptions      = "The options chosen on a dish could not be read: see its options_problem."
-	lineUnreadable = "The options chosen on this dish cannot be read, which does not mean there were none: see the Wolt app for them."
+	lineUnreadable = "The options chosen on this dish cannot be read, which does not mean there were none: see the Wolt app for them. To order it again, ask the person which they want."
 	noNames        = "The names of some chosen options could not be read; " + namesToday
 	pastNames      = "The names of the chosen options were not read: too many orders have options for one answer. Ask for fewer orders at a time, or " + namesToday
 	noPrices       = "The prices of some chosen options are not shown: see the Wolt app for them."
