@@ -72,7 +72,7 @@ func Update(ctx context.Context, c *wolt.Client, tok, account string, v Venue, r
 	for _, r := range req {
 		removes := r.Quantity == 0 && r.Grams == 0 && !r.KeepQuantity
 		switch {
-		case removes:
+		case removes, r.Refused:
 		case r.LineID != "":
 			named[r.LineID] = true
 		default:

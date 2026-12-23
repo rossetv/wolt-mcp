@@ -157,12 +157,13 @@ func updateBasket(ctx context.Context, c *Call, in UpdateIn) (any, string, error
 	sent := make([]int, 0, len(in.Lines))
 	for i, l := range in.Lines {
 		asked[i] = shop.Outcome{ItemID: l.ItemID, LineID: l.Line, Result: shop.Invalid}
-		if (l.ItemID == "") == (l.Line == "") {
-			asked[i].Result = oneName
-			continue
-		}
 		bare := l.Quantity == nil && l.Grams == 0
-		if l.Line == "" && bare || l.Quantity != nil && l.Grams != 0 {
+		refused := l.Line == "" && bare || l.Quantity != nil && l.Grams != 0
+		if (l.ItemID == "") == (l.Line == "") {
+			asked[i].Result, refused = oneName, true
+		}
+		// One that names a line still goes on: it says that line was not meant by an entry with an item id.
+		if refused && l.Line == "" {
 			continue
 		}
 		q := 0
@@ -170,7 +171,7 @@ func updateBasket(ctx context.Context, c *Call, in UpdateIn) (any, string, error
 			q = *l.Quantity
 		}
 		req = append(req, shop.Line{ItemID: l.ItemID, LineID: l.Line, Quantity: q, Grams: l.Grams,
-			KeepQuantity: l.Line != "" && bare, Options: l.choices()})
+			KeepQuantity: l.Line != "" && bare, Options: l.choices(), Refused: refused})
 		sent = append(sent, i)
 	}
 
@@ -222,7 +223,8 @@ func updateBasket(ctx context.Context, c *Call, in UpdateIn) (any, string, error
 		return nil, "", err
 	}
 	for i, o := range outcomes {
-		if i < len(sent) {
+		// A refused entry keeps the words it was refused with.
+		if i < len(sent) && !req[i].Refused {
 			asked[sent[i]] = o
 		}
 	}

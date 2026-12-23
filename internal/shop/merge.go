@@ -31,6 +31,9 @@ type Line struct {
 	// KeepQuantity leaves a line named by LineID at its amount, unless Grams says another.
 	KeepQuantity bool
 	Options      *wolt.Choices
+	// Refused marks an entry the caller has already turned down. It changes nothing and its outcome is Invalid, but
+	// a line it names with other choices is still not one a request by item id means.
+	Refused bool
 
 	// written is set by Update once the request this line is part of has been written.
 	written *written
@@ -149,7 +152,7 @@ func apply(current []wolt.BasketItem, items map[string]wolt.Item, req []Line, re
 	for i, r := range req {
 		problem, no := refused[i]
 		switch {
-		case no:
+		case no, r.Refused:
 			outcomes[i] = Outcome{ItemID: r.ItemID, LineID: r.LineID, Result: Invalid, Problem: problem}
 		case r.LineID != "":
 			lines, outcomes[i] = changeLine(lines, items, r, i)
