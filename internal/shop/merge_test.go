@@ -129,6 +129,30 @@ func TestMergeRefusesACountForAnItemSoldByWeightAndLeavesTheBasketAlone(t *testi
 	}
 }
 
+func TestMergeTakesPiecesOrTheirWeightForAnItemBoughtByThePiece(t *testing.T) {
+	cat := map[string]wolt.Item{"hen": {ID: "hen", Name: "Hen", InStock: true, ByWeight: true, WeightInput: wolt.ByPiece, GramsPerStep: 900,
+		MaxQuantity: 4, PricePerKg: &wolt.Money{Amount: 695, Currency: "EUR"}}}
+	for name, tc := range map[string]struct {
+		ask    Line
+		res    Result
+		pieces int
+	}{
+		"pieces":        {Line{ItemID: "hen", Quantity: 2}, Added, 2},
+		"their weight":  {Line{ItemID: "hen", Grams: 2700}, Added, 3},
+		"over the most": {Line{ItemID: "hen", Quantity: 9}, Capped, 4},
+	} {
+		lines, out := Merge(nil, cat, []Line{tc.ask})
+		if out[0].Result != tc.res || len(lines) != 1 {
+			t.Errorf("%s: %+v, %+v", name, out, lines)
+			continue
+		}
+		l, grams := lines[0], tc.pieces*900
+		if l.Count != 1 || *l.Weighted != (wolt.WeightedInfo{Count: tc.pieces, PurchasedGrams: grams}) || l.Price != wolt.WeightedPrice(695, grams) {
+			t.Errorf("%s: %+v, weight %+v", name, l, l.Weighted)
+		}
+	}
+}
+
 func TestMergeCapsAWeighedItemAtItsMaximumSteps(t *testing.T) {
 	cat := map[string]wolt.Item{"ham": {ID: "ham", Name: "Ham", InStock: true, ByWeight: true, GramsPerStep: 100,
 		MaxQuantity: 5, PricePerKg: &wolt.Money{Amount: 1000, Currency: "EUR"}}}

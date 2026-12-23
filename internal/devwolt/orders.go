@@ -50,7 +50,7 @@ func (s *Server) AddOrder(storeID string, counts map[string]int, status string, 
 		if it.perKg > 0 {
 			p = (it.perKg*int64(n) + 500) / 1000
 			l.Count = 1
-			l.Weighted = json.RawMessage(fmt.Sprintf(`{"count":1,"purchased_weight_in_grams":%d}`, n))
+			l.Weighted = json.RawMessage(fmt.Sprintf(`{"count":%d,"purchased_weight_in_grams":%d}`, it.pieces(n), n))
 		}
 		l.Price = &p
 		lines = append(lines, l)

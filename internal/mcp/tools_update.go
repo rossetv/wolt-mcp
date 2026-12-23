@@ -12,7 +12,8 @@ import (
 // maxUpdateLines bounds one request, so one call cannot become a flood of work at Wolt.
 const maxUpdateLines = 50
 
-// UpdateLine is one change: set Quantity, or for an item sold by weight, Grams. Quantity 0 removes the line.
+// UpdateLine is one change: set Quantity, or for an item sold by weight, Grams; one sold by weight but by the piece
+// takes either. Quantity 0 removes the line.
 type UpdateLine struct {
 	ItemID   string `json:"item_id" jsonschema:"the item id from a search of this store"`
 	Quantity *int   `json:"quantity,omitempty" jsonschema:"how many to have in the basket; 0 removes the line"`
@@ -52,7 +53,7 @@ var resultWords = map[shop.Result]string{
 
 func registerUpdate(r *registry) {
 	writeTool(r, "update_basket",
-		"Set lines in the person's basket at one store: give each item's quantity (0 removes every line of it) or, for items sold by weight, grams. "+
+		"Set lines in the person's basket at one store: give each item's quantity (0 removes every line of it) or, for items sold by weight, grams. An item with sold_by_piece takes a quantity of pieces. "+
 			"Lines not named stay. An amount above 0 does not change an item that has chosen options (picked in the Wolt app). Prices come only from Wolt. The answer says what happened to each line and shows the basket with Wolt's bill. "+
 			"It changes the basket only; the person reviews and pays in the Wolt app.",
 		true, updateBasket)

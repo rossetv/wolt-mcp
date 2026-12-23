@@ -410,14 +410,16 @@ func weighable(l wolt.BasketItem, it wolt.Item) error {
 		return &Refusal{Reason: "the store changed whether " + named("item", l.ID) + " is sold by weight", Advice: changeBasket}
 	case l.Weighted == nil:
 		return nil
-	// update_basket sets grams, which is not how Wolt counts these.
-	case it.WeightInput != wolt.ByGrams:
-		return refuse("%s is priced by weight but not bought in grams, which cannot be ordered here", named("item", l.ID))
-	case it.Weigh(l.Weighted) == nil, it.GramsPerStep <= 0, l.Count != 1, l.Weighted.Count != 1:
+	case it.WeightInput != wolt.ByGrams && it.WeightInput != wolt.ByPiece:
+		return refuse("%s is priced by weight in a way that is not known here, so it cannot be ordered here", named("item", l.ID))
+	case it.Weigh(l.Weighted) == nil, it.GramsPerStep <= 0, l.Count != 1, it.WeightInput == wolt.ByGrams && l.Weighted.Count != 1:
 		return refuse("the weight or the price per kg of %s could not be read", named("item", l.ID))
 	case l.Weighted.PurchasedGrams%it.GramsPerStep != 0:
 		return &Refusal{Reason: fmt.Sprintf("%s is sold in steps of %d g, and the basket has %d g", named("item", l.ID), it.GramsPerStep, l.Weighted.PurchasedGrams),
 			Advice: "Set its grams to a multiple of that with update_basket, then prepare the order again."}
+	case l.Weighted.Count != it.WeightCount(l.Weighted.PurchasedGrams):
+		return &Refusal{Reason: "the pieces and the weight of " + named("item", l.ID) + " in the basket do not match",
+			Advice: "Set its quantity again with update_basket, then prepare the order again."}
 	}
 	return nil
 }

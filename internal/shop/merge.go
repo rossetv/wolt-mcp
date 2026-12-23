@@ -16,7 +16,8 @@ const (
 )
 
 // Line is one requested change. Quantity is the count to set (0 removes every line of the item). For an item sold
-// by weight, Grams is the weight to set; a Quantity alone is not read as a weight and gets NeedsGrams.
+// by weight, Grams is the weight to set; a Quantity alone is the pieces of one bought by the piece, and gets
+// NeedsGrams for any other.
 type Line struct {
 	ItemID   string
 	Quantity int
@@ -119,26 +120,29 @@ func hasOptions(l wolt.WriteLine) bool {
 
 // build makes the line for an item at the requested amount. The result is Capped when the amount
 // was cut to the item's maximum (for a weighed item, that many weight steps), Invalid when the request
-// does not fit the item, NeedsGrams for a weighed item asked for by count, else Added.
+// does not fit the item, NeedsGrams for an item bought in grams asked for by count, else Added.
 func build(it wolt.Item, r Line) (wolt.WriteLine, Result) {
 	w := wolt.WriteLine{ID: it.ID, Name: it.Name, Options: json.RawMessage("[]")}
 	if r.Quantity > MaxQuantity || r.Grams > MaxGrams {
 		return w, Invalid
 	}
 	if it.ByWeight {
-		if r.Grams == 0 {
-			return w, NeedsGrams
-		}
 		grams, res := r.Grams, Added
+		if grams == 0 {
+			if it.WeightInput != wolt.ByPiece {
+				return w, NeedsGrams
+			}
+			grams = r.Quantity * it.GramsPerStep
+		}
 		if it.MaxQuantity > 0 && it.GramsPerStep > 0 && grams > it.MaxQuantity*it.GramsPerStep {
 			grams, res = it.MaxQuantity*it.GramsPerStep, Capped
 		}
-		if grams > MaxGrams || it.PricePerKg == nil {
+		if grams <= 0 || grams > MaxGrams || it.PricePerKg == nil {
 			return w, Invalid
 		}
 		w.Count = 1
 		w.Price = wolt.WeightedPrice(it.PricePerKg.Amount, grams)
-		w.Weighted = &wolt.WeightedInfo{Count: 1, PurchasedGrams: grams}
+		w.Weighted = &wolt.WeightedInfo{Count: it.WeightCount(grams), PurchasedGrams: grams}
 		return w, res
 	}
 	if r.Grams != 0 {

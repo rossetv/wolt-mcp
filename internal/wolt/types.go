@@ -55,7 +55,7 @@ type Item struct {
 	CategoryIDs     []string        `json:"-"`
 	AlcoholPermille int             `json:"-"`
 	Restrictions    json.RawMessage `json:"-"`
-	WeightInput     string          `json:"-"` // how the weight of a by-weight item is chosen: ByGrams, or by the piece
+	WeightInput     string          `json:"-"` // how the weight of a by-weight item is chosen: ByGrams or ByPiece
 	// What the order carries for the line, as the item answer gives it.
 	ProductTags          []string `json:"-"`
 	Checksum             string   `json:"-"`

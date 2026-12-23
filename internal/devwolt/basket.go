@@ -139,8 +139,8 @@ type weight struct {
 
 // of reports whether w is a whole weight of the item.
 func (w weight) of(it *item) bool {
-	return it != nil && it.perKg > 0 && w.Grams > 0 &&
-		w == weight{Count: 1, Grams: w.Grams, InputType: "grams", PerKg: it.perKg, GramsStep: it.gramsStep}
+	return it != nil && it.perKg > 0 && w.Grams > 0 && w.Grams%it.gramsStep == 0 &&
+		w == weight{Count: it.pieces(w.Grams), Grams: w.Grams, InputType: it.inputType(), PerKg: it.perKg, GramsStep: it.gramsStep}
 }
 
 func (s *Server) checkout(w http.ResponseWriter, r *http.Request) {
