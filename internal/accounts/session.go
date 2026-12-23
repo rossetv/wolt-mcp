@@ -132,15 +132,8 @@ type refreshResult struct {
 // token returns a usable access token and its record. With stale set, that token was just refused,
 // so a stored token equal to it is not used.
 func (s *Sessions) token(ctx context.Context, id, stale string) (string, Record, error) {
-	rec, err := s.store.Get(id)
+	rec, err := s.linkedRecord(id)
 	if err != nil {
-		if errors.Is(err, ErrNotFound) {
-			s.drop(id)
-			return "", Record{}, ErrNotLinked
-		}
-		return "", Record{}, err
-	}
-	if err := stateError(rec); err != nil {
 		return "", Record{}, err
 	}
 	if s.usable(rec.Session, stale) {
@@ -148,6 +141,24 @@ func (s *Sessions) token(ctx context.Context, id, stale string) (string, Record,
 	}
 	r, err := s.refreshOnce(ctx, id, stale, false)
 	return r.access, r.rec, err
+}
+
+// linkedRecord is the record of a linked account, given a web client id first when it has none. It is
+// then read again: a link may come between, and a token must go out with the client id of its own login.
+func (s *Sessions) linkedRecord(id string) (Record, error) {
+	rec, err := s.store.Get(id)
+	if err == nil && stateError(rec) == nil && rec.ClientID == "" {
+		s.saveClientID(id)
+		rec, err = s.store.Get(id)
+	}
+	if errors.Is(err, ErrNotFound) {
+		s.drop(id)
+		return Record{}, ErrNotLinked
+	}
+	if err != nil {
+		return Record{}, err
+	}
+	return rec, stateError(rec)
 }
 
 func stateError(rec Record) error {
@@ -281,14 +292,8 @@ func (s *Sessions) refresh(ctx context.Context, id, stale string, force bool) (r
 	}
 	// A second round happens only when the stored token changed while Wolt was refusing the old one.
 	for range 2 {
-		rec, err := s.store.Get(id)
+		rec, err := s.linkedRecord(id)
 		if err != nil {
-			if errors.Is(err, ErrNotFound) {
-				return refreshResult{}, ErrNotLinked
-			}
-			return refreshResult{}, err
-		}
-		if err := stateError(rec); err != nil {
 			return refreshResult{}, err
 		}
 		// Someone else refreshed since the caller looked.

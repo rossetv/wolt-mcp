@@ -1104,13 +1104,33 @@ func TestLinkingAgainMakesNewIDsAndForgetsThePastedDevice(t *testing.T) {
 	}
 }
 
-func TestAClientIDSavedMeanwhileIsUsedNotReplaced(t *testing.T) {
+func TestATokenNeverGoesOutWithTheClientIDOfALaterLink(t *testing.T) {
 	e := newEnv(t).linked(t)
-	stale := e.state(t)
-	stale.ClientID = ""
-	want := e.state(t).ClientID
-	if got := e.sess.clientID(stale); got != want || e.state(t).ClientID != want {
-		t.Fatalf("got %q, saved %q, want %q", got, e.state(t).ClientID, want)
+	e.edit(t, e.id, func(r *Record) { r.ClientID = "" })
+	old := "Bearer " + e.state(t).Session.Access
+	now, relinked := e.sess.cfg.Now, false
+	// The clock is read after the record and before the request goes out: another account is linked there.
+	e.sess.cfg.Now = func() time.Time {
+		if !relinked {
+			relinked = true
+			e.linked(t)
+		}
+		return now()
+	}
+	_, sent := e.sentAs(t, func() error { return e.sess.WithSession(context.Background(), e.id, probe(e)) })
+	theirs := e.state(t).ClientID
+	oldSent := 0
+	for _, h := range sent {
+		if h.Get("Authorization") != old {
+			continue
+		}
+		oldSent++
+		if got := h.Get("X-Wolt-Web-Clientid"); got == "" || got == theirs {
+			t.Errorf("the old login's token went out with client id %q; the new link's is %q", got, theirs)
+		}
+	}
+	if theirs == "" || oldSent == 0 {
+		t.Fatalf("new client id %q, %d requests with the old token", theirs, oldSent)
 	}
 }
 

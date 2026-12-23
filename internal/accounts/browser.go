@@ -2,6 +2,7 @@ package accounts
 
 import (
 	"context"
+	"errors"
 	"regexp"
 	"strings"
 	"time"
@@ -78,27 +79,35 @@ func (s *Sessions) withIdentity(ctx context.Context, b *Browser, clientID string
 	return wolt.WithIdentity(ctx, id)
 }
 
-// clientID is the record's web client id. A record without one gets it saved now; when that fails, the
-// id is kept in memory, so that no call fails for it and the process still sends one id.
+// clientID is the record's web client id. One that could not be saved is kept in memory, so that no call
+// fails for it and the process still sends one id.
 func (s *Sessions) clientID(rec Record) string {
 	if rec.ClientID != "" {
 		return rec.ClientID
 	}
+	return s.keptClientID(rec.ID)
+}
+
+func (s *Sessions) keptClientID(account string) string {
 	s.mu.Lock()
-	id := s.clientIDs[rec.ID]
-	if id == "" {
-		id = newID()
-		s.clientIDs[rec.ID] = id
+	defer s.mu.Unlock()
+	if s.clientIDs[account] == "" {
+		s.clientIDs[account] = newID()
 	}
-	s.mu.Unlock()
-	if err := s.store.Update(rec.ID, func(r *Record) error {
-		if r.ClientID == "" {
-			r.ClientID = id
+	return s.clientIDs[account]
+}
+
+// saveClientID gives the account's record a web client id, unless it has one by now.
+func (s *Sessions) saveClientID(account string) {
+	id := s.keptClientID(account)
+	err := s.store.Update(account, func(r *Record) error {
+		if r.ClientID != "" {
+			return errNoChange
 		}
-		id = r.ClientID
+		r.ClientID = id
 		return nil
-	}); err != nil {
-		s.log(rec.ID).Warn("saving the web client id failed", "err", Pathless(err))
+	})
+	if err != nil && !errors.Is(err, errNoChange) {
+		s.log(account).Warn("saving the web client id failed", "err", Pathless(err))
 	}
-	return id
 }
