@@ -76,13 +76,13 @@ func (w *world) sentLines(t *testing.T) (ordered, billed []sentLine) {
 
 func TestADishWithOptionsIsOrderedExactlyAsItWasBilled(t *testing.T) {
 	t.Parallel()
-	w := comboWorld(t, comboLine(cola))
+	w := comboWorld(t, comboLine(cola), comboLine(sprite))
 	q := w.prepare(t, northside)
 	if res, err := w.place(q); err != nil || res.Status != StatusPlaced || res.BasketLeft {
 		t.Fatalf("result = %+v, %v", res, err)
 	}
 	ordered, billed := w.sentLines(t)
-	if len(ordered) != 1 || len(billed) != 1 {
+	if len(ordered) != 2 || len(billed) != 2 {
 		t.Fatalf("%d lines ordered, %d billed", len(ordered), len(billed))
 	}
 	for i, l := range ordered {
@@ -100,6 +100,11 @@ func TestADishWithOptionsIsOrderedExactlyAsItWasBilled(t *testing.T) {
 			}
 		}
 	}
+	a, _ := json.Marshal(ordered[0].Options)
+	b, _ := json.Marshal(ordered[1].Options)
+	if string(a) == string(b) || !strings.Contains(string(a)+string(b), cola) || !strings.Contains(string(a)+string(b), sprite) {
+		t.Errorf("the two lines: %s and %s", a, b)
+	}
 }
 
 func TestAChangedDishIsRefusedBeforePrepareAndBeforePlace(t *testing.T) {
@@ -116,7 +121,7 @@ func TestAChangedDishIsRefusedBeforePrepareAndBeforePlace(t *testing.T) {
 		check := func(t *testing.T, err error) {
 			t.Helper()
 			var changed *LinesChanged
-			if !errors.As(err, &changed) || len(changed.Lines) != 1 {
+			if !errors.As(err, &changed) || len(changed.Lines) != 2 {
 				t.Fatalf("error = %v", err)
 			}
 			for _, l := range changed.Lines {
@@ -131,14 +136,14 @@ func TestAChangedDishIsRefusedBeforePrepareAndBeforePlace(t *testing.T) {
 		}
 		t.Run(name+" before prepare", func(t *testing.T) {
 			t.Parallel()
-			w := comboWorld(t, comboLine(cola))
+			w := comboWorld(t, comboLine(cola), comboLine(sprite))
 			tc.change(w)
 			_, err := w.p.Prepare(context.Background(), "acct", shop.Venue{ID: northside})
 			check(t, err)
 		})
 		t.Run(name+" before place", func(t *testing.T) {
 			t.Parallel()
-			w := comboWorld(t, comboLine(cola))
+			w := comboWorld(t, comboLine(cola), comboLine(sprite))
 			q := w.prepare(t, northside)
 			tc.change(w)
 			_, err := w.place(q)
