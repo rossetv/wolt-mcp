@@ -844,8 +844,10 @@ func TestASecondRunOfTheHistoryForgetsWhatTheFirstCouldNotRead(t *testing.T) {
 // A basket has one line for a dish and its options, so lines repeated one by one would leave the last one's quantity.
 func TestLinesOfTheSameDishAndOptionsAreShownAsOne(t *testing.T) {
 	t.Parallel()
+	names := 0
 	line := func(id, options, weight string) string {
-		return `{"id":"` + id + `","name":"` + id + `","count":1,"options":` + options + `,"weighted_item_info":` + weight + `}`
+		names++ // a store can rename a dish between two lines
+		return `{"id":"` + id + `","name":"` + fmt.Sprint(id, names) + `","count":1,"options":` + options + `,"weighted_item_info":` + weight + `}`
 	}
 	const cola, fanta, half = `[{"id":"g","values":[{"id":"cola","count":1}]}]`, `[{"id":"g","values":[{"id":"fanta","count":1}]}]`, `{"count":1,"purchased_weight_in_grams":500}`
 	e, _, _ := dishWorld(t, func(w http.ResponseWriter, r *http.Request) bool {
@@ -864,10 +866,10 @@ func TestLinesOfTheSameDishAndOptionsAreShownAsOne(t *testing.T) {
 	}
 	var got []string
 	for _, l := range out.(historyOut).Orders[0].Items {
-		got = append(got, fmt.Sprintf("%s %d %d", l.ID, l.Quantity, l.Grams))
+		got = append(got, fmt.Sprintf("%s %d %d", l.Untrusted.Name, l.Quantity, l.Grams))
 	}
 	// What was chosen on the two bowls is not known, so nor is whether they are the same.
-	if want := []string{"combo 2 0", "combo 1 0", "apples 0 1000", "bowl 1 0", "bowl 1 0"}; !slices.Equal(got, want) {
+	if want := []string{"combo1 2 0", "combo2 1 0", "apples4 0 1000", "bowl6 1 0", "bowl7 1 0"}; !slices.Equal(got, want) {
 		t.Errorf("lines = %q", got)
 	}
 }

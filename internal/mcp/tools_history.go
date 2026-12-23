@@ -188,13 +188,13 @@ func historyView(lang string, o wolt.Order) orderView {
 	return v
 }
 
-// joined adds up the lines of the same item and options. A basket has one line for them, so repeating them one by
-// one would leave it with the last one's quantity.
+// joined adds up the lines of the same item and options, under the first one's name. A basket has one line for
+// them, so repeating them one by one would leave it with the last one's quantity.
 func joined(items []wolt.OrderItem) []wolt.OrderItem {
 	var out []wolt.OrderItem
 	for _, l := range items {
 		i := slices.IndexFunc(out, func(o wolt.OrderItem) bool {
-			return o.ID == l.ID && o.Name == l.Name && (o.Grams > 0) == (l.Grams > 0) &&
+			return o.ID == l.ID && (o.Grams > 0) == (l.Grams > 0) &&
 				!o.OptionsUnreadable && !l.OptionsUnreadable && o.Options.Key() == l.Options.Key()
 		})
 		if i < 0 {
