@@ -33,6 +33,10 @@ claude mcp add wolt --scope user -- "$PWD/bin/wolt-mcp" stdio
 
 `link` asks for a sign-in link. Request a sign-in email at wolt.com and **copy** the link from it. Don't open it: it works once.
 
+Link the Wolt account you already order with. Wolt treats a second account as a duplicate and can ban you for it. Prefer the sign-in link: it gives this server a sign-in of its own. A pasted cookie is that browser's own sign-in, shared with this server from then on.
+
+On your own computer, Wolt sees a standard browser, a current desktop Chrome; there is no setting for it.
+
 In Claude Desktop, add it to the config file instead: the command is the full path of `bin/wolt-mcp`, with the argument `stdio`.
 
 If your Wolt account has several addresses, `bin/wolt-mcp set address` lists them and `bin/wolt-mcp set address <id>` picks one.
