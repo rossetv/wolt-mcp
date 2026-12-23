@@ -932,3 +932,17 @@ func TestEveryTextRepeatsPastOptionsOnlyForAPersonWhoAsksForTheSame(t *testing.T
 		t.Errorf("a refusal says %q", words)
 	}
 }
+
+func TestOrderHistorySaysThatItsOptionPricesAreOfThatOrder(t *testing.T) {
+	t.Parallel()
+	e, _, _ := dishWorld(t, nil)
+	_, said, err := orderHistory(t.Context(), e.c, historyIn{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for name, text := range map[string]string{"description": described(t, "order_history"), "answer": said} {
+		if !strings.Contains(text, "added in that order") || !strings.Contains(text, "tell the person if it rose") || strings.Contains(text, "free picks") {
+			t.Errorf("%s: %s", name, text)
+		}
+	}
+}

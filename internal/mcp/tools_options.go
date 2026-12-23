@@ -157,7 +157,7 @@ func dishView(it wolt.Item) (dishOut, error) {
 type chosenPick struct {
 	Option    string     `json:"option"`
 	Count     int        `json:"count"`
-	Price     *Money     `json:"price,omitempty"` // what one adds, before the group's free picks
+	Price     *Money     `json:"price,omitempty"` // what one adds, before the group's free picks; in a past order, what one added there
 	Note      string     `json:"note,omitempty"`
 	Untrusted *Untrusted `json:"untrusted,omitempty"`
 }

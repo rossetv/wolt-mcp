@@ -30,12 +30,13 @@ var namesTime = 10 * time.Second
 func registerHistory(r *registry) {
 	readTool(r, "order_history",
 		"List the person's Wolt orders, newest first: store, date, status, items with quantities (grams for items sold by weight), "+
-			"the options chosen on each dish (price is what one adds before free picks) and total. "+
+			"the options chosen on each dish and total. "+
 			"It starts at the newest; when older orders remain it gives next_cursor, and passing that as cursor gives the next ones, as far back as the orders go. "+
 			"For an order on its way it adds the live status, expected arrival and a tracking link. "+
 			"The item ids can go to update_basket to order the same things again: pass grams, not quantity, for a line that shows grams, "+
 			"and pass each line's options too, only every group and its picks' option and count, or [] where it shows []. "+
 			"Only when the person asks for the same as in a past order, send its options without asking about each, and say which you sent. "+
+			"An option's price is what one added in that order: compare it with the one the basket shows, and tell the person if it rose. "+
 			"Today's menu may differ: update_basket says which options no longer fit, and item_options reads today's. "+
 			"An order's store field is what search_items and update_basket take as store. "+
 			"placed is in local time with no zone named. placed_utc, which matches the UTC times in order messages, "+
@@ -429,6 +430,7 @@ func orderHistory(ctx context.Context, c *Call, in historyIn) (any, string, erro
 	}
 	return out, fmt.Sprintf("%d order(s), newest first. When the person asks for the same again, pass the item ids and quantities (grams for items sold by weight) to update_basket, "+
 		"with each line's options: every group and its picks' option and count, no names or prices, and [] where it shows []; say which options you sent. "+
+		"An option's price is what one added in that order: compare it with the basket's and tell the person if it rose. "+
 		"Today's menu may differ, so go by what update_basket or item_options says of them. "+
 		"The placed times are local, with no zone named; order messages use UTC. placed_utc gives that "+
 		"for orders on their way; for other orders Wolt still follows, track_order with its id gives it.", len(out.Orders)) + older + failedNote + countNote(out.Orders), nil
