@@ -15,7 +15,9 @@ import (
 	"testing"
 	"time"
 
+	"github.com/rossetv/wolt-mcp/internal/access"
 	"github.com/rossetv/wolt-mcp/internal/devwolt"
+	"github.com/rossetv/wolt-mcp/internal/shop"
 	"github.com/rossetv/wolt-mcp/internal/wolt"
 )
 
@@ -892,5 +894,41 @@ func TestALineShowsThatNoOptionsWereChosenInTheWayTheBasketTakesIt(t *testing.T)
 		if r.Result != "added" {
 			t.Errorf("%s: %s", r.ItemID, r.Result)
 		}
+	}
+}
+
+// described is what the list of tools says of one.
+func described(t *testing.T, name string) string {
+	t.Helper()
+	_, body := call(t, Handler(newDeps(t, &accountsFake{})), proof(t, "ann@example.test", access.MCP), `{"jsonrpc":"2.0","id":1,"method":"tools/list"}`)
+	var a struct {
+		Result struct {
+			Tools []struct{ Name, Description string } `json:"tools"`
+		} `json:"result"`
+	}
+	if err := json.Unmarshal([]byte(body), &a); err != nil {
+		t.Fatal(err)
+	}
+	for _, tool := range a.Result.Tools {
+		if tool.Name == name {
+			return tool.Description
+		}
+	}
+	t.Fatalf("%s is not listed", name)
+	return ""
+}
+
+// A past order can hold paid extras, which nobody asked for again by asking for the dish.
+func TestEveryTextRepeatsPastOptionsOnlyForAPersonWhoAsksForTheSame(t *testing.T) {
+	t.Parallel()
+	for name, text := range map[string]string{
+		"instructions": instructions, "update_basket": described(t, "update_basket"), "order_history": described(t, "order_history"),
+	} {
+		if !strings.Contains(text, "nly when") || !strings.Contains(text, "the same as in a past order") || !strings.Contains(text, "say which you sent") {
+			t.Errorf("%s does not say when past options may be sent, or to say which: %s", name, text)
+		}
+	}
+	if words := resultWords[shop.NeedsOptions]; !strings.Contains(words, "the same as in a past order") {
+		t.Errorf("a refusal says %q", words)
 	}
 }

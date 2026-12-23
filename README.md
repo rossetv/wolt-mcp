@@ -16,7 +16,7 @@ Claude does your [Wolt](https://wolt.com) shopping, from groceries to restaurant
 - "Show me the olive oils they have."
 - "Where is my order?"
 
-For a dish with choices (side, drink, extras), Claude asks what you want, or repeats what you chose in a past order. It may not know an option has sold out until Wolt refuses it. If some picks are free and the options you choose differ in price, add that dish in the Wolt app.
+For a dish with choices (side, drink, extras), Claude asks what you want. Only when you ask for the same as in a past order does it repeat those choices, and it says which. It may not know an option has sold out until Wolt refuses it. If some picks are free and the options you choose differ in price, add that dish in the Wolt app.
 
 ## Set it up
 
