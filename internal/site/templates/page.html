@@ -54,7 +54,7 @@
 </form>
 <details{{if .CookieOpen}} open{{end}}>
 <summary>Other way: paste the <code>__wrtoken</code> cookie from a browser signed in to Wolt.</summary>
-<p class="cap">Prefer the sign-in link: it gives this server a sign-in of its own. A pasted cookie is that browser's own sign-in, shared with this server from then on.</p>
+<p class="cap">Prefer the sign-in link: it gives this server a sign-in of its own.</p>
 <form method="post" action="/cookie" autocomplete="off">
 <label for="cookie">Cookie value</label>
 <input id="cookie" name="cookie" type="password" required autocomplete="one-time-code" autocapitalize="off" spellcheck="false">

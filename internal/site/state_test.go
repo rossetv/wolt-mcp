@@ -328,15 +328,17 @@ func TestPageEscapesTheRecordedUserAgent(t *testing.T) {
 	has(t, body, false, "<b>x</b>")
 }
 
-func TestThePageAPersonLinksFromWarnsAgainstASecondAccountAndSaysWhatACookieShares(t *testing.T) {
+func TestThePageAPersonLinksFromWarnsAgainstASecondAccountAndThatACookieIsUsedUp(t *testing.T) {
 	t.Parallel()
 	for name, state := range map[string]accounts.State{"unlinked": accounts.NotLinked, "expired": accounts.Expired} {
 		g := newRig(t, false, fakeChoices{}, 5)
 		g.accs.recs[alex] = accounts.Record{State: state}
 		body := html.UnescapeString(g.visit(t, "/"))
 		steps, cookie, ok := strings.Cut(body, "</summary>")
+		_, afterPrefer, preferred := strings.Cut(cookie, "Prefer the sign-in link: it gives this server a sign-in of its own.</p>")
 		if !ok || !strings.Contains(steps, "Link the Wolt account you already order with. Wolt treats a second account as a duplicate and can ban you for it.") ||
-			!strings.Contains(cookie, "Prefer the sign-in link: it gives this server a sign-in of its own. A pasted cookie is that browser's own sign-in, shared with this server from then on.") {
+			!preferred || !strings.Contains(afterPrefer, "This uses up that browser's sign-in. Close Wolt there and do not open it again in that browser, or Wolt may end this link.") ||
+			strings.Contains(body, "shared with this server") {
 			t.Errorf("%s:\n%s", name, body)
 		}
 	}
