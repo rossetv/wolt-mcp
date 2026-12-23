@@ -10,6 +10,7 @@ import (
 	"maps"
 	"net/http"
 	"net/http/httptest"
+	"os"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -658,6 +659,47 @@ func TestIdentityOfABrowserThatSendsNoClientHintsGoesOutWithNone(t *testing.T) {
 			if strings.HasPrefix(name, "Sec-Ch-Ua") {
 				t.Errorf("a request carries %s: %q", name, h[name])
 			}
+		}
+	}
+}
+
+func TestIdentityNamesTheWebAppVersionThatTheEnvironmentSets(t *testing.T) {
+	// The settings of whoever runs the tests must not get in.
+	for _, pair := range os.Environ() {
+		if name, _, _ := strings.Cut(pair, "="); strings.HasPrefix(name, "WOLT_MCP_") {
+			t.Setenv(name, "")
+		}
+	}
+	key := filepath.Join(t.TempDir(), "key")
+	if err := vault.GenerateKeyFile(key); err != nil {
+		t.Fatal(err)
+	}
+	for name, value := range map[string]string{
+		"SITE_URL": "https://wolt.example.test", "ACCESS_TEAM": team,
+		"ACCESS_AUD_SITE": audiences[access.Site], "ACCESS_AUD_MCP": audiences[access.MCP],
+		"DATA_DIR": t.TempDir(), "KEY_FILE": key, "ORDERING": "on", "CLIENT_VERSION": "9.8.7-test",
+	} {
+		t.Setenv("WOLT_MCP_"+name, value)
+	}
+	cfg, err := config.Load(config.Web)
+	if err != nil {
+		t.Fatal(err)
+	}
+	r := startIdentityRig(t, cfg)
+	ann := identityAnn()
+	r.link(t, ann)
+	from := len(r.wolt.Calls())
+	r.order(t, ann)
+	calls := r.wolt.Calls()[from:]
+	if len(calls) == 0 {
+		t.Fatal("ordering made no call")
+	}
+	for _, c := range calls {
+		if c.Path == identityToken {
+			continue
+		}
+		if got := c.Header.Get("Client-Version"); got != "9.8.7-test" {
+			t.Errorf("%s: version %q", c.Path, got)
 		}
 	}
 }
