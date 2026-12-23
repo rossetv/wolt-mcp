@@ -184,6 +184,26 @@ func historyView(lang string, o wolt.Order) orderView {
 	return v
 }
 
+// joined adds up the lines of the same item and options. A basket has one line for them, so repeating them one by
+// one would leave it with the last one's quantity.
+func joined(items []wolt.OrderItem) []wolt.OrderItem {
+	var out []wolt.OrderItem
+	for _, l := range items {
+		i := slices.IndexFunc(out, func(o wolt.OrderItem) bool {
+			return o.ID == l.ID && o.Name == l.Name && (o.Grams > 0) == (l.Grams > 0) &&
+				!o.OptionsUnreadable && !l.OptionsUnreadable && o.Options.Key() == l.Options.Key()
+		})
+		if i < 0 {
+			out = append(out, l)
+			continue
+		}
+		out[i].Count += l.Count
+		out[i].Grams += l.Grams
+		out[i].Amount += l.Amount
+	}
+	return out
+}
+
 // nameOptions adds the names and prices of the chosen options, which take a request for each order that has some.
 // views are the views of orders. Its error is a refused token, for the session to refresh; one that is refused
 // once refreshed costs only the names.
@@ -345,7 +365,9 @@ func orderHistory(ctx context.Context, c *Call, in historyIn) (any, string, erro
 			lost = page.Older
 		}
 		live := 0
-		for _, o := range rest {
+		for i := range rest {
+			rest[i].Items = joined(rest[i].Items)
+			o := rest[i]
 			v := historyView(d.Language, o)
 			switch {
 			case !o.Active:
