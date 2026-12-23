@@ -320,7 +320,11 @@ func lineResultOf(o shop.Outcome, currency string) lineResult {
 	now, errNow := money(wolt.Money{Amount: o.NewPrice, Currency: currency})
 	if err == nil && errNow == nil {
 		r.OldPrice, r.NewPrice = &old, &now
-		r.Result += "; the line's price was " + old.String() + " and is now " + now.String()
+		what := "the line's price"
+		if o.PerDish {
+			what = "one of this dish"
+		}
+		r.Result += "; " + what + " was " + old.String() + " and is now " + now.String()
 	}
 	return r
 }

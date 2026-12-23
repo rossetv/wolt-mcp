@@ -74,9 +74,11 @@ type Outcome struct {
 	// LineIDs are the other lines of the dish a line was added beside, or those to choose from for SeveralLines.
 	LineIDs []string `json:"line_ids,omitempty"`
 	Problem *Problem `json:"problem,omitempty"`
-	// OldPrice and NewPrice are the line's price before and after a change made by LineID.
+	// OldPrice and NewPrice are the line's price before and after a change made by LineID. By item id they are set
+	// when the price of one dish changed, and are for one dish, as PerDish says, if the line's quantity did too.
 	OldPrice int64 `json:"old_price,omitempty"`
 	NewPrice int64 `json:"new_price,omitempty"`
+	PerDish  bool  `json:"per_dish,omitempty"`
 	// Joined is the quantity of the line, set when it was made one with another line.
 	Joined int `json:"joined,omitempty"`
 }
@@ -261,8 +263,39 @@ func report(outcomes []Outcome, req []Line, current []wolt.BasketItem, lines []w
 					o.OldPrice += c.Price
 				}
 			}
+		} else {
+			o.OldPrice, o.NewPrice, o.PerDish = repriced(current, l)
 		}
 	}
+}
+
+// repriced is what one dish of a line set by item id cost and costs, when that differs: as the line's price if its
+// quantity stayed, else for one dish. A weighed line is compared only at the same weight.
+func repriced(current []wolt.BasketItem, l working) (old, now int64, perDish bool) {
+	if l.was != l.id() { // a line the request added
+		return 0, 0, false
+	}
+	var count, grams int
+	for _, c := range current {
+		if LineID(c.ID, c.Options) == l.was {
+			old, count = old+c.Price, count+c.Count
+			if c.Weighted != nil {
+				grams += c.Weighted.PurchasedGrams
+			}
+		}
+	}
+	switch {
+	case l.Weighted != nil:
+		if grams == l.Weighted.PurchasedGrams {
+			return old, l.Price, false
+		}
+	case count > 0 && old*int64(l.Count) != l.Price*int64(count):
+		if count == l.Count {
+			return old, l.Price, false
+		}
+		return old / int64(count), l.Price / int64(l.Count), true
+	}
+	return 0, 0, false
 }
 
 // distinct is what name says of the lines that match, each once.

@@ -420,3 +420,36 @@ func TestMergeSaysWhyTwoLinesCouldNotBeJoined(t *testing.T) {
 		}
 	}
 }
+
+func TestMergeSettingALineByItemIDSaysWhatTodaysPriceChanged(t *testing.T) {
+	t.Parallel()
+	old, now := stored(t, "combo", 2, 800000, meal("sprite")), stored(t, "combo", 2, 860000, meal("sprite"))
+	set := func(n int) Line { return Line{ItemID: "combo", Quantity: n, Options: meal("sprite")} }
+	apples := func(price int64) wolt.BasketItem {
+		return wolt.BasketItem{ID: "apple", Count: 1, Price: price, Weighted: &wolt.WeightedInfo{Count: 1, PurchasedGrams: 300}}
+	}
+	for name, tc := range map[string]struct {
+		cur      wolt.BasketItem
+		ask      Line
+		old, now int64
+		perDish  bool
+	}{
+		"the same quantity":                   {old, set(2), 800000, 860000, false},
+		"another quantity":                    {old, set(3), 400000, 430000, true},
+		"another quantity at the same price":  {now, set(3), 0, 0, false},
+		"a line of its own":                   {old, Line{ItemID: "combo", Quantity: 1, Options: meal("cola")}, 0, 0, false},
+		"the same weight at a new price":      {apples(90), Line{ItemID: "apple", Grams: 300}, 90, wolt.WeightedPrice(329, 300), false},
+		"another weight, which says no price": {apples(90), Line{ItemID: "apple", Grams: 500}, 0, 0, false},
+	} {
+		items := map[string]wolt.Item{"combo": combo, "apple": catalogue["apple"]}
+		_, out := Merge([]wolt.BasketItem{tc.cur}, items, []Line{tc.ask})
+		o := out[0]
+		// Amounts that are equal are not worded as a change.
+		if o.OldPrice == o.NewPrice {
+			o.OldPrice, o.NewPrice = 0, 0
+		}
+		if o.OldPrice != tc.old || o.NewPrice != tc.now || o.PerDish != tc.perDish {
+			t.Errorf("%s: %+v", name, out[0])
+		}
+	}
+}
