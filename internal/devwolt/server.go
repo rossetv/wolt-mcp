@@ -247,7 +247,12 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	case "checkout":
 		s.checkout(w, r)
 	case "orders":
-		writeJSON(w, 200, s.ordersPage())
+		page, ok := s.ordersPage(r.URL.Query().Get("page_token"))
+		if !ok {
+			fail(w, http.StatusBadRequest, "bad_request")
+			return
+		}
+		writeJSON(w, 200, page)
 	case "orderhistory":
 		writeJSON(w, 200, s.orderHistory())
 	case "ordertracking":

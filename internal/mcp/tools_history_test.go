@@ -460,3 +460,84 @@ func TestAnAnswerWithoutAListOfOrdersIsNotCalledNoOrders(t *testing.T) {
 		}
 	}
 }
+
+func TestOrderHistoryWalksBackThroughEveryOrderByCursor(t *testing.T) {
+	t.Parallel()
+	var srv *devwolt.Server
+	e, _, _ := historyWorld(t, true, func(s *devwolt.Server) http.Handler { srv = s; return s })
+	want := 2*devwolt.OrdersPerPage + 7
+	day := time.Date(2026, 1, 1, 12, 0, 0, 0, time.UTC)
+	for range want - 2 {
+		srv.AddOrder(northsideID, map[string]int{milkID: 1}, devwolt.StatusDelivered, day)
+	}
+	newest := srv.AddOrder(northsideID, map[string]int{milkID: 1}, devwolt.StatusAcknowledged, day)
+	want++
+	srv.AddOrder(northsideID, map[string]int{milkID: 1}, devwolt.StatusUnpaid, time.Now())
+
+	seen, cursor, said := map[string]bool{}, "", ""
+	for call := 0; ; call++ {
+		out, s, err := orderHistory(t.Context(), e.c, historyIn{Limit: maxOrders, Cursor: cursor})
+		if err != nil {
+			t.Fatal(err)
+		}
+		h := out.(historyOut)
+		if call == 0 && (h.Orders[0].OrderID != newest || h.Orders[0].Status.Text != "Being prepared" || len(h.Failed) != 1) {
+			t.Fatalf("the newest orders = %+v, failed %+v", h.Orders[0], h.Failed)
+		}
+		if call > 0 && (len(h.Failed) != 0 || strings.Contains(s, "failed")) {
+			t.Fatalf("older orders came with failed payments: %+v, said %q", h.Failed, s)
+		}
+		for _, o := range h.Orders {
+			if seen[o.OrderID] {
+				t.Fatalf("order %s was listed twice", o.OrderID)
+			}
+			seen[o.OrderID] = true
+		}
+		if cursor, said = h.Next, s; cursor == "" {
+			break
+		}
+		if !strings.Contains(s, "pass next_cursor as cursor") || strings.Contains(cursor, "older-than") {
+			t.Fatalf("said %q with cursor %q", s, cursor)
+		}
+		if call > want {
+			t.Fatal("the cursor never ends")
+		}
+	}
+	if len(seen) != want || !strings.Contains(said, "These are the oldest") {
+		t.Fatalf("%d of %d orders listed, last said %q", len(seen), want, said)
+	}
+}
+
+func TestOrderHistoryRefusesACursorItDidNotGive(t *testing.T) {
+	t.Parallel()
+	e, _, _ := historyEnv(t)
+	for name, cursor := range map[string]string{
+		"not a cursor":            "next",
+		"a cursor to nowhere":     historyCursor{}.String(),
+		"a page Wolt gave no one": historyCursor{Page: "older-than-ffffffffffffffffffffffff"}.String(),
+		"a page of no shape":      historyCursor{Page: "a\nb"}.String(),
+	} {
+		_, _, err := orderHistory(t.Context(), e.c, historyIn{Cursor: cursor})
+		var r refusal
+		if !errors.As(err, &r) || !strings.Contains(r.Error(), "Leave cursor out") {
+			t.Errorf("%s: err = %v", name, err)
+		}
+	}
+}
+
+func TestOrderHistorySaysSoWhenOlderOrdersCannotBeFollowed(t *testing.T) {
+	t.Parallel()
+	e, _, _ := historyWorld(t, false, func(next *devwolt.Server) http.Handler {
+		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			if strings.HasSuffix(r.URL.Path, "/pages/orders") {
+				_, _ = w.Write([]byte(`{"orders":[],"next_page_token":{"page":2}}`))
+				return
+			}
+			next.ServeHTTP(w, r)
+		})
+	})
+	out, said, err := orderHistory(t.Context(), e.c, historyIn{})
+	if err != nil || out.(historyOut).Next != "" || !strings.Contains(said, "cannot be followed here") {
+		t.Fatalf("out %+v said %q, %v", out, said, err)
+	}
+}
