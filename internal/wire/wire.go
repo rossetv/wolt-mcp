@@ -61,7 +61,7 @@ func New(cfg config.Config, o Options) (*App, error) {
 	if err := writable(cfg.DataDir); err != nil {
 		return nil, fmt.Errorf("the data folder that WOLT_MCP_DATA_DIR names cannot be written: %w", err)
 	}
-	opts := []wolt.Option{wolt.WithLanguage(cfg.Language)}
+	opts := []wolt.Option{wolt.WithLanguage(cfg.Language), wolt.WithClientVersion(cfg.ClientVersion)}
 	if cfg.Ordering {
 		opts = append(opts, wolt.WithOrdering())
 	}
