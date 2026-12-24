@@ -1,153 +1,206 @@
-<svg xmlns="http://www.w3.org/2000/svg" width="830" height="684" viewBox="0 0 830 684" role="img" aria-label="Three switches must be on. Then Claude prepares the bill, you say yes to the store and total, and Claude orders once. The order is placed, not ordered, or unclear; an unclear one puts the store on hold until you check.">
-<style>
-svg { --bg:#ffffff; --sub:#f6f8fa; --box:#ffffff; --you:#ddf4ff; --bd:#d1d9e0; --acc:#0969da; --tx:#1f2328; --qt:#59636e; --ln:#6e7781; --ok:#1a7f37; --bad:#cf222e; --warn:#9a6700 }
-@media (prefers-color-scheme: dark) { svg { --bg:#0d1117; --sub:#151b23; --box:#0d1117; --you:#121d2f; --bd:#3d444d; --acc:#4493f8; --tx:#f0f6fc; --qt:#9198a1; --ln:#7d8590; --ok:#3fb950; --bad:#f85149; --warn:#d29922 } }
-text { font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Helvetica, Arial, sans-serif }
-.mono { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace }
-.tx { fill:var(--tx) } .qt { fill:var(--qt) } .acc { fill:var(--acc) } .okt { fill:var(--ok) } .badt { fill:var(--bad) } .warnt { fill:var(--warn) }
-.bg { fill:var(--bg) } .box { fill:var(--box); stroke:var(--bd) } .sub { fill:var(--sub); stroke:var(--bd) }
-.you { fill:var(--you); stroke:var(--acc) } .opt { fill:var(--box); stroke:var(--ln); stroke-dasharray:4 4 }
-.tab { fill:var(--bg); stroke:var(--bd) } .tabyou { fill:var(--bg); stroke:var(--acc) }
-.okb { fill:var(--box); stroke:var(--ok) } .badb { fill:var(--box); stroke:var(--bad) } .warnb { fill:var(--box); stroke:var(--warn) }
-.ln { stroke:var(--ln); stroke-width:1.3; fill:none; stroke-linecap:round; stroke-linejoin:round } .dash { stroke-dasharray:4 4 }
-.rule { stroke:var(--bd); fill:none } .ic { stroke:var(--qt); stroke-width:1.4; fill:none; stroke-linecap:round; stroke-linejoin:round }
-.dot { fill:var(--acc); opacity:0 } .glow { fill:none; stroke:var(--acc); stroke-width:2.2; opacity:0 } .cap { opacity:0 }
-@keyframes c1 { 0%, 1% { opacity:0 } 2.5%, 29.5% { opacity:1 } 31%, 100% { opacity:0 } }
-.c1 { animation:c1 20s linear infinite }
-@keyframes c2 { 0%, 33% { opacity:0 } 34.5%, 58.5% { opacity:1 } 60%, 100% { opacity:0 } }
-.c2 { animation:c2 20s linear infinite }
-@keyframes c3 { 0%, 62% { opacity:0 } 63.5%, 96.5% { opacity:1 } 98%, 100% { opacity:0 } }
-.c3 { animation:c3 20s linear infinite }
-@keyframes o1 { 0% { opacity:0 } 1% { opacity:0 } 2.5% { opacity:1 } 5.5% { opacity:1 } 7% { opacity:0 } 52% { opacity:0 } 53.5% { opacity:1 } 57.5% { opacity:1 } 59% { opacity:0 } 100% { opacity:0 } }
-.o1 { animation:o1 20s linear infinite }
-@keyframes o2 { 0% { opacity:0 } 9% { opacity:0 } 10.5% { opacity:1 } 13.5% { opacity:1 } 15% { opacity:0 } 100% { opacity:0 } }
-.o2 { animation:o2 20s linear infinite }
-@keyframes o3 { 0% { opacity:0 } 17% { opacity:0 } 18.5% { opacity:1 } 21.5% { opacity:1 } 23% { opacity:0 } 34% { opacity:0 } 35.5% { opacity:1 } 40.5% { opacity:1 } 42% { opacity:0 } 63% { opacity:0 } 64.5% { opacity:1 } 67.5% { opacity:1 } 69% { opacity:0 } 100% { opacity:0 } }
-.o3 { animation:o3 20s linear infinite }
-@keyframes o4 { 0% { opacity:0 } 25% { opacity:0 } 26.5% { opacity:1 } 29.5% { opacity:1 } 31% { opacity:0 } 100% { opacity:0 } }
-.o4 { animation:o4 20s linear infinite }
-@keyframes o5 { 0% { opacity:0 } 74% { opacity:0 } 75.5% { opacity:1 } 78.5% { opacity:1 } 80% { opacity:0 } 100% { opacity:0 } }
-.o5 { animation:o5 20s linear infinite }
-@keyframes o6 { 0% { opacity:0 } 82% { opacity:0 } 83.5% { opacity:1 } 85.5% { opacity:1 } 87% { opacity:0 } 100% { opacity:0 } }
-.o6 { animation:o6 20s linear infinite }
-@keyframes o7 { 0% { opacity:0 } 89% { opacity:0 } 90.5% { opacity:1 } 91.5% { opacity:1 } 93% { opacity:0 } 100% { opacity:0 } }
-.o7 { animation:o7 20s linear infinite }
-@keyframes o8 { 0% { opacity:0 } 95% { opacity:0 } 96.5% { opacity:1 } 97.5% { opacity:1 } 99% { opacity:0 } 100% { opacity:0 } }
-.o8 { animation:o8 20s linear infinite }
-@keyframes e1 { 0%, 5% { transform:translate(266px,306px); opacity:0 } 6.5% { transform:translate(266px,306px); opacity:1 } 9% { transform:translate(290px,306px); opacity:1 } 10.5%, 100% { transform:translate(290px,306px); opacity:0 } }
-.e1 { animation:e1 20s linear infinite }
-@keyframes e2 { 0%, 13% { transform:translate(540px,306px); opacity:0 } 14.5% { transform:translate(540px,306px); opacity:1 } 17% { transform:translate(564px,306px); opacity:1 } 18.5%, 100% { transform:translate(564px,306px); opacity:0 } }
-.e2 { animation:e2 20s linear infinite }
-@keyframes e3 { 0%, 20.5% { transform:translate(689px,350px); opacity:0 } 22% { transform:translate(689px,350px); opacity:1 } 25% { transform:translate(689px,414px); opacity:1 } 26.5%, 100% { transform:translate(689px,414px); opacity:0 } }
-.e3 { animation:e3 20s linear infinite }
-@keyframes e4 { 0%, 39.5% { transform:translate(689px,262px); opacity:0 } 41% { transform:translate(689px,262px); opacity:1 } 43% { transform:translate(689px,226px); opacity:1 } 45% { transform:translate(649px,226px); opacity:1 } 46.5%, 100% { transform:translate(649px,226px); opacity:0 } }
-.e4 { animation:e4 20s linear infinite }
-@keyframes e9 { 0%, 46% { transform:translate(221px,226px); opacity:0 } 47.5% { transform:translate(221px,226px); opacity:1 } 49.5% { transform:translate(181px,226px); opacity:1 } 52% { transform:translate(181px,262px); opacity:1 } 53.5%, 100% { transform:translate(181px,262px); opacity:0 } }
-.e9 { animation:e9 20s linear infinite }
-@keyframes e5 { 0%, 66.5% { transform:translate(689px,350px); opacity:0 } 68% { transform:translate(689px,350px); opacity:1 } 69% { transform:translate(689px,382px); opacity:1 } 73% { transform:translate(141px,382px); opacity:1 } 74% { transform:translate(141px,414px); opacity:1 } 75.5%, 100% { transform:translate(141px,414px); opacity:0 } }
-.e5 { animation:e5 20s linear infinite }
-@keyframes e6 { 0%, 78% { transform:translate(141px,502px); opacity:0 } 79.5% { transform:translate(141px,502px); opacity:1 } 82% { transform:translate(141px,542px); opacity:1 } 83.5%, 100% { transform:translate(141px,542px); opacity:0 } }
-.e6 { animation:e6 20s linear infinite }
-@keyframes e7 { 0%, 85.5% { transform:translate(266px,586px); opacity:0 } 87% { transform:translate(266px,586px); opacity:1 } 89% { transform:translate(290px,586px); opacity:1 } 90.5%, 100% { transform:translate(290px,586px); opacity:0 } }
-.e7 { animation:e7 20s linear infinite }
-@keyframes e8 { 0%, 91.5% { transform:translate(540px,586px); opacity:0 } 93% { transform:translate(540px,586px); opacity:1 } 95% { transform:translate(564px,586px); opacity:1 } 96.5%, 100% { transform:translate(564px,586px); opacity:0 } }
-.e8 { animation:e8 20s linear infinite }
-
-@media (prefers-reduced-motion: reduce) { .dot, .glow { animation:none !important; opacity:0 !important } }
-</style>
-<rect x="0" y="0" width="830" height="684" class="bg"/>
-<text x="415" y="34" class="tx" font-size="17" font-weight="600" text-anchor="middle" textLength="383" lengthAdjust="spacingAndGlyphs">Claude orders only after your yes, and only once</text>
-<rect x="16" y="78" width="798" height="104" rx="12" class="sub"/>
-<rect x="32" y="68" width="174.2" height="20" rx="10" class="tab"/>
-<text x="54.8" y="82.3" class="qt" font-size="12" font-weight="600" textLength="128.5" lengthAdjust="spacingAndGlyphs">Three switches, all on</text>
-<rect x="32" y="102" width="242" height="64" rx="10" class="box"/>
-<text x="48" y="128" class="tx" font-size="14" font-weight="600" textLength="130.5" lengthAdjust="spacingAndGlyphs">The server allows it</text>
-<text x="48" y="150" class="qt" font-size="13" font-weight="400" textLength="138.7" lengthAdjust="spacingAndGlyphs">Set by whoever runs it.</text>
-<rect x="294" y="102" width="242" height="64" rx="10" class="you"/>
-<text x="310" y="128" class="tx" font-size="14" font-weight="600" textLength="89.7" lengthAdjust="spacingAndGlyphs">You turn it on</text>
-<text x="310" y="150" class="qt" font-size="13" font-weight="400" textLength="162.6" lengthAdjust="spacingAndGlyphs">For your own account only.</text>
-<rect x="556" y="102" width="242" height="64" rx="10" class="you"/>
-<text x="572" y="128" class="tx" font-size="14" font-weight="600" textLength="93.9" lengthAdjust="spacingAndGlyphs">You set a limit</text>
-<text x="572" y="150" class="qt" font-size="13" font-weight="400" textLength="181" lengthAdjust="spacingAndGlyphs">The most one order may cost.</text>
-<path d="M141 182 L141 262" class="ln"/>
-<path d="M136.5 256.5 L141 262 L145.5 256.5" class="ln"/>
-<path d="M689 262 L689 234 Q689 226 681 226 L189 226 Q181 226 181 234 L181 262" class="ln"/>
-<path d="M176.5 256.5 L181 262 L185.5 256.5" class="ln"/>
-<rect x="231" y="215" width="408.1" height="22" class="bg"/>
-<text x="435" y="230.5" class="qt" font-size="12.5" font-weight="400" text-anchor="middle" textLength="388.1" lengthAdjust="spacingAndGlyphs">Did the basket, a fee, the card or the address change? Start again.</text>
-<rect x="16" y="262" width="250" height="88" rx="10" class="box"/>
-<text x="32" y="289" class="tx" font-size="14" font-weight="600" textLength="111" lengthAdjust="spacingAndGlyphs">Claude prepares</text>
-<text x="250" y="289" class="qt mono" font-size="12" font-weight="400" text-anchor="end" textLength="93.9" lengthAdjust="spacingAndGlyphs">prepare_order</text>
-<text x="32" y="311" class="qt" font-size="13" font-weight="400" textLength="200" lengthAdjust="spacingAndGlyphs">The final bill with every fee, good</text>
-<text x="32" y="329" class="qt" font-size="13" font-weight="400" textLength="83.7" lengthAdjust="spacingAndGlyphs">for 5 minutes.</text>
-<rect x="290" y="262" width="250" height="88" rx="10" class="you"/>
-<text x="306" y="289" class="tx" font-size="14" font-weight="600" textLength="78.8" lengthAdjust="spacingAndGlyphs">You say yes</text>
-<text x="306" y="311" class="qt" font-size="13" font-weight="400" textLength="194.1" lengthAdjust="spacingAndGlyphs">To exactly this store and exactly</text>
-<text x="306" y="329" class="qt" font-size="13" font-weight="400" textLength="56.6" lengthAdjust="spacingAndGlyphs">this total.</text>
-<rect x="564" y="262" width="250" height="88" rx="10" class="box"/>
-<text x="580" y="289" class="tx" font-size="14" font-weight="600" textLength="94.7" lengthAdjust="spacingAndGlyphs">Claude orders</text>
-<text x="798" y="289" class="qt mono" font-size="12" font-weight="400" text-anchor="end" textLength="79.5" lengthAdjust="spacingAndGlyphs">place_order</text>
-<text x="580" y="311" class="qt" font-size="13" font-weight="400" textLength="194.5" lengthAdjust="spacingAndGlyphs">It is sent to Wolt once and never</text>
-<text x="580" y="329" class="qt" font-size="13" font-weight="400" textLength="68" lengthAdjust="spacingAndGlyphs">tried again.</text>
-<path d="M266 306 L290 306" class="ln"/>
-<path d="M284.5 301.5 L290 306 L284.5 310.5" class="ln"/>
-<path d="M540 306 L564 306" class="ln"/>
-<path d="M558.5 301.5 L564 306 L558.5 310.5" class="ln"/>
-<path d="M689 350 L689 414" class="ln"/>
-<path d="M684.5 408.5 L689 414 L693.5 408.5" class="ln"/>
-<path d="M689 382 L423 382 Q415 382 415 390 L415 414" class="ln"/>
-<path d="M410.5 408.5 L415 414 L419.5 408.5" class="ln"/>
-<path d="M423 382 L149 382 Q141 382 141 390 L141 414" class="ln"/>
-<path d="M136.5 408.5 L141 414 L145.5 408.5" class="ln"/>
-<rect x="564" y="414" width="250" height="88" rx="10" class="okb"/>
-<text x="580" y="441" class="okt" font-size="14" font-weight="600" textLength="45.7" lengthAdjust="spacingAndGlyphs">Placed</text>
-<text x="580" y="463" class="qt" font-size="13" font-weight="400" textLength="188.2" lengthAdjust="spacingAndGlyphs">Claude tells you when it arrives</text>
-<text x="580" y="481" class="qt" font-size="13" font-weight="400" textLength="128.3" lengthAdjust="spacingAndGlyphs">and where to track it.</text>
-<rect x="290" y="414" width="250" height="88" rx="10" class="box"/>
-<text x="306" y="441" class="tx" font-size="14" font-weight="600" textLength="81.1" lengthAdjust="spacingAndGlyphs">Not ordered</text>
-<text x="306" y="463" class="qt" font-size="13" font-weight="400" textLength="203.5" lengthAdjust="spacingAndGlyphs">Claude tells you why. Finish in the</text>
-<text x="306" y="481" class="qt" font-size="13" font-weight="400" textLength="105.3" lengthAdjust="spacingAndGlyphs">Wolt app instead.</text>
-<rect x="16" y="414" width="250" height="88" rx="10" class="warnb"/>
-<text x="32" y="441" class="warnt" font-size="14" font-weight="600" textLength="52.3" lengthAdjust="spacingAndGlyphs">Unclear</text>
-<text x="32" y="463" class="qt" font-size="13" font-weight="400" textLength="190.8" lengthAdjust="spacingAndGlyphs">Wolt never confirmed it. Claude</text>
-<text x="32" y="481" class="qt" font-size="13" font-weight="400" textLength="126.9" lengthAdjust="spacingAndGlyphs">stops ordering there.</text>
-<path d="M141 502 L141 542" class="ln"/>
-<path d="M136.5 536.5 L141 542 L145.5 536.5" class="ln"/>
-<rect x="16" y="542" width="250" height="88" rx="10" class="you"/>
-<text x="32" y="569" class="tx" font-size="14" font-weight="600" textLength="69.1" lengthAdjust="spacingAndGlyphs">You check</text>
-<text x="32" y="591" class="qt" font-size="13" font-weight="400" textLength="173.4" lengthAdjust="spacingAndGlyphs">Look in the Wolt app. Claude</text>
-<text x="32" y="609" class="qt" font-size="13" font-weight="400" textLength="161.4" lengthAdjust="spacingAndGlyphs">looks at your order history.</text>
-<rect x="290" y="542" width="250" height="88" rx="10" class="box"/>
-<text x="306" y="569" class="tx" font-size="14" font-weight="600" textLength="115.2" lengthAdjust="spacingAndGlyphs">Claude records it</text>
-<text x="524" y="569" class="qt mono" font-size="12" font-weight="400" text-anchor="end" textLength="93.9" lengthAdjust="spacingAndGlyphs">resolve_order</text>
-<text x="306" y="591" class="qt" font-size="13" font-weight="400" textLength="173" lengthAdjust="spacingAndGlyphs">Ordered or not ordered, with</text>
-<text x="306" y="609" class="qt" font-size="13" font-weight="400" textLength="94.7" lengthAdjust="spacingAndGlyphs">what showed it.</text>
-<rect x="564" y="542" width="250" height="88" rx="10" class="box"/>
-<text x="580" y="569" class="tx" font-size="14" font-weight="600" textLength="149.1" lengthAdjust="spacingAndGlyphs">The store opens again</text>
-<text x="580" y="591" class="qt" font-size="13" font-weight="400" textLength="183.1" lengthAdjust="spacingAndGlyphs">You can order there as before.</text>
-<path d="M266 586 L290 586" class="ln"/>
-<path d="M284.5 581.5 L290 586 L284.5 590.5" class="ln"/>
-<path d="M540 586 L564 586" class="ln"/>
-<path d="M558.5 581.5 L564 586 L558.5 590.5" class="ln"/>
-<text x="415" y="662" class="qt" font-size="13" font-weight="400" text-anchor="middle" textLength="392.9" lengthAdjust="spacingAndGlyphs">Only that store is on hold. Claude can still order everywhere else.</text>
-<text x="415" y="56" class="acc cap c1" font-size="13" text-anchor="middle" textLength="142.3" lengthAdjust="spacingAndGlyphs">Playing: the usual order</text>
-<text x="415" y="56" class="acc cap c2" font-size="13" text-anchor="middle" textLength="170.8" lengthAdjust="spacingAndGlyphs">Playing: something changed</text>
-<text x="415" y="56" class="acc cap c3" font-size="13" text-anchor="middle" textLength="175.5" lengthAdjust="spacingAndGlyphs">Playing: no answer from Wolt</text>
-<rect x="16" y="262" width="250" height="88" rx="10" class="glow o1"/>
-<rect x="290" y="262" width="250" height="88" rx="10" class="glow o2"/>
-<rect x="564" y="262" width="250" height="88" rx="10" class="glow o3"/>
-<rect x="564" y="414" width="250" height="88" rx="10" class="glow o4"/>
-<rect x="16" y="414" width="250" height="88" rx="10" class="glow o5"/>
-<rect x="16" y="542" width="250" height="88" rx="10" class="glow o6"/>
-<rect x="290" y="542" width="250" height="88" rx="10" class="glow o7"/>
-<rect x="564" y="542" width="250" height="88" rx="10" class="glow o8"/>
-<circle r="5" class="dot e1"/>
-<circle r="5" class="dot e2"/>
-<circle r="5" class="dot e3"/>
-<circle r="5" class="dot e4"/>
-<circle r="5" class="dot e9"/>
-<circle r="5" class="dot e5"/>
-<circle r="5" class="dot e6"/>
-<circle r="5" class="dot e7"/>
-<circle r="5" class="dot e8"/>
+<svg xmlns="http://www.w3.org/2000/svg" width="830" height="604" viewBox="0 0 830 604" role="img" aria-label="Three switches must be on. Claude prepares the bill, you say yes to the store and total, and Claude orders once. The order is placed, not ordered, or unclear; an unclear one puts that store on hold until you check and Claude records it."><style>:root{--page:#ffffff;--card:#ffffff;--edge:#d1d9e0;--ink:#1f2328;--quiet:#59636e;--line:#6e7781;--shade:#1f23280f;--soft:#eaeef2;--net-t:#f6f8fa;--net-e:#d1d9e0;--net-i:#59636e;--net-s:#6e7781;--you-t:#ddf4ff;--you-e:#a5d8ff;--you-i:#0969da;--you-s:#0969da;--cl-t:#fff1e5;--cl-e:#ffcfa3;--cl-i:#bc4c00;--cl-s:#d4622a;--wo-t:#d9f5f1;--wo-e:#8bd6cc;--wo-i:#0b6660;--wo-s:#0d857c;--sv-t:#fbefff;--sv-e:#e2c5ff;--sv-i:#8250df;--sv-s:#8250df;--ok-t:#e6fbeb;--ok-e:#9fe3b0;--ok-i:#1a7f37;--ok-s:#1f883d;--wa-t:#fff8d6;--wa-e:#ecd47e;--wa-i:#7d4e00;--wa-s:#bf8700}@media (prefers-color-scheme:dark){:root{--page:#0d1117;--card:#0d1117;--edge:#3d444d;--ink:#f0f6fc;--quiet:#9198a1;--line:#7d8590;--shade:#00000000;--soft:#212830;--net-t:#151b23;--net-e:#3d444d;--net-i:#9198a1;--net-s:#656c76;--you-t:#121d2f;--you-e:#25487a;--you-i:#79c0ff;--you-s:#1f6feb;--cl-t:#241810;--cl-e:#70401d;--cl-i:#ffa657;--cl-s:#bd561d;--wo-t:#0b2321;--wo-e:#1d5a54;--wo-i:#5fd6c9;--wo-s:#127a71;--sv-t:#1d1530;--sv-e:#4b3480;--sv-i:#d2a8ff;--sv-s:#8957e5;--ok-t:#11231a;--ok-e:#245c35;--ok-i:#56d364;--ok-s:#238636;--wa-t:#211b0c;--wa-e:#5f4a14;--wa-i:#e3b341;--wa-s:#9e6a03}}
+.f-title{font:700 22px -apple-system, BlinkMacSystemFont, "Segoe UI", "Noto Sans", Helvetica, Arial, sans-serif}.f-sub{font:500 14px -apple-system, BlinkMacSystemFont, "Segoe UI", "Noto Sans", Helvetica, Arial, sans-serif}.f-h{font:650 15px -apple-system, BlinkMacSystemFont, "Segoe UI", "Noto Sans", Helvetica, Arial, sans-serif}.f-b{font:600 13px -apple-system, BlinkMacSystemFont, "Segoe UI", "Noto Sans", Helvetica, Arial, sans-serif}.f-p{font:400 13px -apple-system, BlinkMacSystemFont, "Segoe UI", "Noto Sans", Helvetica, Arial, sans-serif}.f-s{font:400 12px -apple-system, BlinkMacSystemFont, "Segoe UI", "Noto Sans", Helvetica, Arial, sans-serif}.f-sb{font:600 12px -apple-system, BlinkMacSystemFont, "Segoe UI", "Noto Sans", Helvetica, Arial, sans-serif}.f-total{font:700 16px -apple-system, BlinkMacSystemFont, "Segoe UI", "Noto Sans", Helvetica, Arial, sans-serif}.f-m{font:600 13px ui-monospace, SFMono-Regular, "SF Mono", Menlo, Consolas, monospace}.f-ms{font:500 12px ui-monospace, SFMono-Regular, "SF Mono", Menlo, Consolas, monospace}.c-ink{fill:var(--ink)}.c-quiet{fill:var(--quiet)}.c-white{fill:#fff}.s-white{stroke:#fff}.page{fill:var(--page);stroke:var(--edge)}.card{fill:var(--card);stroke:var(--edge)}.shade{fill:var(--shade)}.soft{fill:var(--soft)}.on-page{fill:var(--page)}
+.t-net{fill:var(--net-t);stroke:var(--net-e)}.c-net{fill:var(--net-i)}.s-net{stroke:var(--net-i)}.b-net{fill:var(--net-s)}.l-net{stroke:var(--net-s)}.t-you{fill:var(--you-t);stroke:var(--you-e)}.c-you{fill:var(--you-i)}.s-you{stroke:var(--you-i)}.b-you{fill:var(--you-s)}.l-you{stroke:var(--you-s)}.t-cl{fill:var(--cl-t);stroke:var(--cl-e)}.c-cl{fill:var(--cl-i)}.s-cl{stroke:var(--cl-i)}.b-cl{fill:var(--cl-s)}.l-cl{stroke:var(--cl-s)}.t-wo{fill:var(--wo-t);stroke:var(--wo-e)}.c-wo{fill:var(--wo-i)}.s-wo{stroke:var(--wo-i)}.b-wo{fill:var(--wo-s)}.l-wo{stroke:var(--wo-s)}.t-sv{fill:var(--sv-t);stroke:var(--sv-e)}.c-sv{fill:var(--sv-i)}.s-sv{stroke:var(--sv-i)}.b-sv{fill:var(--sv-s)}.l-sv{stroke:var(--sv-s)}.t-ok{fill:var(--ok-t);stroke:var(--ok-e)}.c-ok{fill:var(--ok-i)}.s-ok{stroke:var(--ok-i)}.b-ok{fill:var(--ok-s)}.l-ok{stroke:var(--ok-s)}.t-wa{fill:var(--wa-t);stroke:var(--wa-e)}.c-wa{fill:var(--wa-i)}.s-wa{stroke:var(--wa-i)}.b-wa{fill:var(--wa-s)}.l-wa{stroke:var(--wa-s)}
+.i{fill:none;stroke-width:1.8;stroke-linecap:round;stroke-linejoin:round}.rule{stroke:var(--edge);fill:none}.ln{fill:none;stroke:var(--line);stroke-width:1.4;stroke-linecap:round;stroke-linejoin:round}.dash{stroke-dasharray:5 4}.hot{fill:none;stroke-width:2.4;stroke-linecap:round;stroke-linejoin:round}.ring{fill:none;stroke-width:2.2}.halo{opacity:.2}.road{stroke:var(--ok-e);stroke-width:3;stroke-linecap:round;stroke-dasharray:1 8;fill:none}
+.off{opacity:0}.a{animation-duration:30s;animation-iteration-count:infinite;animation-timing-function:linear}
+@keyframes k0{0%,5%{opacity:1;transform:none}6.33%{opacity:0;transform:none}6.5%,7.33%{opacity:0;transform:none}8.67%,100%{opacity:1;transform:none}}@keyframes k1{0%,5%{transform:none}6.33%,7.33%{transform:translateX(-14px)}8.67%,100%{transform:none}}@keyframes k2{0%,5%{opacity:1;transform:none}6.33%{opacity:0;transform:none}6.5%,9%{opacity:0;transform:none}10.33%,100%{opacity:1;transform:none}}@keyframes k3{0%,5%{transform:none}6.33%,9%{transform:translateX(-14px)}10.33%,100%{transform:none}}@keyframes k4{0%,5%{opacity:1;transform:none}6.33%{opacity:0;transform:none}6.5%,10.67%{opacity:0;transform:none}12%,100%{opacity:1;transform:none}}@keyframes k5{0%,5%{transform:none}6.33%,10.67%{transform:translateX(-14px)}12%,100%{transform:none}}@keyframes k6{0%,12.33%{opacity:0}13%,15.5%{opacity:1}16.17%,100%{opacity:0}}@keyframes k7{0%,15%{opacity:0;stroke-dashoffset:22}15.07%{opacity:1;stroke-dashoffset:22}16.17%,17.83%{opacity:1;stroke-dashoffset:0}18.83%,100%{opacity:0;stroke-dashoffset:0}}@keyframes k8{0%,15%{transform:translate(270px,291px);opacity:0}15.1%{transform:translate(270px,291px);opacity:1}16.17%{transform:translate(292px,291px);opacity:1}16.83%,100%{transform:translate(292px,291px);opacity:0}}@keyframes k9{0%,16.17%{opacity:0}16.83%,19.33%{opacity:1}20%,100%{opacity:0}}@keyframes k10{0%,18.83%{opacity:0;stroke-dashoffset:22}18.9%{opacity:1;stroke-dashoffset:22}20%,21.67%{opacity:1;stroke-dashoffset:0}22.67%,100%{opacity:0;stroke-dashoffset:0}}@keyframes k11{0%,18.83%{transform:translate(538px,291px);opacity:0}18.93%{transform:translate(538px,291px);opacity:1}20%{transform:translate(560px,291px);opacity:1}20.67%,100%{transform:translate(560px,291px);opacity:0}}@keyframes k12{0%,20%{opacity:0}20.67%,22.83%{opacity:1}23.5%,100%{opacity:0}}@keyframes k13{0%,22.33%{opacity:0;stroke-dashoffset:52}22.4%{opacity:1;stroke-dashoffset:52}24%,25.67%{opacity:1;stroke-dashoffset:0}26.67%,100%{opacity:0;stroke-dashoffset:0}}@keyframes k14{0%,22.33%{transform:translate(683px,334px);opacity:0}22.43%{transform:translate(683px,334px);opacity:1}24%{transform:translate(683px,386px);opacity:1}24.67%,100%{transform:translate(683px,386px);opacity:0}}@keyframes k15{0%,24%{opacity:0}24.67%,28.17%{opacity:1}28.83%,100%{opacity:0}}@keyframes k16{0%,12.33%{opacity:0}13%,29%{opacity:1}29.67%,100%{opacity:0}}@keyframes k17{0%,30%{opacity:0}30.67%,32.83%{opacity:1}33.5%,100%{opacity:0}}@keyframes k18{0%,32.33%{opacity:0;stroke-dashoffset:106.1}32.4%{opacity:1;stroke-dashoffset:106.1}34.33%,36%{opacity:1;stroke-dashoffset:0}37%,100%{opacity:0;stroke-dashoffset:0}}@keyframes k19{0%,32.33%{transform:translate(683px,248px);opacity:0}32.43%{transform:translate(683px,248px);opacity:1}32.85%{transform:translate(683px,225px);opacity:1}32.97%{transform:translate(680.8px,218.3px);opacity:1}33.1%{transform:translate(674px,216px);opacity:1}34.33%{transform:translate(605.1px,216px);opacity:1}35%,100%{transform:translate(605.1px,216px);opacity:0}}@keyframes k20{0%,34.33%{opacity:0}35%,37%{opacity:1}37.67%,100%{opacity:0}}@keyframes k21{0%,37.67%{opacity:0;stroke-dashoffset:106.1}37.73%{opacity:1;stroke-dashoffset:106.1}39.67%,41.33%{opacity:1;stroke-dashoffset:0}42.33%,100%{opacity:0;stroke-dashoffset:0}}@keyframes k22{0%,37.67%{transform:translate(224.9px,216px);opacity:0}37.77%{transform:translate(224.9px,216px);opacity:1}39%{transform:translate(156px,216px);opacity:1}39.13%{transform:translate(149.3px,218.3px);opacity:1}39.25%{transform:translate(147px,225px);opacity:1}39.67%{transform:translate(147px,248px);opacity:1}40.33%,100%{transform:translate(147px,248px);opacity:0}}@keyframes k23{0%,39.67%{opacity:0}40.33%,42.83%{opacity:1}43.5%,100%{opacity:0}}@keyframes k24{0%,42.33%{opacity:0;stroke-dashoffset:22}42.4%{opacity:1;stroke-dashoffset:22}43.5%,45.17%{opacity:1;stroke-dashoffset:0}46.17%,100%{opacity:0;stroke-dashoffset:0}}@keyframes k25{0%,42.33%{transform:translate(270px,291px);opacity:0}42.43%{transform:translate(270px,291px);opacity:1}43.5%{transform:translate(292px,291px);opacity:1}44.17%,100%{transform:translate(292px,291px);opacity:0}}@keyframes k26{0%,43.5%{opacity:0}44.17%,46.67%{opacity:1}47.33%,100%{opacity:0}}@keyframes k27{0%,30%{opacity:0}30.67%,47.5%{opacity:1}48.17%,100%{opacity:0}}@keyframes k28{0%,48.5%{opacity:0}49.17%,51.33%{opacity:1}52%,100%{opacity:0}}@keyframes k29{0%,50.83%{opacity:0;stroke-dashoffset:312.5}50.9%{opacity:1;stroke-dashoffset:312.5}53.83%,55.5%{opacity:1;stroke-dashoffset:0}56.5%,100%{opacity:0;stroke-dashoffset:0}}@keyframes k30{0%,50.83%{transform:translate(683px,334px);opacity:0}50.93%{transform:translate(683px,334px);opacity:1}51.09%{transform:translate(683px,351px);opacity:1}51.16%{transform:translate(680.8px,357.8px);opacity:1}51.22%{transform:translate(674px,360px);opacity:1}53.54%{transform:translate(424px,360px);opacity:1}53.61%{transform:translate(417.3px,362.3px);opacity:1}53.68%{transform:translate(415px,369px);opacity:1}53.83%{transform:translate(415px,386px);opacity:1}54.5%,100%{transform:translate(415px,386px);opacity:0}}@keyframes k31{0%,53.83%{opacity:0}54.5%,58.33%{opacity:1}59%,100%{opacity:0}}@keyframes k32{0%,48.5%{opacity:0}49.17%,59.17%{opacity:1}59.83%,100%{opacity:0}}@keyframes k33{0%,60.17%{opacity:0}60.83%,63%{opacity:1}63.67%,100%{opacity:0}}@keyframes k34{0%,62.5%{opacity:0;stroke-dashoffset:580.5}62.57%{opacity:1;stroke-dashoffset:580.5}66.83%,68.5%{opacity:1;stroke-dashoffset:0}69.5%,100%{opacity:0;stroke-dashoffset:0}}@keyframes k35{0%,62.5%{transform:translate(683px,334px);opacity:0}62.6%{transform:translate(683px,334px);opacity:1}62.72%{transform:translate(683px,351px);opacity:1}62.78%{transform:translate(680.8px,357.8px);opacity:1}62.83%{transform:translate(674px,360px);opacity:1}66.61%{transform:translate(156px,360px);opacity:1}66.66%{transform:translate(149.3px,362.3px);opacity:1}66.71%{transform:translate(147px,369px);opacity:1}66.83%{transform:translate(147px,386px);opacity:1}67.5%,100%{transform:translate(147px,386px);opacity:0}}@keyframes k36{0%,66.83%{opacity:0}67.5%,71.33%{opacity:1}72%,100%{opacity:0}}@keyframes k37{0%,70.83%{opacity:0;stroke-dashoffset:42}70.9%{opacity:1;stroke-dashoffset:42}72.5%,74.17%{opacity:1;stroke-dashoffset:0}75.17%,100%{opacity:0;stroke-dashoffset:0}}@keyframes k38{0%,70.83%{transform:translate(147px,462px);opacity:0}70.93%{transform:translate(147px,462px);opacity:1}72.5%{transform:translate(147px,504px);opacity:1}73.17%,100%{transform:translate(147px,504px);opacity:0}}@keyframes k39{0%,72.5%{opacity:0}73.17%,77%{opacity:1}77.67%,100%{opacity:0}}@keyframes k40{0%,76.5%{opacity:0;stroke-dashoffset:22}76.57%{opacity:1;stroke-dashoffset:22}77.67%,79.33%{opacity:1;stroke-dashoffset:0}80.33%,100%{opacity:0;stroke-dashoffset:0}}@keyframes k41{0%,76.5%{transform:translate(270px,542px);opacity:0}76.6%{transform:translate(270px,542px);opacity:1}77.67%{transform:translate(292px,542px);opacity:1}78.33%,100%{transform:translate(292px,542px);opacity:0}}@keyframes k42{0%,77.67%{opacity:0}78.33%,81.17%{opacity:1}81.83%,100%{opacity:0}}@keyframes k43{0%,80.67%{opacity:0;stroke-dashoffset:22}80.73%{opacity:1;stroke-dashoffset:22}81.83%,83.5%{opacity:1;stroke-dashoffset:0}84.5%,100%{opacity:0;stroke-dashoffset:0}}@keyframes k44{0%,80.67%{transform:translate(538px,542px);opacity:0}80.77%{transform:translate(538px,542px);opacity:1}81.83%{transform:translate(560px,542px);opacity:1}82.5%,100%{transform:translate(560px,542px);opacity:0}}@keyframes k45{0%,81.83%{opacity:0}82.5%,86.33%{opacity:1}87%,100%{opacity:0}}@keyframes k46{0%,60.17%{opacity:0}60.83%,87.17%{opacity:1}87.83%,100%{opacity:0}}@keyframes k47{0%,11.5%{opacity:1}12.33%,87.83%{opacity:0}88.67%,100%{opacity:1}}
+@media (prefers-reduced-motion:reduce){.a{animation:none}}</style>
+<rect x=".5" y=".5" width="829" height="603" rx="14" class="page"/>
+<rect x="24" y="98" width="782" height="86" rx="14" class="t-net"/>
+<rect x="40" y="87" width="167.3" height="22" rx="11" class="on-page"/>
+<text x="56" y="102.2" textLength="128.5" class="f-sb c-net">Three switches, all on</text>
+<rect x="38" y="119.5" width="243.3" height="52" rx="10" class="shade"/>
+<rect x="38" y="118" width="243.3" height="52" rx="10" class="card"/>
+<text x="52" y="140" textLength="122.5" class="f-b c-ink">The server allows it</text>
+<text x="52" y="156.5" textLength="124.7" class="f-s c-quiet">set by whoever runs it</text>
+<rect x="235.3" y="134" width="34" height="20" rx="10" class="b-net"/>
+<g class="a" style="animation-name:k0">
+<rect x="235.3" y="134" width="34" height="20" rx="10" class="b-sv"/>
+</g>
+<g class="a" style="animation-name:k1"><circle cx="259.3" cy="144" r="7.5" fill="#fff"/></g>
+<rect x="293.3" y="119.5" width="243.3" height="52" rx="10" class="shade"/>
+<rect x="293.3" y="118" width="243.3" height="52" rx="10" class="card"/>
+<text x="307.3" y="140" textLength="84.2" class="f-b c-ink">You turn it on</text>
+<text x="307.3" y="156.5" textLength="126.9" class="f-s c-quiet">for your account alone</text>
+<rect x="490.6" y="134" width="34" height="20" rx="10" class="b-net"/>
+<g class="a" style="animation-name:k2">
+<rect x="490.6" y="134" width="34" height="20" rx="10" class="b-you"/>
+</g>
+<g class="a" style="animation-name:k3"><circle cx="514.6" cy="144" r="7.5" fill="#fff"/></g>
+<rect x="548.6" y="119.5" width="243.3" height="52" rx="10" class="shade"/>
+<rect x="548.6" y="118" width="243.3" height="52" rx="10" class="card"/>
+<text x="562.6" y="140" textLength="88.2" class="f-b c-ink">You set a limit</text>
+<text x="562.6" y="156.5" textLength="162.2" class="f-s c-quiet">the most one order may cost</text>
+<rect x="745.9" y="134" width="34" height="20" rx="10" class="b-net"/>
+<g class="a" style="animation-name:k4">
+<rect x="745.9" y="134" width="34" height="20" rx="10" class="b-you"/>
+</g>
+<g class="a" style="animation-name:k5"><circle cx="769.9" cy="144" r="7.5" fill="#fff"/></g>
+<path d="M70 184L70 248" class="ln "/>
+<path d="M66.4 243.2L70 248L73.6 243.2" class="ln"/>
+<text x="415" y="220" text-anchor="middle" textLength="352.3" class="f-s c-quiet">the basket, a fee, the card or the address changed: start again</text>
+<path d="M683 248L683 225Q683 216 674 216L605.14453125 216" class="ln "/>
+<path d="M224.85546875 216L156 216Q147 216 147 225L147 248" class="ln "/>
+<path d="M143.4 243.2L147 248L150.6 243.2" class="ln"/>
+<path d="M270 291L292 291" class="ln "/>
+<path d="M287.2 287.4L292 291L287.2 294.6" class="ln"/>
+<path d="M538 291L560 291" class="ln "/>
+<path d="M555.2 287.4L560 291L555.2 294.6" class="ln"/>
+<path d="M683 334L683 351Q683 360 674 360L156 360Q147 360 147 369L147 386" class="ln "/>
+<path d="M143.4 381.2L147 386L150.6 381.2" class="ln"/>
+<path d="M415 360L415 386" class="ln "/>
+<path d="M411.4 381.2L415 386L418.6 381.2" class="ln"/>
+<path d="M683 334L683 386" class="ln "/>
+<path d="M679.4 381.2L683 386L686.6 381.2" class="ln"/>
+<path d="M147 462L147 504" class="ln "/>
+<path d="M143.4 499.2L147 504L150.6 499.2" class="ln"/>
+<path d="M270 542L292 542" class="ln "/>
+<path d="M287.2 538.4L292 542L287.2 545.6" class="ln"/>
+<path d="M538 542L560 542" class="ln "/>
+<path d="M555.2 538.4L560 542L555.2 545.6" class="ln"/>
+<rect x="24" y="249.5" width="246" height="86" rx="10" class="shade"/>
+<rect x="24" y="248" width="246" height="86" rx="10" class="card"/>
+<rect x="36" y="276" width="30" height="30" rx="8.4" class="b-cl"/>
+<g transform="translate(41.4 281.4) scale(0.8)" class="i s-white"><path d="M5.6 3.4h12.8v17.2l-2.13-1.6-2.13 1.6-2.14-1.6-2.14 1.6-2.13-1.6-2.13 1.6zM9 8h6M9 12h6"/></g>
+<text x="76" y="279" textLength="104" class="f-b c-ink">Claude prepares</text>
+<text x="76" y="296" textLength="93.9" class="f-ms c-cl">prepare_order</text>
+<text x="76" y="313" textLength="152" class="f-s c-quiet">the bill, good for 5 minutes</text>
+<rect x="292" y="249.5" width="246" height="86" rx="10" class="shade"/>
+<rect x="292" y="248" width="246" height="86" rx="10" class="t-you"/>
+<rect x="304" y="276" width="30" height="30" rx="8.4" class="b-you"/>
+<g transform="translate(309.4 281.4) scale(0.8)" class="i s-white"><circle cx="12" cy="7.8" r="4"/><path d="M4.4 20.4a7.6 7.6 0 0 1 15.2 0"/></g>
+<text x="344" y="279" textLength="73.9" class="f-b c-ink">You say yes</text>
+<text x="344" y="295.5" textLength="111.3" class="f-s c-quiet">to exactly this store</text>
+<text x="344" y="312" textLength="117.4" class="f-s c-quiet">and exactly this total</text>
+<rect x="560" y="249.5" width="246" height="86" rx="10" class="shade"/>
+<rect x="560" y="248" width="246" height="86" rx="10" class="card"/>
+<rect x="572" y="276" width="30" height="30" rx="8.4" class="b-cl"/>
+<g transform="translate(577.4 281.4) scale(0.8)" class="i s-white"><path d="M20.6 3.4L3.4 10.2l6.8 3.6 3.6 6.8zM10.2 13.8l4.4-4.4"/></g>
+<text x="612" y="279" textLength="88.7" class="f-b c-ink">Claude orders</text>
+<text x="612" y="296" textLength="79.5" class="f-ms c-cl">place_order</text>
+<text x="612" y="313" textLength="157.3" class="f-s c-quiet">sent once, never tried again</text>
+<rect x="24" y="387.5" width="246" height="76" rx="10" class="shade"/>
+<rect x="24" y="386" width="246" height="76" rx="10" class="t-wa"/>
+<rect x="36" y="409" width="30" height="30" rx="8.4" class="b-wa"/>
+<g transform="translate(41.4 414.4) scale(0.8)" class="i s-white"><path d="M8.6 9a3.5 3.5 0 1 1 5 3.2c-1 .5-1.6 1.2-1.6 2.5M12 18.4h.01"/></g>
+<text x="76" y="412" textLength="49" class="f-b c-ink">Unclear</text>
+<text x="76" y="428.5" textLength="159.5" class="f-s c-quiet">Wolt never confirmed it: this</text>
+<text x="76" y="445" textLength="139.1" class="f-s c-quiet">store alone goes on hold</text>
+<rect x="292" y="387.5" width="246" height="76" rx="10" class="shade"/>
+<rect x="292" y="386" width="246" height="76" rx="10" class="card"/>
+<rect x="304" y="409" width="30" height="30" rx="8.4" class="b-net"/>
+<g transform="translate(309.4 414.4) scale(0.8)" class="i s-white"><path d="M6.8 6.8l10.4 10.4M17.2 6.8L6.8 17.2"/></g>
+<text x="344" y="412" textLength="76" class="f-b c-ink">Not ordered</text>
+<text x="344" y="428.5" textLength="167.1" class="f-s c-quiet">Claude tells you why; you can</text>
+<text x="344" y="445" textLength="119.1" class="f-s c-quiet">finish in the Wolt app</text>
+<rect x="560" y="387.5" width="246" height="76" rx="10" class="shade"/>
+<rect x="560" y="386" width="246" height="76" rx="10" class="t-ok"/>
+<rect x="572" y="409" width="30" height="30" rx="8.4" class="b-ok"/>
+<g transform="translate(577.4 414.4) scale(0.8)" class="i s-white"><path d="M5.2 12.6l4.4 4.4 9.2-9.8"/></g>
+<text x="612" y="412" textLength="42.8" class="f-b c-ink">Placed</text>
+<text x="612" y="428.5" textLength="134.4" class="f-s c-quiet">Claude tells you when it</text>
+<text x="612" y="445" textLength="146.8" class="f-s c-quiet">arrives and how to track it</text>
+<rect x="24" y="505.5" width="246" height="76" rx="10" class="shade"/>
+<rect x="24" y="504" width="246" height="76" rx="10" class="t-you"/>
+<rect x="36" y="527" width="30" height="30" rx="8.4" class="b-you"/>
+<g transform="translate(41.4 532.4) scale(0.8)" class="i s-white"><path d="M2.8 12c4.6-7.2 13.8-7.2 18.4 0-4.6 7.2-13.8 7.2-18.4 0z"/><circle cx="12" cy="12" r="2.7"/></g>
+<text x="76" y="530" textLength="64.8" class="f-b c-ink">You check</text>
+<text x="76" y="546.5" textLength="164" class="f-s c-quiet">in the Wolt app, while Claude</text>
+<text x="76" y="563" textLength="148.2" class="f-s c-quiet">looks at your order history</text>
+<rect x="292" y="505.5" width="246" height="76" rx="10" class="shade"/>
+<rect x="292" y="504" width="246" height="76" rx="10" class="card"/>
+<rect x="304" y="527" width="30" height="30" rx="8.4" class="b-cl"/>
+<g transform="translate(309.4 532.4) scale(0.8)" class="i s-white"><path d="M4 20l1-4.2L16.2 4.6l3.2 3.2L8.2 19zM14 6.8l3.2 3.2"/></g>
+<text x="344" y="530" textLength="108.1" class="f-b c-ink">Claude records it</text>
+<text x="344" y="547" textLength="93.9" class="f-ms c-cl">resolve_order</text>
+<text x="344" y="564" textLength="84.8" class="f-s c-quiet">ordered, or not</text>
+<rect x="560" y="505.5" width="246" height="76" rx="10" class="shade"/>
+<rect x="560" y="504" width="246" height="76" rx="10" class="card"/>
+<rect x="572" y="527" width="30" height="30" rx="8.4" class="b-ok"/>
+<g transform="translate(577.4 532.4) scale(0.8)" class="i s-white"><path d="M4.6 4h14.8l1.4 5.2a2.93 2.93 0 0 1-5.87 0 2.93 2.93 0 0 1-5.86 0 2.93 2.93 0 0 1-5.87 0zM5 12.6V20h14v-7.4M10 20v-4.6h4V20"/></g>
+<text x="612" y="538.3" textLength="140.5" class="f-b c-ink">The store is free again</text>
+<text x="612" y="554.8" textLength="110.6" class="f-s c-quiet">you can order there</text>
+<text x="24" y="40" textLength="442" class="f-title c-ink">Claude orders after your yes, and only once</text>
+<g class="a" style="animation-name:k47">
+<text x="24" y="63" textLength="273.5" class="f-sub c-quiet">Real money, so three switches come first.</text>
+</g>
+<g class="a off" style="animation-name:k6">
+<rect x="23" y="247" width="248" height="88" rx="11" class="ring l-cl"/>
+</g>
+<path d="M270 291L292 291" stroke-dasharray="22" class="a off hot l-cl" style="animation-name:k7"/>
+<g class="a off" style="animation-name:k8"><circle r="9" class="b-cl halo"/><circle r="4.5" class="b-cl"/></g>
+<g class="a off" style="animation-name:k9">
+<rect x="291" y="247" width="248" height="88" rx="11" class="ring l-you"/>
+</g>
+<path d="M538 291L560 291" stroke-dasharray="22" class="a off hot l-you" style="animation-name:k10"/>
+<g class="a off" style="animation-name:k11"><circle r="9" class="b-you halo"/><circle r="4.5" class="b-you"/></g>
+<g class="a off" style="animation-name:k12">
+<rect x="559" y="247" width="248" height="88" rx="11" class="ring l-cl"/>
+</g>
+<path d="M683 334L683 386" stroke-dasharray="52" class="a off hot l-ok" style="animation-name:k13"/>
+<g class="a off" style="animation-name:k14"><circle r="9" class="b-ok halo"/><circle r="4.5" class="b-ok"/></g>
+<g class="a off" style="animation-name:k15">
+<rect x="559" y="385" width="248" height="78" rx="11" class="ring l-ok"/>
+</g>
+<g class="a off" style="animation-name:k16">
+<text x="24" y="63" textLength="294.8" class="f-sub c-ok">The usual case: you say yes, and it is placed.</text>
+</g>
+<g class="a off" style="animation-name:k17">
+<rect x="559" y="247" width="248" height="88" rx="11" class="ring l-cl"/>
+</g>
+<path d="M683 248L683 225Q683 216 674 216L605.14453125 216" stroke-dasharray="106.1" class="a off hot l-cl" style="animation-name:k18"/>
+<g class="a off" style="animation-name:k19"><circle r="9" class="b-cl halo"/><circle r="4.5" class="b-cl"/></g>
+<g class="a off" style="animation-name:k20">
+<text x="415" y="220" text-anchor="middle" textLength="352.3" class="f-s c-cl">the basket, a fee, the card or the address changed: start again</text>
+</g>
+<path d="M224.85546875 216L156 216Q147 216 147 225L147 248" stroke-dasharray="106.1" class="a off hot l-cl" style="animation-name:k21"/>
+<g class="a off" style="animation-name:k22"><circle r="9" class="b-cl halo"/><circle r="4.5" class="b-cl"/></g>
+<g class="a off" style="animation-name:k23">
+<rect x="23" y="247" width="248" height="88" rx="11" class="ring l-cl"/>
+</g>
+<path d="M270 291L292 291" stroke-dasharray="22" class="a off hot l-cl" style="animation-name:k24"/>
+<g class="a off" style="animation-name:k25"><circle r="9" class="b-cl halo"/><circle r="4.5" class="b-cl"/></g>
+<g class="a off" style="animation-name:k26">
+<rect x="291" y="247" width="248" height="88" rx="11" class="ring l-you"/>
+</g>
+<g class="a off" style="animation-name:k27">
+<text x="24" y="63" textLength="430.8" class="f-sub c-cl">Something changed: nothing is ordered, and you see the new bill.</text>
+</g>
+<g class="a off" style="animation-name:k28">
+<rect x="559" y="247" width="248" height="88" rx="11" class="ring l-cl"/>
+</g>
+<path d="M683 334L683 351Q683 360 674 360L424 360Q415 360 415 369L415 386" stroke-dasharray="312.5" class="a off hot l-net" style="animation-name:k29"/>
+<g class="a off" style="animation-name:k30"><circle r="9" class="b-net halo"/><circle r="4.5" class="b-net"/></g>
+<g class="a off" style="animation-name:k31">
+<rect x="291" y="385" width="248" height="78" rx="11" class="ring l-net"/>
+</g>
+<g class="a off" style="animation-name:k32">
+<text x="24" y="63" textLength="227.8" class="f-sub c-net">Wolt refuses it: nothing is ordered.</text>
+</g>
+<g class="a off" style="animation-name:k33">
+<rect x="559" y="247" width="248" height="88" rx="11" class="ring l-cl"/>
+</g>
+<path d="M683 334L683 351Q683 360 674 360L156 360Q147 360 147 369L147 386" stroke-dasharray="580.5" class="a off hot l-wa" style="animation-name:k34"/>
+<g class="a off" style="animation-name:k35"><circle r="9" class="b-wa halo"/><circle r="4.5" class="b-wa"/></g>
+<g class="a off" style="animation-name:k36">
+<rect x="23" y="385" width="248" height="78" rx="11" class="ring l-wa"/>
+</g>
+<path d="M147 462L147 504" stroke-dasharray="42" class="a off hot l-wa" style="animation-name:k37"/>
+<g class="a off" style="animation-name:k38"><circle r="9" class="b-wa halo"/><circle r="4.5" class="b-wa"/></g>
+<g class="a off" style="animation-name:k39">
+<rect x="23" y="503" width="248" height="78" rx="11" class="ring l-you"/>
+</g>
+<path d="M270 542L292 542" stroke-dasharray="22" class="a off hot l-you" style="animation-name:k40"/>
+<g class="a off" style="animation-name:k41"><circle r="9" class="b-you halo"/><circle r="4.5" class="b-you"/></g>
+<g class="a off" style="animation-name:k42">
+<rect x="291" y="503" width="248" height="78" rx="11" class="ring l-cl"/>
+</g>
+<path d="M538 542L560 542" stroke-dasharray="22" class="a off hot l-cl" style="animation-name:k43"/>
+<g class="a off" style="animation-name:k44"><circle r="9" class="b-cl halo"/><circle r="4.5" class="b-cl"/></g>
+<g class="a off" style="animation-name:k45">
+<rect x="559" y="503" width="248" height="78" rx="11" class="ring l-ok"/>
+</g>
+<g class="a off" style="animation-name:k46">
+<text x="24" y="63" textLength="383.1" class="f-sub c-wa">No clear answer: Claude never tries again. You check first.</text>
+</g>
 </svg>

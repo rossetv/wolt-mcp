@@ -2,7 +2,7 @@
 
 For claude.ai, your phone, or several people. You need a machine with Docker, and a domain on Cloudflare.
 
-<p align="center"><img src="hosting.svg" alt="Your browser and Claude both pass Cloudflare Access to reach wolt-mcp on your host: the browser at / to link Wolt, Claude at /mcp to shop." width="830"></p>
+<p align="center"><img src="hosting.svg" alt="Your browser and Claude both pass Cloudflare Access to reach wolt-mcp on your host: the browser at / to link Wolt, whose sign-in is kept encrypted, and Claude at /mcp to shop." width="830"></p>
 
 ## Install
 
