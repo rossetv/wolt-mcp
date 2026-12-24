@@ -2,7 +2,7 @@
 
 Claude does your [Wolt](https://wolt.com) shopping, from groceries to restaurant dishes. You say what you need, it fills your basket, you pay.
 
-<p align="center"><img src="docs/how-it-works.svg" alt="You ask Claude for carbonara. Claude finds a store that delivers and fills your Wolt basket with the exact bill. You pay in the Wolt app, or let Claude order." width="830"></p>
+<p align="center"><img src="docs/how-it-works.svg" alt="You ask Claude for carbonara. It compares two stores that deliver, fills your Wolt basket and shows the bill. You pay in the Wolt app, or let Claude order, and the groceries come." width="830"></p>
 
 > [!WARNING]
 > **Unofficial.** It uses Wolt's private web API, which can change without notice. Wolt's terms forbid automated

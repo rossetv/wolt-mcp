@@ -1,136 +1,237 @@
-<svg xmlns="http://www.w3.org/2000/svg" width="830" height="512" viewBox="0 0 830 512" role="img" aria-label="A request goes down through the packages: access checks the sign-in, mcp or site answers, order, shop, images and accounts do the work, wolt and vault are the only ways out to Wolt and to disk.">
-<style>
-svg { --bg:#ffffff; --sub:#f6f8fa; --box:#ffffff; --you:#ddf4ff; --bd:#d1d9e0; --acc:#0969da; --tx:#1f2328; --qt:#59636e; --ln:#6e7781; --ok:#1a7f37; --bad:#cf222e; --warn:#9a6700 }
-@media (prefers-color-scheme: dark) { svg { --bg:#0d1117; --sub:#151b23; --box:#0d1117; --you:#121d2f; --bd:#3d444d; --acc:#4493f8; --tx:#f0f6fc; --qt:#9198a1; --ln:#7d8590; --ok:#3fb950; --bad:#f85149; --warn:#d29922 } }
-text { font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Helvetica, Arial, sans-serif }
-.mono { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace }
-.tx { fill:var(--tx) } .qt { fill:var(--qt) } .acc { fill:var(--acc) } .okt { fill:var(--ok) } .badt { fill:var(--bad) } .warnt { fill:var(--warn) }
-.bg { fill:var(--bg) } .box { fill:var(--box); stroke:var(--bd) } .sub { fill:var(--sub); stroke:var(--bd) }
-.you { fill:var(--you); stroke:var(--acc) } .opt { fill:var(--box); stroke:var(--ln); stroke-dasharray:4 4 }
-.tab { fill:var(--bg); stroke:var(--bd) } .tabyou { fill:var(--bg); stroke:var(--acc) }
-.okb { fill:var(--box); stroke:var(--ok) } .badb { fill:var(--box); stroke:var(--bad) } .warnb { fill:var(--box); stroke:var(--warn) }
-.ln { stroke:var(--ln); stroke-width:1.3; fill:none; stroke-linecap:round; stroke-linejoin:round } .dash { stroke-dasharray:4 4 }
-.rule { stroke:var(--bd); fill:none } .ic { stroke:var(--qt); stroke-width:1.4; fill:none; stroke-linecap:round; stroke-linejoin:round }
-.dot { fill:var(--acc); opacity:0 } .glow { fill:none; stroke:var(--acc); stroke-width:2.2; opacity:0 } .cap { opacity:0 }
-@keyframes k0 { 0% { opacity:0 } 1.4300000000000002% { opacity:0 } 3.5700000000000003% { opacity:1 } 7.859999999999999% { opacity:1 } 10% { opacity:0 } 100% { opacity:0 } }
-.k0 { animation:k0 14s linear infinite }
-@keyframes k1 { 0% { opacity:0 } 12.86% { opacity:0 } 15% { opacity:1 } 19.29% { opacity:1 } 21.43% { opacity:0 } 64.28999999999999% { opacity:0 } 66.42999999999999% { opacity:1 } 70.71000000000001% { opacity:1 } 72.86% { opacity:0 } 100% { opacity:0 } }
-.k1 { animation:k1 14s linear infinite }
-@keyframes k2 { 0% { opacity:0 } 24.29% { opacity:0 } 26.43% { opacity:1 } 29.29% { opacity:1 } 31.43% { opacity:0 } 100% { opacity:0 } }
-.k2 { animation:k2 14s linear infinite }
-@keyframes k3 { 0% { opacity:0 } 34.29% { opacity:0 } 36.43% { opacity:1 } 39.29% { opacity:1 } 41.43% { opacity:0 } 100% { opacity:0 } }
-.k3 { animation:k3 14s linear infinite }
-@keyframes k4 { 0% { opacity:0 } 44.29% { opacity:0 } 46.43% { opacity:1 } 49.29% { opacity:1 } 51.42999999999999% { opacity:0 } 100% { opacity:0 } }
-.k4 { animation:k4 14s linear infinite }
-@keyframes k5 { 0% { opacity:0 } 54.29% { opacity:0 } 56.42999999999999% { opacity:1 } 59.29% { opacity:1 } 61.42999999999999% { opacity:0 } 100% { opacity:0 } }
-.k5 { animation:k5 14s linear infinite }
-@keyframes k6 { 0% { opacity:0 } 75.71000000000001% { opacity:0 } 77.86% { opacity:1 } 80.71000000000001% { opacity:1 } 82.86% { opacity:0 } 100% { opacity:0 } }
-.k6 { animation:k6 14s linear infinite }
-@keyframes k7 { 0% { opacity:0 } 85.71000000000001% { opacity:0 } 87.86% { opacity:1 } 89.28999999999999% { opacity:1 } 91.42999999999999% { opacity:0 } 100% { opacity:0 } }
-.k7 { animation:k7 14s linear infinite }
-@keyframes k8 { 0% { opacity:0 } 92.86% { opacity:0 } 95% { opacity:1 } 96.42999999999999% { opacity:1 } 98.57000000000001% { opacity:0 } 100% { opacity:0 } }
-.k8 { animation:k8 14s linear infinite }
-@keyframes j1 { 0%, 7.140000000000001% { transform:translate(266px,120px); opacity:0 } 9.290000000000001% { transform:translate(266px,120px); opacity:1 } 12.86% { transform:translate(266px,144px); opacity:1 } 15%, 100% { transform:translate(266px,144px); opacity:0 } }
-.j1 { animation:j1 14s linear infinite }
-@keyframes j2 { 0%, 18.57% { transform:translate(266px,206px); opacity:0 } 20.71% { transform:translate(266px,206px); opacity:1 } 24.29% { transform:translate(266px,230px); opacity:1 } 26.43%, 100% { transform:translate(266px,230px); opacity:0 } }
-.j2 { animation:j2 14s linear infinite }
-@keyframes j3 { 0%, 28.57% { transform:translate(280px,292px); opacity:0 } 30.71% { transform:translate(280px,292px); opacity:1 } 34.29% { transform:translate(280px,316px); opacity:1 } 36.43%, 100% { transform:translate(280px,316px); opacity:0 } }
-.j3 { animation:j3 14s linear infinite }
-@keyframes j4 { 0%, 38.57% { transform:translate(280px,378px); opacity:0 } 40.71% { transform:translate(280px,378px); opacity:1 } 44.29% { transform:translate(280px,402px); opacity:1 } 46.43%, 100% { transform:translate(280px,402px); opacity:0 } }
-.j4 { animation:j4 14s linear infinite }
-@keyframes j5 { 0%, 58.57000000000001% { transform:translate(677px,120px); opacity:0 } 60.71% { transform:translate(677px,120px); opacity:1 } 64.28999999999999% { transform:translate(677px,144px); opacity:1 } 66.42999999999999%, 100% { transform:translate(677px,144px); opacity:0 } }
-.j5 { animation:j5 14s linear infinite }
-@keyframes j6 { 0%, 70% { transform:translate(677px,206px); opacity:0 } 72.14% { transform:translate(677px,206px); opacity:1 } 75.71000000000001% { transform:translate(677px,230px); opacity:1 } 77.86%, 100% { transform:translate(677px,230px); opacity:0 } }
-.j6 { animation:j6 14s linear infinite }
-@keyframes j7 { 0%, 80% { transform:translate(677px,292px); opacity:0 } 82.14% { transform:translate(677px,292px); opacity:1 } 85.71000000000001% { transform:translate(677px,316px); opacity:1 } 87.86%, 100% { transform:translate(677px,316px); opacity:0 } }
-.j7 { animation:j7 14s linear infinite }
-@keyframes j8 { 0%, 87.86% { transform:translate(677px,378px); opacity:0 } 90% { transform:translate(677px,378px); opacity:1 } 92.86% { transform:translate(677px,402px); opacity:1 } 95%, 100% { transform:translate(677px,402px); opacity:0 } }
-.j8 { animation:j8 14s linear infinite }
-
-@media (prefers-reduced-motion: reduce) { .dot, .glow { animation:none !important; opacity:0 !important } }
-</style>
-<rect x="0" y="0" width="830" height="512" class="bg"/>
-<text x="415" y="34" class="tx" font-size="17" font-weight="600" text-anchor="middle" textLength="386.2" lengthAdjust="spacingAndGlyphs">What happens to a request, package by package</text>
-<rect x="16" y="58" width="500" height="62" rx="10" class="sub"/>
-<text x="266" y="84" class="tx" font-size="13.5" font-weight="600" text-anchor="middle" textLength="45.7" lengthAdjust="spacingAndGlyphs">Claude</text>
-<text x="266" y="104" class="qt" font-size="12.5" font-weight="400" text-anchor="middle" textLength="66" lengthAdjust="spacingAndGlyphs">POST /mcp</text>
-<rect x="540" y="58" width="274" height="62" rx="10" class="sub"/>
-<text x="677" y="84" class="tx" font-size="13.5" font-weight="600" text-anchor="middle" textLength="53.8" lengthAdjust="spacingAndGlyphs">Browser</text>
-<text x="677" y="104" class="qt" font-size="12.5" font-weight="400" text-anchor="middle" textLength="73.6" lengthAdjust="spacingAndGlyphs">the page at /</text>
-<rect x="16" y="144" width="798" height="62" rx="10" class="box"/>
-<text x="415" y="170" class="tx mono" font-size="13.5" font-weight="600" text-anchor="middle" textLength="48.8" lengthAdjust="spacingAndGlyphs">access</text>
-<text x="415" y="190" class="qt" font-size="12.5" font-weight="400" text-anchor="middle" textLength="341" lengthAdjust="spacingAndGlyphs">Is the Cloudflare sign-in genuine, and meant for this door?</text>
-<rect x="16" y="230" width="500" height="62" rx="10" class="box"/>
-<text x="266" y="256" class="tx mono" font-size="13.5" font-weight="600" text-anchor="middle" textLength="24.4" lengthAdjust="spacingAndGlyphs">mcp</text>
-<text x="266" y="276" class="qt" font-size="12.5" font-weight="400" text-anchor="middle" textLength="125.6" lengthAdjust="spacingAndGlyphs">the tools Claude calls</text>
-<rect x="540" y="230" width="274" height="62" rx="10" class="box"/>
-<text x="677" y="256" class="tx mono" font-size="13.5" font-weight="600" text-anchor="middle" textLength="32.5" lengthAdjust="spacingAndGlyphs">site</text>
-<text x="677" y="276" class="qt" font-size="12.5" font-weight="400" text-anchor="middle" textLength="140.2" lengthAdjust="spacingAndGlyphs">link Wolt, choose, opt in</text>
-<rect x="16" y="316" width="164" height="62" rx="10" class="box"/>
-<text x="98" y="342" class="tx mono" font-size="13.5" font-weight="600" text-anchor="middle" textLength="40.6" lengthAdjust="spacingAndGlyphs">order</text>
-<text x="98" y="362" class="qt" font-size="12.5" font-weight="400" text-anchor="middle" textLength="74.8" lengthAdjust="spacingAndGlyphs">place it once</text>
-<rect x="204" y="316" width="152" height="62" rx="10" class="box"/>
-<text x="280" y="342" class="tx mono" font-size="13.5" font-weight="600" text-anchor="middle" textLength="32.5" lengthAdjust="spacingAndGlyphs">shop</text>
-<text x="280" y="362" class="qt" font-size="12.5" font-weight="400" text-anchor="middle" textLength="76" lengthAdjust="spacingAndGlyphs">baskets, bills</text>
-<rect x="380" y="316" width="136" height="62" rx="10" class="box"/>
-<text x="448" y="342" class="tx mono" font-size="13.5" font-weight="600" text-anchor="middle" textLength="48.8" lengthAdjust="spacingAndGlyphs">images</text>
-<text x="448" y="362" class="qt" font-size="12.5" font-weight="400" text-anchor="middle" textLength="76.5" lengthAdjust="spacingAndGlyphs">item pictures</text>
-<rect x="540" y="316" width="274" height="62" rx="10" class="box"/>
-<text x="677" y="342" class="tx mono" font-size="13.5" font-weight="600" text-anchor="middle" textLength="65" lengthAdjust="spacingAndGlyphs">accounts</text>
-<text x="677" y="362" class="qt" font-size="12.5" font-weight="400" text-anchor="middle" textLength="175.7" lengthAdjust="spacingAndGlyphs">people and their Wolt sign-ins</text>
-<rect x="16" y="402" width="340" height="62" rx="10" class="box"/>
-<text x="186" y="428" class="tx mono" font-size="13.5" font-weight="600" text-anchor="middle" textLength="32.5" lengthAdjust="spacingAndGlyphs">wolt</text>
-<text x="186" y="448" class="qt" font-size="12.5" font-weight="400" text-anchor="middle" textLength="195.9" lengthAdjust="spacingAndGlyphs">sends only the requests on its list</text>
-<rect x="380" y="402" width="136" height="62" rx="10" class="sub"/>
-<text x="448" y="428" class="tx" font-size="13.5" font-weight="600" text-anchor="middle" textLength="29.6" lengthAdjust="spacingAndGlyphs">Wolt</text>
-<text x="448" y="448" class="qt" font-size="12.5" font-weight="400" text-anchor="middle" textLength="69.2" lengthAdjust="spacingAndGlyphs">the real one</text>
-<rect x="540" y="402" width="274" height="62" rx="10" class="box"/>
-<text x="677" y="428" class="tx mono" font-size="13.5" font-weight="600" text-anchor="middle" textLength="40.6" lengthAdjust="spacingAndGlyphs">vault</text>
-<text x="677" y="448" class="qt" font-size="12.5" font-weight="400" text-anchor="middle" textLength="174.1" lengthAdjust="spacingAndGlyphs">encrypts every record on disk</text>
-<path d="M266 120 L266 144" class="ln"/>
-<path d="M261.5 138.5 L266 144 L270.5 138.5" class="ln"/>
-<path d="M677 120 L677 144" class="ln"/>
-<path d="M672.5 138.5 L677 144 L681.5 138.5" class="ln"/>
-<path d="M266 206 L266 230" class="ln"/>
-<path d="M261.5 224.5 L266 230 L270.5 224.5" class="ln"/>
-<path d="M677 206 L677 230" class="ln"/>
-<path d="M672.5 224.5 L677 230 L681.5 224.5" class="ln"/>
-<path d="M98 292 L98 316" class="ln"/>
-<path d="M93.5 310.5 L98 316 L102.5 310.5" class="ln"/>
-<path d="M280 292 L280 316" class="ln"/>
-<path d="M275.5 310.5 L280 316 L284.5 310.5" class="ln"/>
-<path d="M448 292 L448 316" class="ln"/>
-<path d="M443.5 310.5 L448 316 L452.5 310.5" class="ln"/>
-<path d="M677 292 L677 316" class="ln"/>
-<path d="M672.5 310.5 L677 316 L681.5 310.5" class="ln"/>
-<path d="M180 347 L204 347" class="ln"/>
-<path d="M198.5 342.5 L204 347 L198.5 351.5" class="ln"/>
-<path d="M98 378 L98 402" class="ln"/>
-<path d="M93.5 396.5 L98 402 L102.5 396.5" class="ln"/>
-<path d="M280 378 L280 402" class="ln"/>
-<path d="M275.5 396.5 L280 402 L284.5 396.5" class="ln"/>
-<path d="M448 378 L448 402" class="ln"/>
-<path d="M443.5 396.5 L448 402 L452.5 396.5" class="ln"/>
-<path d="M677 378 L677 402" class="ln"/>
-<path d="M672.5 396.5 L677 402 L681.5 396.5" class="ln"/>
-<path d="M356 433 L380 433" class="ln"/>
-<path d="M374.5 428.5 L380 433 L374.5 437.5" class="ln"/>
-<text x="415" y="494" class="qt" font-size="12.5" font-weight="400" text-anchor="middle" textLength="629.4" lengthAdjust="spacingAndGlyphs">wire joins them all. cmd/wolt-mcp starts the real thing; cmd/dev starts it with a fake Wolt and a fake Access.</text>
-<rect x="16" y="58" width="500" height="62" rx="10" class="glow k0"/>
-<rect x="16" y="144" width="798" height="62" rx="10" class="glow k1"/>
-<rect x="16" y="230" width="500" height="62" rx="10" class="glow k2"/>
-<rect x="204" y="316" width="152" height="62" rx="10" class="glow k3"/>
-<rect x="16" y="402" width="340" height="62" rx="10" class="glow k4"/>
-<rect x="540" y="58" width="274" height="62" rx="10" class="glow k5"/>
-<rect x="540" y="230" width="274" height="62" rx="10" class="glow k6"/>
-<rect x="540" y="316" width="274" height="62" rx="10" class="glow k7"/>
-<rect x="540" y="402" width="274" height="62" rx="10" class="glow k8"/>
-<circle r="5" class="dot j1"/>
-<circle r="5" class="dot j2"/>
-<circle r="5" class="dot j3"/>
-<circle r="5" class="dot j4"/>
-<circle r="5" class="dot j5"/>
-<circle r="5" class="dot j6"/>
-<circle r="5" class="dot j7"/>
-<circle r="5" class="dot j8"/>
+<svg xmlns="http://www.w3.org/2000/svg" width="830" height="578" viewBox="0 0 830 578" role="img" aria-label="Claude and your browser both pass access. mcp answers Claude and site answers the browser. shop, order and images do the work, accounts keeps people and their Wolt sign-ins, wolt sends requests to Wolt and vault encrypts records on disk."><style>:root{--page:#ffffff;--card:#ffffff;--edge:#d1d9e0;--ink:#1f2328;--quiet:#59636e;--line:#6e7781;--shade:#1f23280f;--soft:#eaeef2;--net-t:#f6f8fa;--net-e:#d1d9e0;--net-i:#59636e;--net-s:#6e7781;--you-t:#ddf4ff;--you-e:#a5d8ff;--you-i:#0969da;--you-s:#0969da;--cl-t:#fff1e5;--cl-e:#ffcfa3;--cl-i:#bc4c00;--cl-s:#d4622a;--wo-t:#d9f5f1;--wo-e:#8bd6cc;--wo-i:#0b6660;--wo-s:#0d857c;--sv-t:#fbefff;--sv-e:#e2c5ff;--sv-i:#8250df;--sv-s:#8250df;--ok-t:#e6fbeb;--ok-e:#9fe3b0;--ok-i:#1a7f37;--ok-s:#1f883d;--wa-t:#fff8d6;--wa-e:#ecd47e;--wa-i:#7d4e00;--wa-s:#bf8700}@media (prefers-color-scheme:dark){:root{--page:#0d1117;--card:#0d1117;--edge:#3d444d;--ink:#f0f6fc;--quiet:#9198a1;--line:#7d8590;--shade:#00000000;--soft:#212830;--net-t:#151b23;--net-e:#3d444d;--net-i:#9198a1;--net-s:#656c76;--you-t:#121d2f;--you-e:#25487a;--you-i:#79c0ff;--you-s:#1f6feb;--cl-t:#241810;--cl-e:#70401d;--cl-i:#ffa657;--cl-s:#bd561d;--wo-t:#0b2321;--wo-e:#1d5a54;--wo-i:#5fd6c9;--wo-s:#127a71;--sv-t:#1d1530;--sv-e:#4b3480;--sv-i:#d2a8ff;--sv-s:#8957e5;--ok-t:#11231a;--ok-e:#245c35;--ok-i:#56d364;--ok-s:#238636;--wa-t:#211b0c;--wa-e:#5f4a14;--wa-i:#e3b341;--wa-s:#9e6a03}}
+.f-title{font:700 22px -apple-system, BlinkMacSystemFont, "Segoe UI", "Noto Sans", Helvetica, Arial, sans-serif}.f-sub{font:500 14px -apple-system, BlinkMacSystemFont, "Segoe UI", "Noto Sans", Helvetica, Arial, sans-serif}.f-h{font:650 15px -apple-system, BlinkMacSystemFont, "Segoe UI", "Noto Sans", Helvetica, Arial, sans-serif}.f-b{font:600 13px -apple-system, BlinkMacSystemFont, "Segoe UI", "Noto Sans", Helvetica, Arial, sans-serif}.f-p{font:400 13px -apple-system, BlinkMacSystemFont, "Segoe UI", "Noto Sans", Helvetica, Arial, sans-serif}.f-s{font:400 12px -apple-system, BlinkMacSystemFont, "Segoe UI", "Noto Sans", Helvetica, Arial, sans-serif}.f-sb{font:600 12px -apple-system, BlinkMacSystemFont, "Segoe UI", "Noto Sans", Helvetica, Arial, sans-serif}.f-total{font:700 16px -apple-system, BlinkMacSystemFont, "Segoe UI", "Noto Sans", Helvetica, Arial, sans-serif}.f-m{font:600 13px ui-monospace, SFMono-Regular, "SF Mono", Menlo, Consolas, monospace}.f-ms{font:500 12px ui-monospace, SFMono-Regular, "SF Mono", Menlo, Consolas, monospace}.c-ink{fill:var(--ink)}.c-quiet{fill:var(--quiet)}.c-white{fill:#fff}.s-white{stroke:#fff}.page{fill:var(--page);stroke:var(--edge)}.card{fill:var(--card);stroke:var(--edge)}.shade{fill:var(--shade)}.soft{fill:var(--soft)}.on-page{fill:var(--page)}
+.t-net{fill:var(--net-t);stroke:var(--net-e)}.c-net{fill:var(--net-i)}.s-net{stroke:var(--net-i)}.b-net{fill:var(--net-s)}.l-net{stroke:var(--net-s)}.t-you{fill:var(--you-t);stroke:var(--you-e)}.c-you{fill:var(--you-i)}.s-you{stroke:var(--you-i)}.b-you{fill:var(--you-s)}.l-you{stroke:var(--you-s)}.t-cl{fill:var(--cl-t);stroke:var(--cl-e)}.c-cl{fill:var(--cl-i)}.s-cl{stroke:var(--cl-i)}.b-cl{fill:var(--cl-s)}.l-cl{stroke:var(--cl-s)}.t-wo{fill:var(--wo-t);stroke:var(--wo-e)}.c-wo{fill:var(--wo-i)}.s-wo{stroke:var(--wo-i)}.b-wo{fill:var(--wo-s)}.l-wo{stroke:var(--wo-s)}.t-sv{fill:var(--sv-t);stroke:var(--sv-e)}.c-sv{fill:var(--sv-i)}.s-sv{stroke:var(--sv-i)}.b-sv{fill:var(--sv-s)}.l-sv{stroke:var(--sv-s)}.t-ok{fill:var(--ok-t);stroke:var(--ok-e)}.c-ok{fill:var(--ok-i)}.s-ok{stroke:var(--ok-i)}.b-ok{fill:var(--ok-s)}.l-ok{stroke:var(--ok-s)}.t-wa{fill:var(--wa-t);stroke:var(--wa-e)}.c-wa{fill:var(--wa-i)}.s-wa{stroke:var(--wa-i)}.b-wa{fill:var(--wa-s)}.l-wa{stroke:var(--wa-s)}
+.i{fill:none;stroke-width:1.8;stroke-linecap:round;stroke-linejoin:round}.rule{stroke:var(--edge);fill:none}.ln{fill:none;stroke:var(--line);stroke-width:1.4;stroke-linecap:round;stroke-linejoin:round}.dash{stroke-dasharray:5 4}.hot{fill:none;stroke-width:2.4;stroke-linecap:round;stroke-linejoin:round}.ring{fill:none;stroke-width:2.2}.halo{opacity:.2}.road{stroke:var(--ok-e);stroke-width:3;stroke-linecap:round;stroke-dasharray:1 8;fill:none}
+.off{opacity:0}.a{animation-duration:26s;animation-iteration-count:infinite;animation-timing-function:linear}
+@keyframes k0{0%,6.92%{opacity:0}7.69%,10%{opacity:1}10.77%,100%{opacity:0}}@keyframes k1{0%,9.42%{opacity:0;stroke-dashoffset:24}9.5%{opacity:1;stroke-dashoffset:24}10.96%,12.88%{opacity:1;stroke-dashoffset:0}14.04%,100%{opacity:0;stroke-dashoffset:0}}@keyframes k2{0%,9.42%{transform:translate(265px,140px);opacity:0}9.54%{transform:translate(265px,140px);opacity:1}10.96%{transform:translate(265px,164px);opacity:1}11.73%,100%{transform:translate(265px,164px);opacity:0}}@keyframes k3{0%,10.96%{opacity:0}11.73%,14.04%{opacity:1}14.81%,100%{opacity:0}}@keyframes k4{0%,13.46%{opacity:0;stroke-dashoffset:24}13.54%{opacity:1;stroke-dashoffset:24}15%,16.92%{opacity:1;stroke-dashoffset:0}18.08%,100%{opacity:0;stroke-dashoffset:0}}@keyframes k5{0%,13.46%{transform:translate(265px,218px);opacity:0}13.58%{transform:translate(265px,218px);opacity:1}15%{transform:translate(265px,242px);opacity:1}15.77%,100%{transform:translate(265px,242px);opacity:0}}@keyframes k6{0%,15%{opacity:0}15.77%,18.08%{opacity:1}18.85%,100%{opacity:0}}@keyframes k7{0%,17.5%{opacity:0;stroke-dashoffset:24}17.58%{opacity:1;stroke-dashoffset:24}19.04%,20.96%{opacity:1;stroke-dashoffset:0}22.12%,100%{opacity:0;stroke-dashoffset:0}}@keyframes k8{0%,17.5%{transform:translate(265px,296px);opacity:0}17.62%{transform:translate(265px,296px);opacity:1}19.04%{transform:translate(265px,320px);opacity:1}19.81%,100%{transform:translate(265px,320px);opacity:0}}@keyframes k9{0%,19.04%{opacity:0}19.81%,22.12%{opacity:1}22.88%,100%{opacity:0}}@keyframes k10{0%,21.54%{opacity:0;stroke-dashoffset:24}21.62%{opacity:1;stroke-dashoffset:24}23.08%,25%{opacity:1;stroke-dashoffset:0}26.15%,100%{opacity:0;stroke-dashoffset:0}}@keyframes k11{0%,21.54%{transform:translate(265px,374px);opacity:0}21.65%{transform:translate(265px,374px);opacity:1}23.08%{transform:translate(265px,398px);opacity:1}23.85%,100%{transform:translate(265px,398px);opacity:0}}@keyframes k12{0%,23.08%{opacity:0}23.85%,26.15%{opacity:1}26.92%,100%{opacity:0}}@keyframes k13{0%,25.58%{opacity:0;stroke-dashoffset:24}25.65%{opacity:1;stroke-dashoffset:24}27.12%,29.04%{opacity:1;stroke-dashoffset:0}30.19%,100%{opacity:0;stroke-dashoffset:0}}@keyframes k14{0%,25.58%{transform:translate(395px,452px);opacity:0}25.69%{transform:translate(395px,452px);opacity:1}27.12%{transform:translate(395px,476px);opacity:1}27.88%,100%{transform:translate(395px,476px);opacity:0}}@keyframes k15{0%,27.12%{opacity:0}27.88%,31.54%{opacity:1}32.31%,100%{opacity:0}}@keyframes k16{0%,6.92%{opacity:0}7.69%,32.5%{opacity:1}33.27%,100%{opacity:0}}@keyframes k17{0%,33.65%{opacity:0}34.42%,36.73%{opacity:1}37.5%,100%{opacity:0}}@keyframes k18{0%,36.15%{opacity:0;stroke-dashoffset:24}36.23%{opacity:1;stroke-dashoffset:24}37.69%,39.62%{opacity:1;stroke-dashoffset:0}40.77%,100%{opacity:0;stroke-dashoffset:0}}@keyframes k19{0%,36.15%{transform:translate(437px,296px);opacity:0}36.27%{transform:translate(437px,296px);opacity:1}37.69%{transform:translate(437px,320px);opacity:1}38.46%,100%{transform:translate(437px,320px);opacity:0}}@keyframes k20{0%,37.69%{opacity:0}38.46%,40.77%{opacity:1}41.54%,100%{opacity:0}}@keyframes k21{0%,40.19%{opacity:0;stroke-dashoffset:22}40.27%{opacity:1;stroke-dashoffset:22}41.54%,43.46%{opacity:1;stroke-dashoffset:0}44.62%,100%{opacity:0;stroke-dashoffset:0}}@keyframes k22{0%,40.19%{transform:translate(512px,347px);opacity:0}40.31%{transform:translate(512px,347px);opacity:1}41.54%{transform:translate(534px,347px);opacity:1}42.31%,100%{transform:translate(534px,347px);opacity:0}}@keyframes k23{0%,41.54%{opacity:0}42.31%,44.62%{opacity:1}45.38%,100%{opacity:0}}@keyframes k24{0%,44.04%{opacity:0;stroke-dashoffset:24}44.12%{opacity:1;stroke-dashoffset:24}45.58%,47.5%{opacity:1;stroke-dashoffset:0}48.65%,100%{opacity:0;stroke-dashoffset:0}}@keyframes k25{0%,44.04%{transform:translate(711px,374px);opacity:0}44.15%{transform:translate(711px,374px);opacity:1}45.58%{transform:translate(711px,398px);opacity:1}46.35%,100%{transform:translate(711px,398px);opacity:0}}@keyframes k26{0%,45.58%{opacity:0}46.35%,48.65%{opacity:1}49.42%,100%{opacity:0}}@keyframes k27{0%,48.08%{opacity:0;stroke-dashoffset:24}48.15%{opacity:1;stroke-dashoffset:24}49.62%,51.54%{opacity:1;stroke-dashoffset:0}52.69%,100%{opacity:0;stroke-dashoffset:0}}@keyframes k28{0%,48.08%{transform:translate(711px,452px);opacity:0}48.19%{transform:translate(711px,452px);opacity:1}49.62%{transform:translate(711px,476px);opacity:1}50.38%,100%{transform:translate(711px,476px);opacity:0}}@keyframes k29{0%,49.62%{opacity:0}50.38%,53.27%{opacity:1}54.04%,100%{opacity:0}}@keyframes k30{0%,52.69%{opacity:0;stroke-dashoffset:24}52.77%{opacity:1;stroke-dashoffset:24}54.62%,56.54%{opacity:1;stroke-dashoffset:0}57.69%,100%{opacity:0;stroke-dashoffset:0}}@keyframes k31{0%,52.69%{transform:translate(437px,374px);opacity:0}52.81%{transform:translate(437px,374px);opacity:1}54.62%{transform:translate(437px,398px);opacity:1}55.38%,100%{transform:translate(437px,398px);opacity:0}}@keyframes k32{0%,54.62%{opacity:0}55.38%,57.69%{opacity:1}58.46%,100%{opacity:0}}@keyframes k33{0%,57.12%{opacity:0;stroke-dashoffset:24}57.19%{opacity:1;stroke-dashoffset:24}58.65%,60.58%{opacity:1;stroke-dashoffset:0}61.73%,100%{opacity:0;stroke-dashoffset:0}}@keyframes k34{0%,57.12%{transform:translate(395px,452px);opacity:0}57.23%{transform:translate(395px,452px);opacity:1}58.65%{transform:translate(395px,476px);opacity:1}59.42%,100%{transform:translate(395px,476px);opacity:0}}@keyframes k35{0%,58.65%{opacity:0}59.42%,63.08%{opacity:1}63.85%,100%{opacity:0}}@keyframes k36{0%,33.65%{opacity:0}34.42%,64.04%{opacity:1}64.81%,100%{opacity:0}}@keyframes k37{0%,65.19%{opacity:0}65.96%,68.27%{opacity:1}69.04%,100%{opacity:0}}@keyframes k38{0%,67.69%{opacity:0;stroke-dashoffset:24}67.77%{opacity:1;stroke-dashoffset:24}69.23%,71.15%{opacity:1;stroke-dashoffset:0}72.31%,100%{opacity:0;stroke-dashoffset:0}}@keyframes k39{0%,67.69%{transform:translate(711px,140px);opacity:0}67.81%{transform:translate(711px,140px);opacity:1}69.23%{transform:translate(711px,164px);opacity:1}70%,100%{transform:translate(711px,164px);opacity:0}}@keyframes k40{0%,69.23%{opacity:0}70%,72.31%{opacity:1}73.08%,100%{opacity:0}}@keyframes k41{0%,71.73%{opacity:0;stroke-dashoffset:24}71.81%{opacity:1;stroke-dashoffset:24}73.27%,75.19%{opacity:1;stroke-dashoffset:0}76.35%,100%{opacity:0;stroke-dashoffset:0}}@keyframes k42{0%,71.73%{transform:translate(711px,218px);opacity:0}71.85%{transform:translate(711px,218px);opacity:1}73.27%{transform:translate(711px,242px);opacity:1}74.04%,100%{transform:translate(711px,242px);opacity:0}}@keyframes k43{0%,73.27%{opacity:0}74.04%,76.35%{opacity:1}77.12%,100%{opacity:0}}@keyframes k44{0%,75.77%{opacity:0;stroke-dashoffset:24}75.85%{opacity:1;stroke-dashoffset:24}77.31%,79.23%{opacity:1;stroke-dashoffset:0}80.38%,100%{opacity:0;stroke-dashoffset:0}}@keyframes k45{0%,75.77%{transform:translate(711px,296px);opacity:0}75.88%{transform:translate(711px,296px);opacity:1}77.31%{transform:translate(711px,320px);opacity:1}78.08%,100%{transform:translate(711px,320px);opacity:0}}@keyframes k46{0%,77.31%{opacity:0}78.08%,80.38%{opacity:1}81.15%,100%{opacity:0}}@keyframes k47{0%,79.81%{opacity:0;stroke-dashoffset:24}79.88%{opacity:1;stroke-dashoffset:24}81.35%,83.27%{opacity:1;stroke-dashoffset:0}84.42%,100%{opacity:0;stroke-dashoffset:0}}@keyframes k48{0%,79.81%{transform:translate(711px,374px);opacity:0}79.92%{transform:translate(711px,374px);opacity:1}81.35%{transform:translate(711px,398px);opacity:1}82.12%,100%{transform:translate(711px,398px);opacity:0}}@keyframes k49{0%,81.35%{opacity:0}82.12%,84.42%{opacity:1}85.19%,100%{opacity:0}}@keyframes k50{0%,83.85%{opacity:0;stroke-dashoffset:24}83.92%{opacity:1;stroke-dashoffset:24}85.38%,87.31%{opacity:1;stroke-dashoffset:0}88.46%,100%{opacity:0;stroke-dashoffset:0}}@keyframes k51{0%,83.85%{transform:translate(711px,452px);opacity:0}83.96%{transform:translate(711px,452px);opacity:1}85.38%{transform:translate(711px,476px);opacity:1}86.15%,100%{transform:translate(711px,476px);opacity:0}}@keyframes k52{0%,85.38%{opacity:0}86.15%,89.81%{opacity:1}90.58%,100%{opacity:0}}@keyframes k53{0%,65.19%{opacity:0}65.96%,90.77%{opacity:1}91.54%,100%{opacity:0}}@keyframes k54{0%,5.96%{opacity:1}6.92%,91.54%{opacity:0}92.5%,100%{opacity:1}}
+@media (prefers-reduced-motion:reduce){.a{animation:none}}</style>
+<rect x=".5" y=".5" width="829" height="577" rx="14" class="page"/>
+<path d="M265 140L265 164" class="ln "/>
+<path d="M261.4 159.2L265 164L268.6 159.2" class="ln"/>
+<path d="M711 140L711 164" class="ln "/>
+<path d="M707.4 159.2L711 164L714.6 159.2" class="ln"/>
+<path d="M265 218L265 242" class="ln "/>
+<path d="M261.4 237.2L265 242L268.6 237.2" class="ln"/>
+<path d="M711 218L711 242" class="ln "/>
+<path d="M707.4 237.2L711 242L714.6 237.2" class="ln"/>
+<path d="M99 296L99 320" class="ln "/>
+<path d="M95.4 315.2L99 320L102.6 315.2" class="ln"/>
+<path d="M265 296L265 320" class="ln "/>
+<path d="M261.4 315.2L265 320L268.6 315.2" class="ln"/>
+<path d="M437 296L437 320" class="ln "/>
+<path d="M433.4 315.2L437 320L440.6 315.2" class="ln"/>
+<path d="M567 296L567 320" class="ln "/>
+<path d="M563.4 315.2L567 320L570.6 315.2" class="ln"/>
+<path d="M711 296L711 320" class="ln "/>
+<path d="M707.4 315.2L711 320L714.6 315.2" class="ln"/>
+<path d="M362 347L340 347" class="ln "/>
+<path d="M344.8 343.4L340 347L344.8 350.6" class="ln"/>
+<path d="M512 347L534 347" class="ln "/>
+<path d="M529.2 343.4L534 347L529.2 350.6" class="ln"/>
+<path d="M265 374L265 398" class="ln "/>
+<path d="M261.4 393.2L265 398L268.6 393.2" class="ln"/>
+<path d="M437 374L437 398" class="ln "/>
+<path d="M433.4 393.2L437 398L440.6 393.2" class="ln"/>
+<path d="M567 374L567 398" class="ln "/>
+<path d="M563.4 393.2L567 398L570.6 393.2" class="ln"/>
+<path d="M711 374L711 398" class="ln "/>
+<path d="M707.4 393.2L711 398L714.6 393.2" class="ln"/>
+<path d="M99 374L99 476" class="ln "/>
+<path d="M95.4 471.2L99 476L102.6 471.2" class="ln"/>
+<path d="M395 452L395 476" class="ln "/>
+<path d="M391.4 471.2L395 476L398.6 471.2" class="ln"/>
+<path d="M711 452L711 476" class="ln "/>
+<path d="M707.4 471.2L711 476L714.6 471.2" class="ln"/>
+<rect x="24" y="87.5" width="576" height="54" rx="10" class="shade"/>
+<rect x="24" y="86" width="576" height="54" rx="10" class="t-cl"/>
+<rect x="36" y="98" width="30" height="30" rx="8.4" class="b-cl"/>
+<g transform="translate(41.4 103.4) scale(0.8)" class="i s-white"><path d="M12 3.2v5M12 15.8v5M3.2 12h5M15.8 12h5M5.8 5.8l3.5 3.5M14.7 14.7l3.5 3.5M18.2 5.8l-3.5 3.5M9.3 14.7l-3.5 3.5"/></g>
+<text x="76" y="109.3" textLength="44.2" class="f-b c-ink">Claude</text>
+<text x="76" y="125.8" textLength="110" class="f-s c-quiet">calls a tool, at /mcp</text>
+<rect x="616" y="87.5" width="190" height="54" rx="10" class="shade"/>
+<rect x="616" y="86" width="190" height="54" rx="10" class="t-you"/>
+<rect x="628" y="98" width="30" height="30" rx="8.4" class="b-you"/>
+<g transform="translate(633.4 103.4) scale(0.8)" class="i s-white"><circle cx="12" cy="12" r="8.8"/><path d="M3.2 12h17.6M12 3.2c5 5 5 12.6 0 17.6M12 3.2c-5 5-5 12.6 0 17.6"/></g>
+<text x="668" y="109.3" textLength="83.6" class="f-b c-ink">Your browser</text>
+<text x="668" y="125.8" textLength="112.6" class="f-s c-quiet">opens the page, at /</text>
+<rect x="24" y="165.5" width="782" height="54" rx="10" class="shade"/>
+<rect x="24" y="164" width="782" height="54" rx="10" class="card"/>
+<rect x="36" y="176" width="30" height="30" rx="8.4" class="b-sv"/>
+<g transform="translate(41.4 181.4) scale(0.8)" class="i s-white"><path d="M12 3l7.6 2.8v5.6c0 4.5-3.1 7.8-7.6 9.6-4.5-1.8-7.6-5.1-7.6-9.6V5.8zM8.6 12l2.5 2.5 4.4-4.7"/></g>
+<text x="76" y="187.3" textLength="47" class="f-m c-ink">access</text>
+<text x="76" y="203.8" textLength="329.2" class="f-s c-quiet">is the Cloudflare sign-in genuine, and meant for this door?</text>
+<rect x="24" y="243.5" width="576" height="54" rx="10" class="shade"/>
+<rect x="24" y="242" width="576" height="54" rx="10" class="card"/>
+<rect x="36" y="254" width="30" height="30" rx="8.4" class="b-sv"/>
+<g transform="translate(41.4 259.4) scale(0.8)" class="i s-white"><rect x="3.6" y="3.6" width="7" height="7" rx="1.6"/><rect x="13.4" y="3.6" width="7" height="7" rx="1.6"/><rect x="3.6" y="13.4" width="7" height="7" rx="1.6"/><rect x="13.4" y="13.4" width="7" height="7" rx="1.6"/></g>
+<text x="76" y="265.3" textLength="23.5" class="f-m c-ink">mcp</text>
+<text x="76" y="281.8" textLength="121.3" class="f-s c-quiet">the tools Claude calls</text>
+<rect x="616" y="243.5" width="190" height="54" rx="10" class="shade"/>
+<rect x="616" y="242" width="190" height="54" rx="10" class="card"/>
+<rect x="628" y="254" width="30" height="30" rx="8.4" class="b-sv"/>
+<g transform="translate(633.4 259.4) scale(0.8)" class="i s-white"><path d="M6 3.4h8l4.4 4.4v12.8H6zM13.8 3.6V8h4.4M9 12.4h6.2M9 16h4.2"/></g>
+<text x="668" y="265.3" textLength="31.3" class="f-m c-ink">site</text>
+<text x="668" y="281.8" textLength="106.6" class="f-s c-quiet">link, choose, opt in</text>
+<rect x="24" y="321.5" width="150" height="54" rx="10" class="shade"/>
+<rect x="24" y="320" width="150" height="54" rx="10" class="card"/>
+<rect x="36" y="332" width="30" height="30" rx="8.4" class="b-sv"/>
+<g transform="translate(41.4 337.4) scale(0.8)" class="i s-white"><rect x="3.4" y="4.6" width="17.2" height="14.8" rx="2.2"/><circle cx="8.8" cy="9.6" r="1.6"/><path d="M4 17.4l4.8-4.2 3.2 2.8 3.8-4 4.6 4.6"/></g>
+<text x="76" y="343.3" textLength="47" class="f-m c-ink">images</text>
+<text x="76" y="359.8" textLength="73.9" class="f-s c-quiet">item pictures</text>
+<rect x="190" y="321.5" width="150" height="54" rx="10" class="shade"/>
+<rect x="190" y="320" width="150" height="54" rx="10" class="card"/>
+<rect x="202" y="332" width="30" height="30" rx="8.4" class="b-sv"/>
+<g transform="translate(207.4 337.4) scale(0.8)" class="i s-white"><path d="M3.2 9.6h17.6l-1.9 10.6H5.1zM8 9.6l2.6-5.8M16 9.6l-2.6-5.8M9.6 13v3.8M14.4 13v3.8"/></g>
+<text x="242" y="343.3" textLength="31.3" class="f-m c-ink">shop</text>
+<text x="242" y="359.8" textLength="73.5" class="f-s c-quiet">baskets, bills</text>
+<rect x="362" y="321.5" width="150" height="54" rx="10" class="shade"/>
+<rect x="362" y="320" width="150" height="54" rx="10" class="card"/>
+<rect x="374" y="332" width="30" height="30" rx="8.4" class="b-sv"/>
+<g transform="translate(379.4 337.4) scale(0.8)" class="i s-white"><path d="M20.6 3.4L3.4 10.2l6.8 3.6 3.6 6.8zM10.2 13.8l4.4-4.4"/></g>
+<text x="414" y="343.3" textLength="39.1" class="f-m c-ink">order</text>
+<text x="414" y="359.8" textLength="78.6" class="f-s c-quiet">places it once</text>
+<rect x="534" y="321.5" width="272" height="54" rx="10" class="shade"/>
+<rect x="534" y="320" width="272" height="54" rx="10" class="card"/>
+<rect x="546" y="332" width="30" height="30" rx="8.4" class="b-sv"/>
+<g transform="translate(551.4 337.4) scale(0.8)" class="i s-white"><circle cx="12" cy="7.8" r="4"/><path d="M4.4 20.4a7.6 7.6 0 0 1 15.2 0"/></g>
+<text x="586" y="343.3" textLength="62.6" class="f-m c-ink">accounts</text>
+<text x="586" y="359.8" textLength="169.8" class="f-s c-quiet">people and their Wolt sign-ins</text>
+<rect x="190" y="399.5" width="410" height="54" rx="10" class="shade"/>
+<rect x="190" y="398" width="410" height="54" rx="10" class="card"/>
+<rect x="202" y="410" width="30" height="30" rx="8.4" class="b-sv"/>
+<g transform="translate(207.4 415.4) scale(0.8)" class="i s-white"><circle cx="12" cy="12" r="8.8"/><path d="M3.2 12h17.6M12 3.2c5 5 5 12.6 0 17.6M12 3.2c-5 5-5 12.6 0 17.6"/></g>
+<text x="242" y="421.3" textLength="31.3" class="f-m c-ink">wolt</text>
+<text x="242" y="437.8" textLength="189.3" class="f-s c-quiet">sends only the requests on its list</text>
+<rect x="616" y="399.5" width="190" height="54" rx="10" class="shade"/>
+<rect x="616" y="398" width="190" height="54" rx="10" class="card"/>
+<rect x="628" y="410" width="30" height="30" rx="8.4" class="b-sv"/>
+<g transform="translate(633.4 415.4) scale(0.8)" class="i s-white"><rect x="5" y="10.8" width="14" height="9.6" rx="2.2"/><path d="M8.2 10.8V7.7a3.8 3.8 0 0 1 7.6 0v3.1M12 14.6v2.2"/></g>
+<text x="668" y="421.3" textLength="39.1" class="f-m c-ink">vault</text>
+<text x="668" y="437.8" textLength="124.1" class="f-s c-quiet">encrypts every record</text>
+<rect x="24" y="477.5" width="150" height="54" rx="10" class="shade"/>
+<rect x="24" y="476" width="150" height="54" rx="10" class="t-wo"/>
+<rect x="36" y="488" width="30" height="30" rx="8.4" class="b-wo"/>
+<g transform="translate(41.4 493.4) scale(0.8)" class="i s-white"><rect x="3.4" y="4.6" width="17.2" height="14.8" rx="2.2"/><circle cx="8.8" cy="9.6" r="1.6"/><path d="M4 17.4l4.8-4.2 3.2 2.8 3.8-4 4.6 4.6"/></g>
+<text x="76" y="499.3" textLength="52.4" class="f-b c-ink">Pictures</text>
+<text x="76" y="515.8" textLength="69.1" class="f-s c-quiet">Wolt’s hosts</text>
+<rect x="190" y="477.5" width="410" height="54" rx="10" class="shade"/>
+<rect x="190" y="476" width="410" height="54" rx="10" class="t-wo"/>
+<rect x="202" y="488" width="30" height="30" rx="8.4" class="b-wo"/>
+<g transform="translate(207.4 493.4) scale(0.8)" class="i s-white"><path d="M4.6 4h14.8l1.4 5.2a2.93 2.93 0 0 1-5.87 0 2.93 2.93 0 0 1-5.86 0 2.93 2.93 0 0 1-5.87 0zM5 12.6V20h14v-7.4M10 20v-4.6h4V20"/></g>
+<text x="242" y="499.3" textLength="28.6" class="f-b c-ink">Wolt</text>
+<text x="242" y="515.8" textLength="66.9" class="f-s c-quiet">the real one</text>
+<rect x="616" y="477.5" width="190" height="54" rx="10" class="shade"/>
+<rect x="616" y="476" width="190" height="54" rx="10" class="t-net"/>
+<rect x="628" y="488" width="30" height="30" rx="8.4" class="b-net"/>
+<g transform="translate(633.4 493.4) scale(0.8)" class="i s-white"><ellipse cx="12" cy="6.4" rx="7.6" ry="2.9"/><path d="M4.4 6.4v11.2c0 1.6 3.4 2.9 7.6 2.9s7.6-1.3 7.6-2.9V6.4M4.4 12c0 1.6 3.4 2.9 7.6 2.9s7.6-1.3 7.6-2.9"/></g>
+<text x="668" y="499.3" textLength="96.2" class="f-b c-ink">The data folder</text>
+<text x="668" y="515.8" textLength="72.1" class="f-s c-quiet">one file each</text>
+<text x="24" y="557" textLength="28.9" class="f-ms c-quiet">wire</text>
+<text x="56.3" y="557" textLength="62" class="f-s c-quiet">joins them.</text>
+<text x="121.6" y="557" textLength="86.7" class="f-ms c-quiet">cmd/wolt-mcp</text>
+<text x="211.7" y="557" textLength="114" class="f-s c-quiet">starts the real thing;</text>
+<text x="329" y="557" textLength="50.6" class="f-ms c-quiet">cmd/dev</text>
+<text x="383" y="557" textLength="245.3" class="f-s c-quiet">starts it with a fake Wolt and a fake Access.</text>
+<text x="24" y="40" textLength="274.9" class="f-title c-ink">What happens to a request</text>
+<g class="a" style="animation-name:k54">
+<text x="24" y="63" textLength="235.1" class="f-sub c-quiet">Package by package, all in internal/.</text>
+</g>
+<g class="a off" style="animation-name:k0">
+<rect x="23" y="85" width="578" height="56" rx="11" class="ring l-cl"/>
+</g>
+<path d="M265 140L265 164" stroke-dasharray="24" class="a off hot l-cl" style="animation-name:k1"/>
+<g class="a off" style="animation-name:k2"><circle r="9" class="b-cl halo"/><circle r="4.5" class="b-cl"/></g>
+<g class="a off" style="animation-name:k3">
+<rect x="23" y="163" width="784" height="56" rx="11" class="ring l-sv"/>
+</g>
+<path d="M265 218L265 242" stroke-dasharray="24" class="a off hot l-cl" style="animation-name:k4"/>
+<g class="a off" style="animation-name:k5"><circle r="9" class="b-cl halo"/><circle r="4.5" class="b-cl"/></g>
+<g class="a off" style="animation-name:k6">
+<rect x="23" y="241" width="578" height="56" rx="11" class="ring l-sv"/>
+</g>
+<path d="M265 296L265 320" stroke-dasharray="24" class="a off hot l-cl" style="animation-name:k7"/>
+<g class="a off" style="animation-name:k8"><circle r="9" class="b-cl halo"/><circle r="4.5" class="b-cl"/></g>
+<g class="a off" style="animation-name:k9">
+<rect x="189" y="319" width="152" height="56" rx="11" class="ring l-sv"/>
+</g>
+<path d="M265 374L265 398" stroke-dasharray="24" class="a off hot l-cl" style="animation-name:k10"/>
+<g class="a off" style="animation-name:k11"><circle r="9" class="b-cl halo"/><circle r="4.5" class="b-cl"/></g>
+<g class="a off" style="animation-name:k12">
+<rect x="189" y="397" width="412" height="56" rx="11" class="ring l-sv"/>
+</g>
+<path d="M395 452L395 476" stroke-dasharray="24" class="a off hot l-cl" style="animation-name:k13"/>
+<g class="a off" style="animation-name:k14"><circle r="9" class="b-cl halo"/><circle r="4.5" class="b-cl"/></g>
+<g class="a off" style="animation-name:k15">
+<rect x="189" y="475" width="412" height="56" rx="11" class="ring l-wo"/>
+</g>
+<g class="a off" style="animation-name:k16">
+<text x="24" y="63" textLength="136.6" class="f-sub c-cl">Claude fills a basket.</text>
+</g>
+<g class="a off" style="animation-name:k17">
+<rect x="23" y="241" width="578" height="56" rx="11" class="ring l-sv"/>
+</g>
+<path d="M437 296L437 320" stroke-dasharray="24" class="a off hot l-cl" style="animation-name:k18"/>
+<g class="a off" style="animation-name:k19"><circle r="9" class="b-cl halo"/><circle r="4.5" class="b-cl"/></g>
+<g class="a off" style="animation-name:k20">
+<rect x="361" y="319" width="152" height="56" rx="11" class="ring l-sv"/>
+</g>
+<path d="M512 347L534 347" stroke-dasharray="22" class="a off hot l-cl" style="animation-name:k21"/>
+<g class="a off" style="animation-name:k22"><circle r="9" class="b-cl halo"/><circle r="4.5" class="b-cl"/></g>
+<g class="a off" style="animation-name:k23">
+<rect x="533" y="319" width="274" height="56" rx="11" class="ring l-sv"/>
+</g>
+<path d="M711 374L711 398" stroke-dasharray="24" class="a off hot l-cl" style="animation-name:k24"/>
+<g class="a off" style="animation-name:k25"><circle r="9" class="b-cl halo"/><circle r="4.5" class="b-cl"/></g>
+<g class="a off" style="animation-name:k26">
+<rect x="615" y="397" width="192" height="56" rx="11" class="ring l-sv"/>
+</g>
+<path d="M711 452L711 476" stroke-dasharray="24" class="a off hot l-cl" style="animation-name:k27"/>
+<g class="a off" style="animation-name:k28"><circle r="9" class="b-cl halo"/><circle r="4.5" class="b-cl"/></g>
+<g class="a off" style="animation-name:k29">
+<rect x="615" y="475" width="192" height="56" rx="11" class="ring l-net"/>
+</g>
+<path d="M437 374L437 398" stroke-dasharray="24" class="a off hot l-cl" style="animation-name:k30"/>
+<g class="a off" style="animation-name:k31"><circle r="9" class="b-cl halo"/><circle r="4.5" class="b-cl"/></g>
+<g class="a off" style="animation-name:k32">
+<rect x="189" y="397" width="412" height="56" rx="11" class="ring l-sv"/>
+</g>
+<path d="M395 452L395 476" stroke-dasharray="24" class="a off hot l-cl" style="animation-name:k33"/>
+<g class="a off" style="animation-name:k34"><circle r="9" class="b-cl halo"/><circle r="4.5" class="b-cl"/></g>
+<g class="a off" style="animation-name:k35">
+<rect x="189" y="475" width="412" height="56" rx="11" class="ring l-wo"/>
+</g>
+<g class="a off" style="animation-name:k36">
+<text x="24" y="63" textLength="440.6" class="f-sub c-cl">Claude orders: the attempt is written down before anything is sent.</text>
+</g>
+<g class="a off" style="animation-name:k37">
+<rect x="615" y="85" width="192" height="56" rx="11" class="ring l-you"/>
+</g>
+<path d="M711 140L711 164" stroke-dasharray="24" class="a off hot l-you" style="animation-name:k38"/>
+<g class="a off" style="animation-name:k39"><circle r="9" class="b-you halo"/><circle r="4.5" class="b-you"/></g>
+<g class="a off" style="animation-name:k40">
+<rect x="23" y="163" width="784" height="56" rx="11" class="ring l-sv"/>
+</g>
+<path d="M711 218L711 242" stroke-dasharray="24" class="a off hot l-you" style="animation-name:k41"/>
+<g class="a off" style="animation-name:k42"><circle r="9" class="b-you halo"/><circle r="4.5" class="b-you"/></g>
+<g class="a off" style="animation-name:k43">
+<rect x="615" y="241" width="192" height="56" rx="11" class="ring l-sv"/>
+</g>
+<path d="M711 296L711 320" stroke-dasharray="24" class="a off hot l-you" style="animation-name:k44"/>
+<g class="a off" style="animation-name:k45"><circle r="9" class="b-you halo"/><circle r="4.5" class="b-you"/></g>
+<g class="a off" style="animation-name:k46">
+<rect x="533" y="319" width="274" height="56" rx="11" class="ring l-sv"/>
+</g>
+<path d="M711 374L711 398" stroke-dasharray="24" class="a off hot l-you" style="animation-name:k47"/>
+<g class="a off" style="animation-name:k48"><circle r="9" class="b-you halo"/><circle r="4.5" class="b-you"/></g>
+<g class="a off" style="animation-name:k49">
+<rect x="615" y="397" width="192" height="56" rx="11" class="ring l-sv"/>
+</g>
+<path d="M711 452L711 476" stroke-dasharray="24" class="a off hot l-you" style="animation-name:k50"/>
+<g class="a off" style="animation-name:k51"><circle r="9" class="b-you halo"/><circle r="4.5" class="b-you"/></g>
+<g class="a off" style="animation-name:k52">
+<rect x="615" y="475" width="192" height="56" rx="11" class="ring l-net"/>
+</g>
+<g class="a off" style="animation-name:k53">
+<text x="24" y="63" textLength="170.9" class="f-sub c-you">You link Wolt on the page.</text>
+</g>
 </svg>

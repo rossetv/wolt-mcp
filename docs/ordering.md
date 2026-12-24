@@ -2,7 +2,7 @@
 
 Claude can place the order and pay with the card saved in Wolt. **This spends real money**, so it is off until you turn it on.
 
-<p align="center"><img src="ordering.svg" alt="Three switches must be on. Claude prepares the bill, you say yes to the store and total, and Claude orders once. An order is placed, not ordered, or unclear; an unclear one puts the store on hold until you check." width="830"></p>
+<p align="center"><img src="ordering.svg" alt="Three switches must be on. Claude prepares the bill, you say yes to the store and total, and Claude orders once. An order is placed, not ordered, or unclear; an unclear one puts that store on hold until you check and Claude records it." width="830"></p>
 
 ## Turn it on
 
