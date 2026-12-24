@@ -93,7 +93,7 @@ var resultWords = map[shop.Result]string{
 	shop.Unavailable:    "unavailable",
 	shop.Capped:         "capped at the maximum",
 	shop.NotFound:       "not found",
-	shop.NeedsOptions:   "needs options: read them with item_options, ask the person unless they have already answered that question or said the usual, then send options (an empty list for none)",
+	shop.NeedsOptions:   "needs options: read them with item_options, ask the person unless they have already answered that question, said the usual or asked for the same as in a past order whose options order_history shows, then send options (an empty list for none)",
 	shop.NeedsGrams:     "this item is sold by weight; give grams",
 	shop.Invalid:        "invalid amount",
 	shop.HasOptions:     "not changed, the basket has this item with chosen options: change that line by its line id",
@@ -127,6 +127,7 @@ func registerUpdate(r *registry) {
 		"Set lines in the person's basket at one store. Each names an item_id or a basket line (line), never both. "+
 			"By item_id: give its quantity (0 removes it) or, for items sold by weight, grams; an item with sold_by_piece takes a quantity of pieces. "+
 			"An item with needs_options takes options too: read them with item_options and ask the person first, unless they have already answered that question or said to take the usual; [] is none wanted. "+
+			"Only when they ask for the same as in a past order, send the options order_history shows instead of asking, and say which you sent. "+
 			"The same options again set that line's quantity, others add a line. "+
 			"By line: change its quantity or its options (the full new set); without a quantity it keeps its own, and the line alone takes today's price. "+
 			"Lines not named stay. Prices come only from Wolt. The answer says what happened to each line and shows the basket with Wolt's bill; "+
@@ -305,8 +306,13 @@ func lineResultOf(o shop.Outcome, currency string) lineResult {
 			r.Result = fmt.Sprintf(r.Result, p.Limit)
 		}
 		r.Group, r.Option = shortened(p.Group), shortened(p.Option)
+		// Ids only: the names are the store's text, and an option that is gone has none.
 		if r.Group != "" {
-			r.Result += " (group " + r.Group + ")"
+			at := "group " + r.Group
+			if r.Option != "" {
+				at += ", option " + r.Option
+			}
+			r.Result += " (" + at + ")"
 		}
 		if p.GroupName != "" || p.OptionName != "" {
 			r.Untrusted = &problemNames{Group: shortened(p.GroupName), Option: shortened(p.OptionName)}

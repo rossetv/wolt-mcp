@@ -49,3 +49,9 @@ func TestUpdateKeepsBothWhenAChangeItRefusedComesWithAnAddOfTheOldDish(t *testin
 		}
 	}
 }
+
+func TestUpdateNamesAnOptionThatIsGoneByItsID(t *testing.T) {
+	t.Parallel()
+	says(t, shop.Outcome{Result: shop.BadOptions, Problem: &shop.Problem{Kind: shop.UnknownOption, Group: "aaa", GroupName: "Extras", Option: "bbb"}},
+		"no such option", "group aaa", "option bbb")
+}

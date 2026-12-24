@@ -1,0 +1,20 @@
+{
+  "order_id": "c3d2e1f4a5b6978879685a4c",
+  "status": "delivered",
+  "currency": "EUR",
+  "venue_id": "8103c4446a50ecfeeda48265",
+  "venue_name": "Northside Market",
+  "venue_phone": "+358 40 000 0000",
+  "delivery_address": "Esimerkkikatu 5, Helsinki",
+  "comment": "Ring the bell twice",
+  "total_price": 2468,
+  "items": [
+    {
+      "id": "8d1a791cf21e2e59e70053d3", "name": "Build-your-own salad bowl", "count": 2, "price": 790, "end_amount": 2100,
+      "options": [
+        {"id": "5a0e17c3d94b4f2a8c61e0b7", "name": "Base", "values": [{"id": "7c544d067e580a156b71fdfa", "name": "Quinoa", "count": 1, "price": 100}]},
+        {"id": "e3b86d0f12a947c5b9d4a623", "name": "Toppings", "values": [{"id": "88c0a6ea5faa3d99797dc521", "name": "Feta", "count": 2, "price": 80}]}
+      ]
+    }
+  ]
+}

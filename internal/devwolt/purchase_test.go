@@ -2,6 +2,7 @@ package devwolt
 
 import (
 	"context"
+	"encoding/json"
 	"net/http"
 	"strings"
 	"testing"
@@ -150,5 +151,42 @@ func TestAddOrderTakesGramsForAnItemSoldByWeight(t *testing.T) {
 	it := list["orders"].([]any)[0].(map[string]any)["items"].([]any)[0].(map[string]any)
 	if it["count"] != float64(1) || it["end_amount"] != float64(165) || it["weighted_item_info"].(map[string]any)["purchased_weight_in_grams"] != float64(500) {
 		t.Fatalf("line = %v", it)
+	}
+}
+
+func TestAnOrderKeepsItsOptionsAndOnlyItsOwnPageNamesThem(t *testing.T) {
+	e := newEnv(t)
+	const sent = `[{"id":"5a0e17c3d94b4f2a8c61e0b7","values":[{"id":"7c544d067e580a156b71fdfa","count":1,"price":120}]},` +
+		`{"id":"e3b86d0f12a947c5b9d4a623","values":[{"id":"88c0a6ea5faa3d99797dc521","count":2,"price":80}]}]`
+	code, out := e.authed("POST", "/v2/purchases", `{"venue_id":"`+northside+`","currency":"EUR","items":[`+
+		`{"id":"`+salad+`","count":2,"end_amount":2140,"options":`+sent+`},{"id":"`+milk+`","count":1,"end_amount":149,"options":[]}]}`)
+	if code != 200 {
+		t.Fatalf("purchase = %d %v", code, out)
+	}
+	options := func(order any) string {
+		var all []any
+		for _, l := range order.(map[string]any)["items"].([]any) {
+			all = append(all, l.(map[string]any)["options"])
+		}
+		b, _ := json.Marshal(all)
+		return string(b)
+	}
+	_, list := e.authed("GET", "/order-xp/web/v1/pages/orders", "")
+	listed := list["orders"].([]any)[0]
+	if got, want := options(listed), `[[{"id":"5a0e17c3d94b4f2a8c61e0b7","values":[{"count":1,"id":"7c544d067e580a156b71fdfa"}]},`+
+		`{"id":"e3b86d0f12a947c5b9d4a623","values":[{"count":2,"id":"88c0a6ea5faa3d99797dc521"}]}],[]]`; got != want {
+		t.Errorf("listed %s\nwant %s", got, want)
+	}
+	id := listed.(map[string]any)["purchase_id"].(string)
+	_, page := e.authed("GET", "/order-tracking-api/v1/order_history/purchase/"+id, "")
+	if got, want := options(page), `[[],[{"id":"5a0e17c3d94b4f2a8c61e0b7","name":"Base","values":[{"count":1,"id":"7c544d067e580a156b71fdfa","name":"Quinoa","price":120}]},`+
+		`{"id":"e3b86d0f12a947c5b9d4a623","name":"Toppings","values":[{"count":2,"id":"88c0a6ea5faa3d99797dc521","name":"Feta","price":80}]}],[]]`; got != want || page["order_id"] != id {
+		t.Errorf("page of %v: %s\nwant %s", page["order_id"], got, want)
+	}
+	if l, p := listed.(map[string]any)["items"].([]any), page["items"].([]any); len(l) != 2 || len(p) != 3 {
+		t.Errorf("%d lines in the list and %d on the page, which has one more", len(l), len(p))
+	}
+	if code, _ := e.authed("GET", "/order-tracking-api/v1/order_history/purchase/ffffffffffffffffffffffff", ""); code != 404 {
+		t.Errorf("an unknown order answered %d", code)
 	}
 }

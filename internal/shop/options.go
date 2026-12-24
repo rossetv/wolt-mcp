@@ -83,7 +83,7 @@ func Price(it wolt.Item, choices wolt.Choices) (int64, *Problem) {
 		mixed := false
 		for _, p := range picks {
 			i := slices.IndexFunc(g.Options, func(o wolt.DishOption) bool { return o.ID == p.ID })
-			at.Option = p.ID
+			at.Option, at.OptionName = p.ID, ""
 			if i < 0 {
 				at.Kind = UnknownOption
 				return 0, &at

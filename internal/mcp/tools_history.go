@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"slices"
 	"strings"
 	"time"
 
@@ -18,16 +19,25 @@ const (
 	maxOrders     = 20
 	maxLive       = 10 // orders on their way whose live state is read in one answer
 	maxFailed     = 3  // failed payments told in one answer
+	maxNamed      = 10 // orders whose options are named in one answer
 
 	failedFor = 7 * 24 * time.Hour // how far back failed payments are told
 )
 
+// namesTime bounds the reading of all option names together, so that a slow Wolt does not hold up the whole answer.
+var namesTime = 10 * time.Second
+
 func registerHistory(r *registry) {
 	readTool(r, "order_history",
-		"List the person's Wolt orders, newest first: store, date, status, items with quantities (grams for items sold by weight) and total. "+
+		"List the person's Wolt orders, newest first: store, date, status, items with quantities (grams for items sold by weight), "+
+			"the options chosen on each dish and total. "+
 			"It starts at the newest; when older orders remain it gives next_cursor, and passing that as cursor gives the next ones, as far back as the orders go. "+
 			"For an order on its way it adds the live status, expected arrival and a tracking link. "+
-			"The item ids can go to update_basket to order the same things again: pass grams, not quantity, for a line that shows grams. "+
+			"The item ids can go to update_basket to order the same things again: pass grams, not quantity, for a line that shows grams, "+
+			"and pass each line's options too, only every group and its picks' option and count, or [] where it shows []. "+
+			"Only when the person asks for the same as in a past order, send its options without asking about each, and say which you sent. "+
+			"An option's price is what one added in that order: compare it with the one the basket shows, and tell the person if it rose. "+
+			"Today's menu may differ: update_basket says which options no longer fit, and item_options reads today's. "+
 			"An order's store field is what search_items and update_basket take as store. "+
 			"placed is in local time with no zone named. placed_utc, which matches the UTC times in order messages, "+
 			"is given for orders on their way; track_order with its id gives it for other orders Wolt still follows. "+
@@ -49,6 +59,9 @@ type orderItemView struct {
 	Quantity  int       `json:"quantity,omitempty"` // absent for a line sold by weight
 	Grams     int       `json:"grams,omitempty"`    // what was bought of a line sold by weight
 	Untrusted Untrusted `json:"untrusted"`          // the item's name
+
+	Options        []chosenGroup `json:"options,omitzero"` // on each one of the item; [] for none, absent only with a problem
+	OptionsProblem string        `json:"options_problem,omitempty"`
 }
 
 type orderView struct {
@@ -114,6 +127,13 @@ func stopsOrders(err error) bool {
 const (
 	noLiveStatus = "The live status could not be read; try track_order again later."
 	pastLive     = "The live status was not read: too many orders are on their way for one answer. Give track_order this order id."
+
+	noOptions      = "The options chosen on a dish could not be read: see its options_problem."
+	lineUnreadable = "The options chosen on this dish cannot be read, which does not mean there were none: see the Wolt app for them. To order it again, ask the person which they want."
+	noNames        = "The names of some chosen options could not be read; " + namesToday
+	pastNames      = "The names of the chosen options were not read: too many orders have options for one answer. Ask for fewer orders at a time, or " + namesToday
+	noPrices       = "The prices of some chosen options are not shown: see the Wolt app for them."
+	namesToday     = "item_options with this order's store and the item id names those still on the menu."
 )
 
 // countNote tells how many of the orders are not whole.
@@ -152,6 +172,11 @@ func historyView(lang string, o wolt.Order) orderView {
 	v.setTotal(o.TotalMinor, o.Currency)
 	for _, i := range o.Items {
 		iv := orderItemView{ID: i.ID, Quantity: i.Count, Grams: i.Grams, Untrusted: Untrusted{Name: shortened(i.Name)}}
+		if i.OptionsUnreadable {
+			iv.OptionsProblem = lineUnreadable
+		} else {
+			iv.Options = append([]chosenGroup{}, chosenView(i.Options, nil)...)
+		}
 		if i.Grams > 0 {
 			iv.Quantity = 0
 		}
@@ -161,6 +186,80 @@ func historyView(lang string, o wolt.Order) orderView {
 		v.Link = wolt.OrderLink(lang, o.ID)
 	}
 	return v
+}
+
+// joined adds up the lines of the same item and options, under the first one's name. A basket has one line for
+// them, so repeating them one by one would leave it with the last one's quantity.
+func joined(items []wolt.OrderItem) []wolt.OrderItem {
+	var out []wolt.OrderItem
+	for _, l := range items {
+		i := slices.IndexFunc(out, func(o wolt.OrderItem) bool {
+			return o.ID == l.ID && (o.Grams > 0) == (l.Grams > 0) &&
+				!o.OptionsUnreadable && !l.OptionsUnreadable && o.Options.Key() == l.Options.Key()
+		})
+		if i < 0 {
+			out = append(out, l)
+			continue
+		}
+		out[i].Count += l.Count
+		out[i].Grams += l.Grams
+		out[i].Amount += l.Amount
+	}
+	return out
+}
+
+// nameOptions adds the names and prices of the chosen options, which take a request for each order that has some.
+// views are the views of orders. Its error is a refused token, for the session to refresh; one that is refused
+// once refreshed costs only the names.
+func nameOptions(ctx context.Context, d *Deps, tok string, refreshed bool, orders []wolt.Order, views []orderView) error {
+	ctx, cancel := context.WithTimeout(ctx, namesTime)
+	defer cancel()
+	read, refused := 0, false
+	for i, o := range orders {
+		v := &views[i]
+		if slices.ContainsFunc(o.Items, func(l wolt.OrderItem) bool { return l.OptionsUnreadable }) {
+			v.note(noOptions)
+		}
+		if !slices.ContainsFunc(o.Items, func(l wolt.OrderItem) bool { return len(l.Options) > 0 }) {
+			continue
+		}
+		if read == maxNamed {
+			v.note(pastNames)
+			continue
+		}
+		var dishes []wolt.OrderedDish
+		if !refused {
+			read++
+			var err error
+			dishes, err = d.Wolt.OrderedDishes(ctx, tok, o)
+			if refused = stopsOrders(err); refused && !refreshed {
+				return err
+			}
+		}
+		unnamed, unpriced := false, false
+		for j, l := range o.Items {
+			if len(l.Options) == 0 {
+				continue
+			}
+			// The same dish can be there twice, with other options.
+			at := slices.IndexFunc(dishes, func(s wolt.OrderedDish) bool { return s.ItemID == l.ID && s.Chosen.Key() == l.Options.Key() })
+			if at < 0 {
+				unnamed = true
+				continue
+			}
+			v.Items[j].Options = chosenView(l.Options, &wolt.Item{Groups: dishes[at].Groups})
+			unpriced = unpriced || slices.ContainsFunc(v.Items[j].Options, func(g chosenGroup) bool {
+				return slices.ContainsFunc(g.Picks, func(p chosenPick) bool { return p.Price == nil })
+			})
+		}
+		if unnamed {
+			v.note(noNames)
+		}
+		if unpriced {
+			v.note(noPrices)
+		}
+	}
+	return nil
 }
 
 func isNotFound(err error) bool {
@@ -246,8 +345,10 @@ func orderHistory(ctx context.Context, c *Call, in historyIn) (any, string, erro
 	d := c.Deps()
 	out := historyOut{Orders: []orderView{}}
 	listed, lost, failedNote := true, false, ""
+	runs := 0
 	err = c.Session(ctx, func(ctx context.Context, tok string) error {
-		out.Orders, out.Next = out.Orders[:0], ""
+		runs++
+		out.Orders, out.Next, failedNote = out.Orders[:0], "", ""
 		page, err := d.Wolt.OrdersPage(ctx, tok, at.Page)
 		switch {
 		case errors.Is(err, wolt.ErrPageToken), at.Page != "" && staleCursor(err):
@@ -268,7 +369,9 @@ func orderHistory(ctx context.Context, c *Call, in historyIn) (any, string, erro
 			lost = page.Older
 		}
 		live := 0
-		for _, o := range rest {
+		for i := range rest {
+			rest[i].Items = joined(rest[i].Items)
+			o := rest[i]
 			v := historyView(d.Language, o)
 			switch {
 			case !o.Active:
@@ -289,19 +392,18 @@ func orderHistory(ctx context.Context, c *Call, in historyIn) (any, string, erro
 			}
 			out.Orders = append(out.Orders, v)
 		}
-		if in.Cursor != "" { // failed payments are of the last week, so they are told with the newest orders
-			return nil
+		if in.Cursor == "" { // failed payments are of the last week, so they are told with the newest orders
+			out.Failed, err = failedOrders(ctx, d, tok)
+			switch {
+			case stopsOrders(err):
+				return err
+			case err != nil:
+				failedNote = " Whether the payment of an order failed lately could not be read."
+			case len(out.Failed) > 0:
+				failedNote = fmt.Sprintf(" The payment of %d order(s) failed lately, so nothing comes of them: see payment_failed.", len(out.Failed))
+			}
 		}
-		out.Failed, err = failedOrders(ctx, d, tok)
-		switch {
-		case stopsOrders(err):
-			return err
-		case err != nil:
-			failedNote = " Whether the payment of an order failed lately could not be read."
-		case len(out.Failed) > 0:
-			failedNote = fmt.Sprintf(" The payment of %d order(s) failed lately, so nothing comes of them: see payment_failed.", len(out.Failed))
-		}
-		return nil
+		return nameOptions(ctx, d, tok, runs > 1, rest, out.Orders)
 	})
 	if err != nil {
 		return nil, "", err
@@ -326,7 +428,10 @@ func orderHistory(ctx context.Context, c *Call, in historyIn) (any, string, erro
 		}
 		return out, "There are no orders yet." + failedNote, nil
 	}
-	return out, fmt.Sprintf("%d order(s), newest first. To order the same again, pass the item ids and quantities (grams for items sold by weight) to update_basket. "+
+	return out, fmt.Sprintf("%d order(s), newest first. When the person asks for the same again, pass the item ids and quantities (grams for items sold by weight) to update_basket, "+
+		"with each line's options: every group and its picks' option and count, no names or prices, and [] where it shows []; say which options you sent. "+
+		"An option's price is what one added in that order: compare it with the basket's and tell the person if it rose. "+
+		"Today's menu may differ, so go by what update_basket or item_options says of them. "+
 		"The placed times are local, with no zone named; order messages use UTC. placed_utc gives that "+
 		"for orders on their way; for other orders Wolt still follows, track_order with its id gives it.", len(out.Orders)) + older + failedNote + countNote(out.Orders), nil
 }

@@ -60,6 +60,93 @@ func (s *Server) AddOrder(storeID string, counts map[string]int, status string, 
 	return s.addOrder(st, lines, status, placed)
 }
 
+// Dish is one line of an order that AddDishes puts in. Options are the ones chosen on each one of it, as the order
+// list gives them: [{"id":"…","values":[{"id":"…","count":1}]}].
+type Dish struct {
+	ItemID  string
+	Count   int
+	Options string
+}
+
+// AddDishes is AddOrder for dishes with options, at the menu's prices. The same item can be there twice.
+func (s *Server) AddDishes(storeID string, dishes []Dish, status string, placed time.Time) string {
+	st := storeByID(storeID)
+	if st == nil {
+		return ""
+	}
+	var lines []line
+	for _, d := range dishes {
+		it := st.item(d.ItemID)
+		if it == nil {
+			return ""
+		}
+		l := line{ID: it.id, Name: it.name, Count: d.Count, Options: json.RawMessage(d.Options)}
+		one := it.price
+		for _, g := range st.chosen(l) {
+			for _, v := range g.Values {
+				one += *v.Price * int64(v.Count)
+			}
+		}
+		p := one * int64(d.Count)
+		l.Price = &p
+		lines = append(lines, l)
+	}
+	return s.addOrder(st, lines, status, placed)
+}
+
+// chosenGroup is a group of a line's options as an order has them.
+type chosenGroup struct {
+	ID     string        `json:"id"`
+	Name   string        `json:"name,omitempty"`
+	Values []chosenValue `json:"values"`
+}
+
+type chosenValue struct {
+	ID    string `json:"id"`
+	Name  string `json:"name,omitempty"`
+	Count int    `json:"count"`
+	Price *int64 `json:"price,omitempty"`
+}
+
+// chosen gives the options of an ordered line with the menu's names, and its prices where the order named none.
+func (s *store) chosen(l line) []chosenGroup {
+	var sent []chosenGroup
+	_ = json.Unmarshal(l.Options, &sent)
+	for i := range sent {
+		g := &sent[i]
+		for _, mg := range s.item(l.ID).groups {
+			if mg.id != g.ID {
+				continue
+			}
+			g.Name = mg.name
+			for j := range g.Values {
+				for _, v := range mg.values {
+					if v.id != g.Values[j].ID {
+						continue
+					}
+					g.Values[j].Name = v.name
+					if g.Values[j].Price == nil {
+						g.Values[j].Price = &v.price
+					}
+				}
+			}
+		}
+	}
+	return append([]chosenGroup{}, sent...)
+}
+
+// listed gives the same options as the order list has them: ids and counts alone.
+func (s *store) listed(l line) []chosenGroup {
+	groups := s.chosen(l)
+	for i := range groups {
+		groups[i].Name = ""
+		for j := range groups[i].Values {
+			groups[i].Values[j].Name, groups[i].Values[j].Price = "", nil
+		}
+	}
+	return groups
+}
+
 func (s *Server) addOrder(st *store, lines []line, status string, placed time.Time) string {
 	if status == "" {
 		status = StatusReceived
@@ -101,6 +188,7 @@ func (o *order) items(forList bool) []any {
 		if forList {
 			m["is_available"] = true
 			m["weighted_item_info"] = raw(l.Weighted)
+			m["options"] = o.venue.listed(l)
 		} else {
 			m["price"] = *l.Price
 		}
@@ -193,6 +281,30 @@ func (s *Server) orderTracking(w http.ResponseWriter, id string) {
 			d["rejection_reason"] = map[string]any{"message": "Payment authorization failed", "rejection_key": 10, "rejection_type": "customer"}
 		}
 		writeJSON(w, 200, map[string]any{"order_details": d, "expires_in_seconds": 30})
+		return
+	}
+	fail(w, http.StatusNotFound, "not_found")
+}
+
+// orderPurchase answers one order as Wolt's own order history shows it, with the names and prices of its options.
+// As at Wolt, it can have a line that the order list does not: here the bag, which comes first.
+func (s *Server) orderPurchase(w http.ResponseWriter, id string) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	for _, o := range s.orders {
+		if o.id != id {
+			continue
+		}
+		items := []any{map[string]any{"id": bagID, "name": "Bag", "count": 1, "price": bagFee, "end_amount": bagFee, "options": []any{}}}
+		for _, l := range o.lines {
+			items = append(items, map[string]any{"id": l.ID, "name": l.Name, "count": l.Count, "price": o.venue.item(l.ID).price,
+				"end_amount": *l.Price, "options": o.venue.chosen(l)})
+		}
+		writeJSON(w, 200, map[string]any{
+			"order_id": o.id, "status": o.status, "currency": "EUR", "venue_id": o.venue.id, "venue_name": o.venue.name,
+			"total_price": o.total(), "items": items,
+			"delivery_address": "Esimerkkikatu 12 A 7, 00100 Helsinki", "venue_phone": "+358400000000", "comment": "Ring the bell twice",
+		})
 		return
 	}
 	fail(w, http.StatusNotFound, "not_found")

@@ -10,6 +10,7 @@ import (
 	"github.com/rossetv/wolt-mcp/internal/access"
 	"github.com/rossetv/wolt-mcp/internal/accounts"
 	"github.com/rossetv/wolt-mcp/internal/devwolt"
+	"github.com/rossetv/wolt-mcp/internal/wolt"
 )
 
 func TestADishIsOrderedWithTheChoicesAndTotalThatWereApprovedAndNotAfterItsPriceRose(t *testing.T) {
@@ -79,6 +80,58 @@ func TestADishIsOrderedWithTheChoicesAndTotalThatWereApprovedAndNotAfterItsPrice
 	}
 	if n := len(pretendWolt.Purchases()); n != 0 {
 		t.Fatalf("%d purchases", n)
+	}
+}
+
+func TestADishOfAPastOrderGoesInTheBasketAgainWithTheOptionsTheHistoryShows(t *testing.T) {
+	r := newIdentityRig(t, "")
+	ann := identityAnn()
+	r.link(t, ann)
+	pick := func(group, option, count string) string {
+		return `{"group":"1d90f4a2c7e34b58a0c6d20` + group + `","picks":[{"option":"c0b1a2d3e4f5061728394a` + option + `","count":` + count + `}]}`
+	}
+	options := strings.Join([]string{pick("1", "01", "1"), pick("2", "03", "1"), pick("3", "05", "1"), pick("4", "07", "1"), pick("5", "09", "2")}, ",")
+	r.update(t, ann, func(rec *accounts.Record) { rec.Settings.Limit = &wolt.Money{Amount: 1000000, Currency: "EUR"} })
+	r.call(t, ann, "update_basket", `{"store":"northside-market","lines":[{"item_id":"a4f1c92e7b0d4e6f8a315c07","quantity":1,"options":[`+options+`]}]}`)
+	if placed := r.order(t, ann); placed["status"] != "placed" {
+		t.Fatalf("place: %v", placed)
+	}
+
+	type pickOut struct {
+		Option string `json:"option"`
+		Count  int    `json:"count"`
+	}
+	type groupOut struct {
+		Group string    `json:"group"`
+		Picks []pickOut `json:"picks"`
+	}
+	var history struct {
+		Orders []struct {
+			Store string `json:"store"`
+			Items []struct {
+				ItemID   string     `json:"item_id"`
+				Quantity int        `json:"quantity"`
+				Options  []groupOut `json:"options"`
+			} `json:"items"`
+		} `json:"orders"`
+	}
+	raw, _ := json.Marshal(r.call(t, ann, "order_history", `{}`))
+	for _, want := range []string{"Country potatoes", "Sprite", "Extra cheese", `"230.00"`} {
+		if !strings.Contains(string(raw), want) {
+			t.Errorf("%s is not in the history: %s", want, raw)
+		}
+	}
+	// What this keeps of a line is what order_history says to pass on.
+	if err := json.Unmarshal(raw, &history); err != nil {
+		t.Fatal(err)
+	}
+	past := history.Orders[0]
+	again, _ := json.Marshal(map[string]any{"store": past.Store, "lines": past.Items[:1]})
+	answer, _ := json.Marshal(r.call(t, ann, "update_basket", string(again)))
+	for _, want := range []string{`"result":"added"`, "Country potatoes", "Sprite", "Extra cheese", `"5020.00"`} {
+		if !strings.Contains(string(answer), want) {
+			t.Errorf("%s is not in the basket: %s\nsent %s", want, answer, again)
+		}
 	}
 }
 
